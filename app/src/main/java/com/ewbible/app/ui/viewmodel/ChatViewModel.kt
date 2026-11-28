@@ -171,20 +171,20 @@ class ChatViewModel(
             val history = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
 
             val wantsWebSources = userAskedForWebSources(q)
-
-            val bibleContext = if (useRef.isNotBlank()) {
-                buildBibleContext(useRef, q, useTranslation, wantsWebSources)
-            } else if (wantsWebSources) {
-                "User asked for web sources. You may include a Sources section with real links at the end."
+            val isBible = isBibleRelated(q)
+            val breakdown = isBreakdown(q)
+            val effectiveRef = if (isBible) useRef else ""
+            val bibleContext = if (isBible && useRef.isNotBlank()) {
+                buildBibleContext(useRef, q, useTranslation, wantsWebSources, breakdown)
             } else {
-                "Do NOT include any Sources, links, or web references. Answer directly."
+                ""
             }
 
             var aiText = ""
             try {
                 geminiRepository.askStreaming(
                     question = q,
-                    currentRef = useRef,
+                    currentRef = effectiveRef,
                     history = history,
                     image = image,
                     bibleContext = bibleContext,
@@ -214,8 +214,6 @@ class ChatViewModel(
         }
     }
 
-    // Web sources / links only if user explicitly asks for them.
-    // Bible is from local DB, never a web link.
     private fun userAskedForWebSources(question: String): Boolean {
         val t = question.lowercase()
         return listOf(
@@ -226,10 +224,30 @@ class ChatViewModel(
         ).any { t.contains(it) }
     }
 
-    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false): String {
-        // SCREEN REF ALWAYS WINS. Question ref only wins if it names a DIFFERENT book.
-        // Screen = Genesis 3, Question = "what does this mean?" -> Genesis 3
-        // Screen = Genesis 3, Question = "what about Exodus 20?" -> Exodus 20
+    private fun isBreakdown(question: String): Boolean {
+        val q = question.lowercase()
+        return listOf(
+            "break down", "breakdown", "break it down", "verse by verse",
+            "in portions", "in parts", "deep study", "deep dive", "go deep",
+            "explain this passage", "explain this chapter"
+        ).any { q.contains(it) }
+    }
+
+    private fun isBibleRelated(question: String): Boolean {
+        val q = question.lowercase().trim()
+        if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
+        if (isBreakdown(q)) return true
+        if (extractVerseRef(q) != null) return true
+        if (listOf("bible", "scripture", "verse", "psalm", "gospel", "pray", "prayer").any { q.contains(it) }) return true
+        return listOf(
+            "this verse", "this chapter", "this passage", "the passage", "this psalm",
+            "this scripture", "explain this", "summarize this", "summarise this",
+            "what does this mean", "what does it mean", "explain it", "meaning of this",
+            "help me with", "help me understand", "about this", "what is this about"
+        ).any { q.contains(it) } || q in listOf("explain", "summarize", "summarise", "help me", "help")
+    }
+
+    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false): String {
         val screenRef = ref.ifBlank { bibleRef }
         if (screenRef.isBlank()) return ""
         val parsedScreen = parseRef(screenRef) ?: return ""
@@ -245,10 +263,8 @@ class ChatViewModel(
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
 
         return runCatching {
-            // --- 9000 CHAR BUDGET FROM DB ---
-            // Commentary: 4500 | Bible Verses: 3500 | Summary: 1000 = 9000 total
+            val totalBudget = if (isBreakdown) 10000 else 9000
 
-            // 1. BIBLE VERSES - 3500
             val versesRaw = if (verseFrom != null) {
                 bibleDao.getVerseRange(bookId, chapter, verseFrom, verseTo ?: verseFrom)
             } else {
@@ -256,17 +272,14 @@ class ChatViewModel(
             }.joinToString("\n") { "${it.verse}: ${it.text}" }
                 .take(3500)
 
-            // 2. SUMMARY - 1000
             val summaryRaw = runCatching { bibleDao.getSummary(bookId, chapter) }.getOrNull()
             val summaryText = if (summaryRaw != null) {
                 "Summary: ${summaryRaw.summary}\nWhat happened: ${summaryRaw.whatHappened}\nApplication: ${summaryRaw.application}"
             } else ""
             val summaryCapped = summaryText.take(1000)
 
-            // 3. COMMENTARY - 4500
-            // Dynamic: if Verses + Summary didn't use full budget, give leftover to Commentary
             val used = versesRaw.length + summaryCapped.length
-            val commentaryBudget = (9000 - used).coerceAtLeast(0).coerceAtMost(5500)
+            val commentaryBudget = (totalBudget - used).coerceAtLeast(0).coerceAtMost(6500)
 
             val compressed = runCatching { bibleDao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
             val commentaryHtml = if (compressed != null) {
@@ -316,7 +329,7 @@ class ChatViewModel(
             SUMMARY (from local DB, max 1000 chars):
             $summaryCapped
 
-            COMMENTARY (plain text, from zlib compressed DB, max 4500 chars - total DB context = 9000 chars):
+            COMMENTARY (plain text, from zlib compressed DB, total DB context = $totalBudget chars):
             $commentaryPlain
             """.trimIndent()
         }.getOrDefault("")
