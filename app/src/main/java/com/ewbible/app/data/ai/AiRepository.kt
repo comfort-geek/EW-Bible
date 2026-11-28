@@ -31,14 +31,15 @@ class AiRepository {
     private val REMOTE_MODELS_URL =
         "https://raw.githubusercontent.com/comfort-geek/EW-Bible/main/models.json"
 
+    // v8 - matches models.json v8 + worker v8
     private val FALLBACK_GEMINI = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
     private val FALLBACK_GROQ = listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
-    private val FALLBACK_CLOUDFLARE = listOf("@cf/meta/llama-3-8b-instruct", "@cf/meta/llama-3.3-70b-instruct")
+    private val FALLBACK_CLOUDFLARE = listOf("@cf/qwen/qwen3.8-27b", "@cf/deepseek-ai/deepseek-v4.1-flash-1017", "@cf/meta/llama-3.1-8b-instruct-fast")
 
     private var remoteGemini = FALLBACK_GEMINI
     private var remoteGroq = FALLBACK_GROQ
     private var remoteCloudflare = FALLBACK_CLOUDFLARE
-    private var remoteVersion = 3
+    private var remoteVersion = 8
 
     private var lastWorkingGemini: String? = null
     private var lastWorkingGroq: String? = null
@@ -150,7 +151,7 @@ class AiRepository {
         val prefs = context.getSharedPreferences("ew_models", Context.MODE_PRIVATE)
         loadModelsMemory(prefs)
         try {
-            val savedVersion = prefs.getInt("version", 3)
+            val savedVersion = prefs.getInt("version", 8)
             val savedGemini = prefs.getString("gemini", null)
             val savedGroq = prefs.getString("groq", null)
             val savedCf = prefs.getString("cloudflare", null)
@@ -426,8 +427,6 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        // WIRE FIX: ViewModel is source of truth. If it sent no PASSAGE, there is no current passage.
-        // This stops Genesis 3 leaking into weather / coding / general questions.
         val effectiveRef = if (bibleContext.contains("PASSAGE:")) currentRef else ""
         val decision = decide(question, effectiveRef, history)
         val context = decision.type
@@ -462,11 +461,12 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        for (model in groqModels) {
-            if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
-        }
+        // v8 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
         for (model in cfModels) {
             if (tryOne("Cloudflare", model, tryCloudflareStreaming(model, basePrompt, isBreakdown, question))) return@flow
+        }
+        for (model in groqModels) {
+            if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
         for (model in geminiModels) {
             if (tryOne("Gemini", model, tryGeminiStreaming(model, basePrompt, null, question, isBreakdown))) return@flow
@@ -514,17 +514,18 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            for (model in groqModels) {
+            // v8 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
+            for (model in cfModels) {
                 try {
-                    if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
+                    if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
                         return Result.success(cleanMarkdown(sb.toString()).trim())
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { lastErr = e }
             }
-            for (model in cfModels) {
+            for (model in groqModels) {
                 try {
-                    if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
+                    if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
                         return Result.success(cleanMarkdown(sb.toString()).trim())
                     }
                 } catch (e: CancellationException) { throw e }
@@ -588,8 +589,6 @@ class AiRepository {
             ActionType.NONE -> ""
         }
         val sb = StringBuilder()
-        // WIRE FIX: Only show Current reading when we actually have Bible context.
-        // If bibleContext has no PASSAGE:, this is a general / news question - show no passage.
         if (currentRef.isNotBlank() && bibleContext.contains("PASSAGE:")) {
             sb.append("Today is $today. Use $translation when quoting Scripture. Current reading: $currentRef.\n")
         } else {
@@ -600,7 +599,6 @@ class AiRepository {
         if (actionRule.isNotBlank()) sb.append("$actionRule\n")
         sb.append("\n")
         if (bibleContext.isNotBlank()) {
-            // CHAR BUDGET: 9000 normal, 10000 breakdown. Matches ChatViewModel.
             val bibleBudget = if (isBreakdown) 10000 else 9000
             sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
             sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
@@ -812,11 +810,16 @@ class AiRepository {
                 if (data.isEmpty() || data == "[DONE]") continue
                 try {
                     val json = JSONObject(data)
+                    // Worker v8 returns: data: {"result":{"response":"..."}}
                     var content = json.optJSONObject("result")?.optString("response") ?: ""
+                    if (content.isEmpty()) {
+                        content = json.optString("response", "")
+                    }
                     if (content.isEmpty()) {
                         val choices = json.optJSONArray("choices")
                         if (choices != null && choices.length() > 0) {
                             content = choices.getJSONObject(0).optJSONObject("delta")?.optString("content") ?: ""
+                            if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
                         }
                     }
                     if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
