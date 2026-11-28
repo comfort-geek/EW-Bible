@@ -34,7 +34,8 @@ data class ChatState(
     val streamingText: String = "",
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV",
-    val availableModels: List<String> = emptyList()
+    val availableModels: List<String> = emptyList(),
+    val selectedModel: String = "@cf/qwen/qwen3.8-27b"
 )
 
 class ChatViewModel(
@@ -48,6 +49,33 @@ class ChatViewModel(
 
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
+
+    // v8 - matches models.json v8 + AiRepository v8 + Worker v8
+    // Order = Default order: Cloudflare first -> Groq -> Gemini
+    private val availableModelsV8 = listOf(
+        // Cloudflare - DEFAULT
+        "@cf/qwen/qwen3.8-27b",
+        "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
+        // Groq - Fallback 1
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-120b",
+        // Gemini - Fallback 2
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen"
+    )
+
+    init {
+        // Fill availableModels immediately so UI never sees empty list
+        _state.update { it.copy(availableModels = availableModelsV8, selectedModel = "@cf/qwen/qwen3.8-27b") }
+    }
+
+    fun setSelectedModel(model: String) {
+        if (model.isBlank()) return
+        _state.update { it.copy(selectedModel = model) }
+    }
 
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
@@ -82,13 +110,23 @@ class ChatViewModel(
     fun refreshModels(context: Context) {
         viewModelScope.launch {
             runCatching { geminiRepository.refreshModels(context) }
+            // After refresh, ensure UI still has v8 list (AiRepository holds remote list internally)
+            // Keep local v8 list as source of truth for UI dropdown
+            _state.update { it.copy(availableModels = availableModelsV8) }
         }
     }
 
     fun loadChats() {
         viewModelScope.launch {
             val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
-            _state.update { it.copy(chats = entities.map { ChatItem(it.id, it.title, it.ref) }, chatsLoaded = true) }
+            _state.update {
+                it.copy(
+                    chats = entities.map { ChatItem(it.id, it.title, it.ref) },
+                    chatsLoaded = true,
+                    // FIX: ensure availableModels never empty after load
+                    availableModels = if (it.availableModels.isEmpty()) availableModelsV8 else it.availableModels
+                )
+            }
         }
     }
 
@@ -115,13 +153,14 @@ class ChatViewModel(
             val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
             val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
             bibleRef = entity.ref
-            chatTranslation = "NKJV"
+            // FIX: Don't force NKJV - keep current translation user was using
+            // chatTranslation stays as-is
             _state.update {
                 it.copy(
                     currentChatId = chatId,
                     messages = msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser) },
                     currentBibleRef = entity.ref,
-                    currentTranslation = "NKJV",
+                    currentTranslation = chatTranslation,
                     isLoading = false, streamingText = ""
                 )
             }
