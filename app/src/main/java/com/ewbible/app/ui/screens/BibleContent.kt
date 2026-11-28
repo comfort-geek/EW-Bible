@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,7 +25,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -215,12 +215,6 @@ fun BibleContent(
     val showSummary = summaryToShow != null &&
         summaryToShow.bookId == displayBook && summaryToShow.chapter == displayChapter
 
-    // FIX: Don't scrollToItem in LaunchedEffect on every chapter change.
-    // It suspends and freezes the swipe. LazyColumn with key() below
-    // already recreates and starts at top.
-    // Keep it only if user manually scrolled and chapter didn't change - removed.
-
-    // Book name for header - from your catalog order 1..66
     val displayBookName = remember(displayBook) {
         runCatching { BookCatalog.allDisplayNames()[displayBook - 1] }.getOrDefault("Book $displayBook")
     }
@@ -229,20 +223,15 @@ fun BibleContent(
         modifier = Modifier
             .fillMaxSize()
             .navigationBarsPadding()
-        // FIX: NO swipeChapter here anymore. Was covering whole screen = lag.
     ) {
         val isWide = maxWidth > 600.dp
         val horizontalPadding = if (isWide) 32.dp else 18.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // FIX: Swipe ONLY on this header. Verses scroll freely below.
+            // HEADER - PLAIN, NO SWIPE, NO ARROWS
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .swipeChapter(
-                        onNextChapter = onNextChapter,
-                        onPreviousChapter = onPreviousChapter
-                    )
                     .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp, bottom = 8.dp)
             ) {
                 Text(
@@ -304,6 +293,23 @@ fun BibleContent(
                             )
                         }
                     }
+
+                    // ONLY EDGES SWIPE - 24dp left / right, invisible
+                    // Left edge = Previous, Right edge = Next
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(24.dp)
+                            .fillMaxHeight()
+                            .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(24.dp)
+                            .fillMaxHeight()
+                            .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
+                    )
                 }
             }
         }
