@@ -91,7 +91,6 @@ private fun cleanForCopy(text: String): String {
 
 private data class SourceItem(val title: String, val url: String)
 
-// FIX: Only show sources if user asked for them
 private fun userAskedForSources(query: String): Boolean {
     val q = query.lowercase()
     return listOf(
@@ -109,8 +108,6 @@ private fun stripSourcesSection(text: String): String {
     return text.substring(0, match.range.first).trim()
 }
 
-// NEW FIX: Strip inline links when user did NOT ask for sources
-// [BibleGateway](https://...) -> BibleGateway  |  https://... -> removed
 private fun stripInlineLinks(text: String): String {
     var t = text.replace(Regex("""\[([^\]]+)\]\((https?://[^)]+)\)"""), "$1")
     t = t.replace(Regex("""https?://[^\s)]+"""), "")
@@ -214,7 +211,6 @@ private fun MessageBubble(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    // If user didn't ask for sources, strip Sources section + inline links before display AND copy
     val textForDisplay = remember(text, isUser, showSources) {
         if (isUser || showSources) text else stripInlineLinks(stripSourcesSection(text))
     }
@@ -328,7 +324,6 @@ fun AiChatScreen(
             }
             return@LaunchedEffect
         }
-        // FIX: also require current chat ref to match, so History switch works
         if (lastHandledRef == currentRef && state.currentChatId != null && state.currentBibleRef == currentRef) return@LaunchedEffect
         lastHandledRef = currentRef
         if (state.currentChatId != null && state.currentBibleRef == currentRef) return@LaunchedEffect
@@ -374,15 +369,34 @@ fun AiChatScreen(
         containerColor = background,
         topBar = {
             Column(modifier = Modifier.background(background).statusBarsPadding()) {
+                // FIX: Ask Anything on its own row - never wrapped, never squeezed
                 Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, null, tint = textColor) }
                     IconButton(onClick = { showHistory = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.History, null, tint = textColor) }
-                    Text(titleText, color = textColor, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    if (currentRef.isNotBlank()) {
-                        Text(currentRef, color = gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(
+                        text = titleText,
+                        color = textColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = true)
+                    )
                     IconButton(onClick = { viewModel.startNewChat(latestRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
+                }
+                // FIX: currentRef on its own line below - visible, no wrap, can't push title
+                if (currentRef.isNotBlank()) {
+                    Text(
+                        text = currentRef,
+                        color = gold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(start = 52.dp, end = 12.dp, bottom = 2.dp)
+                    )
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     translations.forEach { t ->
@@ -411,7 +425,6 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
             ) {
                 items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
-                    // For each AI message, check the user question right before it
                     val showSources = if (msg.isUser) false else {
                         val idx = state.messages.indexOfFirst { it.id == msg.id }
                         val prevUser = state.messages.take(idx).lastOrNull { it.isUser }
@@ -424,7 +437,6 @@ fun AiChatScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                             Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
                                 if (state.streamingText.isNotEmpty()) {
-                                    // Streaming: check last user message too
                                     val lastUser = state.messages.lastOrNull { it.isUser }
                                     val showStreamingSources = lastUser?.let { userAskedForSources(it.text) } ?: false
                                     val displayStreaming = if (showStreamingSources) state.streamingText else stripInlineLinks(stripSourcesSection(state.streamingText))
