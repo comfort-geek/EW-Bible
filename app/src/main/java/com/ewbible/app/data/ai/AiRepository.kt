@@ -418,15 +418,6 @@ class AiRepository {
         }
     }
 
-    // WIRE FIX: ViewModel is source of truth for Bible context.
-    // If ViewModel sent no PASSAGE (unrelated question), effectiveRef = "".
-    // This stops current passage leaking into weather / coding / news questions.
-    private fun effectiveRefFor(currentRef: String, bibleContext: String): String {
-        if (currentRef.isBlank()) return ""
-        if (bibleContext.contains("PASSAGE:")) return currentRef
-        return ""
-    }
-
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -435,7 +426,9 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        val effectiveRef = effectiveRefFor(currentRef, bibleContext)
+        // WIRE FIX: ViewModel is source of truth. If it sent no PASSAGE, there is no current passage.
+        // This stops Genesis 3 leaking into weather / coding / general questions.
+        val effectiveRef = if (bibleContext.contains("PASSAGE:")) currentRef else ""
         val decision = decide(question, effectiveRef, history)
         val context = decision.type
         val webContext = if (image == null) getWebContext(question, effectiveRef, history) else ""
@@ -486,7 +479,6 @@ class AiRepository {
     }.flowOn(Dispatchers.IO)
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null): Result<String> {
-        // askQuestion has no bibleContext, so no passage. effectiveRef = ""
         val decision = decide(prompt)
         val context = decision.type
         val webContext = if (image == null) getWebContext(prompt) else ""
@@ -596,8 +588,8 @@ class AiRepository {
             ActionType.NONE -> ""
         }
         val sb = StringBuilder()
-        // WIRE FIX: Only show Current reading if we REALLY have Bible context.
-        // Before: showed it even for weather/coding, so AI forced Bible answer.
+        // WIRE FIX: Only show Current reading when we actually have Bible context.
+        // If bibleContext has no PASSAGE:, this is a general / news question - show no passage.
         if (currentRef.isNotBlank() && bibleContext.contains("PASSAGE:")) {
             sb.append("Today is $today. Use $translation when quoting Scripture. Current reading: $currentRef.\n")
         } else {
@@ -608,7 +600,9 @@ class AiRepository {
         if (actionRule.isNotBlank()) sb.append("$actionRule\n")
         sb.append("\n")
         if (bibleContext.isNotBlank()) {
-            sb.append("BIBLE CONTEXT:\n${bibleContext.take(8000)}\n\n")
+            // CHAR BUDGET: 9000 normal, 10000 breakdown. Matches ChatViewModel.
+            val bibleBudget = if (isBreakdown) 10000 else 9000
+            sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
             sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
         }
         if (webContext.isNotBlank()) {
