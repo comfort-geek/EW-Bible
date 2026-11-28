@@ -234,8 +234,6 @@ class AiRepository {
         return WORLD_REGIONS.any { s.contains(it) } || s.contains("news") || s.contains("headlines") || s.contains("happening") || s.contains("latest") || s.contains("update")
     }
 
-    // FIX 1: Was missing "help me with the passage", "the passage", "help me with this", etc.
-    // Now ANY vague reference to the current passage counts, when currentRef is not blank.
     private fun shouldUseCurrentRef(question: String, currentRef: String): Boolean {
         if (currentRef.isBlank()) return false
         val q = question.lowercase().trim()
@@ -272,8 +270,6 @@ class AiRepository {
         return d.copy(action = action)
     }
 
-    // FIX 2: shouldUseCurrentRef now checked BEFORE news/factual, so vague passage
-    // questions are BIBLE, not NEWS/GENERAL. Any other topic still falls through to NEWS/GENERAL.
     private fun decideWithoutAction(
         question: String,
         currentRef: String = "",
@@ -307,7 +303,6 @@ class AiRepository {
     private fun needsWebSearch(question: String, currentRef: String = "", history: List<MessageEntity> = emptyList()): Boolean {
         val q = question.lowercase().trim()
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
-        // FIX: Passage questions never need web search - they use bibleContext.
         if (shouldUseCurrentRef(question, currentRef)) return false
         if (isWorldNewsQuery(q)) return true
         val decision = decide(question, currentRef, history)
@@ -423,6 +418,15 @@ class AiRepository {
         }
     }
 
+    // WIRE FIX: ViewModel is source of truth for Bible context.
+    // If ViewModel sent no PASSAGE (unrelated question), effectiveRef = "".
+    // This stops current passage leaking into weather / coding / news questions.
+    private fun effectiveRefFor(currentRef: String, bibleContext: String): String {
+        if (currentRef.isBlank()) return ""
+        if (bibleContext.contains("PASSAGE:")) return currentRef
+        return ""
+    }
+
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -431,11 +435,12 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        val decision = decide(question, currentRef, history)
+        val effectiveRef = effectiveRefFor(currentRef, bibleContext)
+        val decision = decide(question, effectiveRef, history)
         val context = decision.type
-        val webContext = if (image == null) getWebContext(question, currentRef, history) else ""
+        val webContext = if (image == null) getWebContext(question, effectiveRef, history) else ""
         val isBreakdown = context == ContextType.BREAKDOWN
-        val basePrompt = buildPrompt(question, currentRef, history, bibleContext, translation, webContext, isBreakdown, context, decision.action)
+        val basePrompt = buildPrompt(question, effectiveRef, history, bibleContext, translation, webContext, isBreakdown, context, decision.action)
         val errors = mutableListOf<String>()
         val groqModels = orderedModels(remoteGroq, lastWorkingGroq)
         val cfModels = orderedModels(remoteCloudflare, lastWorkingCloudflare)
@@ -481,6 +486,7 @@ class AiRepository {
     }.flowOn(Dispatchers.IO)
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null): Result<String> {
+        // askQuestion has no bibleContext, so no passage. effectiveRef = ""
         val decision = decide(prompt)
         val context = decision.type
         val webContext = if (image == null) getWebContext(prompt) else ""
@@ -590,10 +596,9 @@ class AiRepository {
             ActionType.NONE -> ""
         }
         val sb = StringBuilder()
-        // FIX 3: Always show currentRef if we have it, and always keep bibleContext if we have it.
-        // Old: only if context == BIBLE/BREAKDOWN, and bibleContext dropped otherwise.
-        // New: bibleContext is grounding. Relevance rule tells model when to use vs ignore it.
-        if (currentRef.isNotBlank()) {
+        // WIRE FIX: Only show Current reading if we REALLY have Bible context.
+        // Before: showed it even for weather/coding, so AI forced Bible answer.
+        if (currentRef.isNotBlank() && bibleContext.contains("PASSAGE:")) {
             sb.append("Today is $today. Use $translation when quoting Scripture. Current reading: $currentRef.\n")
         } else {
             sb.append("Today is $today.\n")
