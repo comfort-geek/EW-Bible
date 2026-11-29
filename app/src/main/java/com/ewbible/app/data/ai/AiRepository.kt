@@ -47,6 +47,14 @@ class AiRepository {
     private var lastWorkingLoaded = false
     private var appContext: Context? = null
 
+    // MATCHES WORKER + PYTHON TEST - Worker only checks X-EW-App
+    // No Origin / Referer / Sec-Fetch / Sec-Ch-Ua needed
+    private fun HttpURLConnection.applyWorkerHeaders() {
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty(PROXY_HEADER, PROXY_VALUE)
+        setRequestProperty("User-Agent", USER_AGENT)
+    }
+
     private fun orderedModels(models: List<String>, lastWorking: String?): List<String> {
         if (lastWorking == null || !models.contains(lastWorking)) return models
         return listOf(lastWorking) + models.filter { it != lastWorking }
@@ -333,19 +341,9 @@ class AiRepository {
             val searchUrl = URL(PROXY_BASE + "search")
             conn = (searchUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
+                applyWorkerHeaders()
                 setRequestProperty("Accept", "application/json, text/plain, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Origin", "https://ewbible.comfortcha34.workers.dev")
-                setRequestProperty("Referer", "https://ewbible.comfortcha34.workers.dev/")
-                setRequestProperty("Sec-Fetch-Dest", "empty")
-                setRequestProperty("Sec-Fetch-Mode", "cors")
-                setRequestProperty("Sec-Fetch-Site", "same-origin")
-                setRequestProperty("Sec-Ch-Ua", "\"Chromium\";v=\"126\", \"Google Chrome\";v=\"126\", \"Not-A.Brand\";v=\"99\"")
-                setRequestProperty("Sec-Ch-Ua-Mobile", "?1")
-                setRequestProperty("Sec-Ch-Ua-Platform", "\"Android\"")
-                setRequestProperty(PROXY_HEADER, PROXY_VALUE)
-                setRequestProperty("User-Agent", USER_AGENT)
                 connectTimeout = 2500
                 readTimeout = SEARCH_TIMEOUT_MS.toInt()
                 doOutput = true
@@ -674,14 +672,9 @@ class AiRepository {
             val url = URL(PROXY_BASE + "gemini?model=$model")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
+                applyWorkerHeaders()
                 setRequestProperty("Accept", "application/json, text/event-stream, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Origin", "https://ewbible.comfortcha34.workers.dev")
-                setRequestProperty("Referer", "https://ewbible.comfortcha34.workers.dev/")
-                setRequestProperty("Sec-Fetch-Mode", "cors")
-                setRequestProperty(PROXY_HEADER, PROXY_VALUE)
-                setRequestProperty("User-Agent", USER_AGENT)
                 connectTimeout = 1000
                 readTimeout = 80000
                 doOutput = true
@@ -727,14 +720,9 @@ class AiRepository {
             val url = URL(PROXY_BASE + "groq")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
+                applyWorkerHeaders()
                 setRequestProperty("Accept", "application/json, text/event-stream, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Origin", "https://ewbible.comfortcha34.workers.dev")
-                setRequestProperty("Referer", "https://ewbible.comfortcha34.workers.dev/")
-                setRequestProperty("Sec-Fetch-Mode", "cors")
-                setRequestProperty(PROXY_HEADER, PROXY_VALUE)
-                setRequestProperty("User-Agent", USER_AGENT)
                 connectTimeout = 2000
                 readTimeout = 90000
                 doOutput = true
@@ -778,14 +766,9 @@ class AiRepository {
             val url = URL(PROXY_BASE + "cloudflare")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
+                applyWorkerHeaders()
                 setRequestProperty("Accept", "application/json, text/event-stream, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Origin", "https://ewbible.comfortcha34.workers.dev")
-                setRequestProperty("Referer", "https://ewbible.comfortcha34.workers.dev/")
-                setRequestProperty("Sec-Fetch-Mode", "cors")
-                setRequestProperty(PROXY_HEADER, PROXY_VALUE)
-                setRequestProperty("User-Agent", USER_AGENT)
                 connectTimeout = 2000
                 readTimeout = 90000
                 doOutput = true
