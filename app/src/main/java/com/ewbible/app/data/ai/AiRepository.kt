@@ -31,7 +31,7 @@ class AiRepository {
     private val REMOTE_MODELS_URL =
         "https://raw.githubusercontent.com/comfort-geek/EW-Bible/main/models.json"
 
-    // v8 - matches models.json v8 + worker v8
+    // v8.1 - matches models.json v8 + worker v8.1 (worker fallback 4096)
     private val FALLBACK_GEMINI = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
     private val FALLBACK_GROQ = listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
     private val FALLBACK_CLOUDFLARE = listOf("@cf/qwen/qwen3.8-27b", "@cf/deepseek-ai/deepseek-v4.1-flash-1017", "@cf/meta/llama-3.1-8b-instruct-fast")
@@ -459,7 +459,7 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        // v8 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
+        // v8.1 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
         for (model in cfModels) {
             if (tryOne("Cloudflare", model, tryCloudflareStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
@@ -512,7 +512,7 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            // v8 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
+            // v8.1 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
             for (model in cfModels) {
                 try {
                     if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
@@ -543,13 +543,14 @@ class AiRepository {
 
     fun persistModelsMemory(context: Context) { saveModelsMemory(context) }
 
+    // FIXED TOKENS - v8.1 - Matches Worker fallback 4096, fast for short, full for breakdown
     private fun maxTokensFor(question: String, isBreakdown: Boolean): Int {
-        if (isBreakdown) return MAX_TOKENS
+        if (isBreakdown) return MAX_TOKENS // 4096
         return when {
-            question.length < 20 -> 2048
-            question.length < 60 -> 2048
-            question.length < 150 -> 3072
-            else -> MAX_TOKENS
+            question.length < 20 -> 1024
+            question.length < 60 -> 1536
+            question.length < 150 -> 2048
+            else -> 2048
         }
     }
 
@@ -793,7 +794,6 @@ class AiRepository {
                 if (data.isEmpty() || data == "[DONE]") continue
                 try {
                     val json = JSONObject(data)
-                    // Worker v8 returns: data: {"result":{"response":"..."}}
                     var content = json.optJSONObject("result")?.optString("response") ?: ""
                     if (content.isEmpty()) {
                         content = json.optString("response", "")
