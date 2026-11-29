@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
                                     if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
                                         return ChatViewModel(
                                             bibleDao = dao,
-                                            geminiRepository = aiRepository,
+                                            aiRepository = aiRepository,
                                             syncManager = syncManager
                                         ) as T
                                     }
@@ -141,12 +141,9 @@ class MainActivity : ComponentActivity() {
                         val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
                         val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
 
-                        // ✅ FIX: Tell HomeViewModel when network changes
-                        // This is what makes SettingsPanel show "Not yet synced" offline
                         DisposableEffect(homeViewModel) {
                             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-                            // Set initial state immediately
                             homeViewModel.setOnline(isCurrentlyOnline())
 
                             val callback = object : ConnectivityManager.NetworkCallback() {
