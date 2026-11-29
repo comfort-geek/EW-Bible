@@ -51,7 +51,7 @@ class ChatViewModel(
     private var chatTranslation: String = "NKJV"
 
     // v13 - matches models.json v13 + AiRepository v13 + Worker v13
-    // Order = Groq -> Gemini -> OpenRouter -> Cloudflare LAST
+    // Order = Groq -> Gemini -> OpenRouter LAST - NO Cloudflare
     private val availableModelsV13 = listOf(
         // Groq - DEFAULT
         "openai/gpt-oss-120b",
@@ -61,14 +61,10 @@ class ChatViewModel(
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
-        // OpenRouter - Fallback 2 - NEW in v13
+        // OpenRouter - LAST - NEW in v13
         "baidu/ernie-5.5-flash-preview:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "openrouter/free",
-        // Cloudflare - LAST RESORT ONLY
-        "@cf/qwen/qwen3.8-27b",
-        "@cf/meta/llama-3.1-8b-instruct-fast",
-        "@cf/zai-org/glm-4.7-flash"
+        "openrouter/free"
     )
 
     init {
