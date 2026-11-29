@@ -11,13 +11,13 @@
   ],
   "cloudflare": [
     "@cf/qwen/qwen3.8-27b",
-    "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-    "@cf/zai-org/glm-5.3-flash"
+    "@cf/meta/llama-3.1-8b-instruct-fast",
+    "@cf/zai-org/glm-4.7-flash"
   ],
   "defaults": {
     "gemini": "gemini-4-hydrogen",
     "groq": "openai/gpt-oss-120b",
     "cloudflare": "@cf/qwen/qwen3.8-27b"
   },
-  "version": 9
+  "version": 10
 }
