@@ -10,13 +10,15 @@
     "openai/gpt-oss-20b"
   ],
   "openrouter": [
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free"
   ],
   "defaults": {
     "groq": "openai/gpt-oss-120b",
     "gemini": "gemini-4-hydrogen",
-    "openrouter": "openrouter/free"
+    "openrouter": "baidu/ernie-5.5-flash-preview:free"
   },
   "priority": ["groq", "gemini", "openrouter"],
-  "version": 11
+  "version": 12
 }
