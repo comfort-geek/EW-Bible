@@ -18,11 +18,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +38,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -50,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URLDecoder
 import java.net.URLEncoder
+import kotlin.math.abs
 
 private val DISPLAY_NAMES: List<String> = BookCatalog.allDisplayNames()
 private val BOOK_PATTERN = DISPLAY_NAMES
@@ -209,8 +213,6 @@ private fun splitIntoParagraphs(full: SpannableString): List<SpannableString> {
     return result
 }
 
-// FIX: Combine 8 paragraphs into 1 CharSequence, so 1 TextView shows 8 paragraphs.
-// SpannableStringBuilder.append() copies spans, so links still work.
 private fun combineChunk(chunk: List<SpannableString>): CharSequence {
     val b = SpannableStringBuilder()
     for ((i, p) in chunk.withIndex()) {
@@ -218,6 +220,33 @@ private fun combineChunk(chunk: List<SpannableString>): CharSequence {
         if (i < chunk.size - 1) b.append("\n\n")
     }
     return b
+}
+
+// EDGE SWIPE ONLY - same as BibleContent
+private fun Modifier.swipeChapter(
+    onNextChapter: () -> Unit,
+    onPreviousChapter: () -> Unit
+): Modifier {
+    val nextState by rememberUpdatedState(onNextChapter)
+    val prevState by rememberUpdatedState(onPreviousChapter)
+    return pointerInput(Unit) {
+        var totalDx = 0f
+        var totalDy = 0f
+        var fired = false
+        detectHorizontalDragGestures(
+            onHorizontalDrag = { change, delta ->
+                if (fired) return@detectHorizontalDragGestures
+                totalDx += delta
+                totalDy += abs(change.position.y - change.previousPosition.y)
+                if (abs(totalDx) > 90 * density && abs(totalDx) > abs(totalDy) * 1.5f) {
+                    fired = true
+                    if (totalDx < 0) nextState() else prevState()
+                }
+            },
+            onDragEnd = { totalDx = 0f; totalDy = 0f; fired = false },
+            onDragCancel = { totalDx = 0f; totalDy = 0f; fired = false }
+        )
+    }
 }
 
 @Composable
@@ -269,7 +298,6 @@ fun OpenEWContent(
     val displayKey = if (paragraphs != null) cacheKey else lastGoodKey
     val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else lastGoodKey
 
-    // FIX: Chunk paragraphs so LazyColumn has ~12 items, not ~100
     val chunked = remember(displayParagraphs, displayKey) {
         displayParagraphs.chunked(8).map { combineChunk(it) }
     }
@@ -280,6 +308,7 @@ fun OpenEWContent(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // HEADER - PLAIN, NO SWIPE, NO ARROWS
         Text(
             text = displayTitle,
             color = textColor,
@@ -288,108 +317,113 @@ fun OpenEWContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
-                .pointerInput(cacheKey) {
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onDragCancel = { totalDrag = 0f },
-                        onDragEnd = {
-                            when {
-                                totalDrag < -120f -> currentOnNext()
-                                totalDrag > 120f -> currentOnPrev()
-                            }
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
-                    )
-                }
         )
 
-        if (hasError && displayParagraphs.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(18.dp)) {
-                Text(
-                    "Could not load commentary. Swipe to try another chapter.",
-                    color = textColor.copy(alpha = 0.6f),
-                    fontSize = effectiveFontSize.sp,
-                    lineHeight = (effectiveFontSize + 8).sp
-                )
-            }
-        } else if (displayParagraphs.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(18.dp)) {
-                Text(
-                    "Loading commentary...",
-                    color = textColor.copy(alpha = 0.4f),
-                    fontSize = effectiveFontSize.sp
-                )
-            }
-        } else {
-            key(displayKey) {
-                val listState = rememberLazyListState()
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
-                ) {
-                    // FIXED: contentType and key lambdas need explicit (Int, CharSequence) types
-                    // Old: contentType = { "chunk" } -> Kotlin could not infer index/it/chunkText
-                    itemsIndexed(
-                        items = chunked,
-                        key = { index: Int, _: CharSequence -> "$displayKey-chunk-$index" },
-                        contentType = { _: Int, _: CharSequence -> "chunk" }
-                    ) { _: Int, chunkText: CharSequence ->
-                        AndroidView(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                            factory = { ctx ->
-                                TextView(ctx).apply {
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                    setLineSpacing(0f, 1.45f)
-                                    setTextColor(textColor.toArgb())
-                                    breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                                    hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-                                    isVerticalScrollBarEnabled = false
-                                    movementMethod = object : LinkMovementMethod() {
-                                        override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
-                                            if (event.action == MotionEvent.ACTION_UP) {
-                                                val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
-                                                val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
-                                                val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
-                                                if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
-                                                val line = layout.getLineForVertical(y)
-                                                val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-                                                val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
-                                                if (link != null && link.url.startsWith("ew://verse")) {
-                                                    runCatching {
-                                                        val query = link.url.substringAfter("?", "")
-                                                        val params = query.split("&").associate {
-                                                            val parts = it.split("=", limit = 2)
-                                                            if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
+        // CONTENT + EDGE SWIPE
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            if (hasError && displayParagraphs.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+                    Text(
+                        "Could not load commentary. Swipe to try another chapter.",
+                        color = textColor.copy(alpha = 0.6f),
+                        fontSize = effectiveFontSize.sp,
+                        lineHeight = (effectiveFontSize + 8).sp
+                    )
+                }
+            } else if (displayParagraphs.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+                    Text(
+                        "Loading commentary...",
+                        color = textColor.copy(alpha = 0.4f),
+                        fontSize = effectiveFontSize.sp
+                    )
+                }
+            } else {
+                key(displayKey) {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+                    ) {
+                        itemsIndexed(
+                            items = chunked,
+                            key = { index: Int, _: CharSequence -> "$displayKey-chunk-$index" },
+                            contentType = { _: Int, _: CharSequence -> "chunk" }
+                        ) { _: Int, chunkText: CharSequence ->
+                            AndroidView(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                factory = { ctx ->
+                                    TextView(ctx).apply {
+                                        setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                        setLineSpacing(0f, 1.45f)
+                                        setTextColor(textColor.toArgb())
+                                        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                                        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+                                        isVerticalScrollBarEnabled = false
+                                        movementMethod = object : LinkMovementMethod() {
+                                            override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
+                                                if (event.action == MotionEvent.ACTION_UP) {
+                                                    val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
+                                                    val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
+                                                    val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
+                                                    if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
+                                                    val line = layout.getLineForVertical(y)
+                                                    val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+                                                    val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
+                                                    if (link != null && link.url.startsWith("ew://verse")) {
+                                                        runCatching {
+                                                            val query = link.url.substringAfter("?", "")
+                                                            val params = query.split("&").associate {
+                                                                val parts = it.split("=", limit = 2)
+                                                                if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
+                                                            }
+                                                            val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
+                                                            val c = params["chapter"]?.toIntOrNull() ?: currentChapter
+                                                            val v = params["verse"]?.toIntOrNull() ?: 1
+                                                            val end = params["endVerse"]?.toIntOrNull() ?: v
+                                                            currentOnVerseClick(b, c, v, end)
                                                         }
-                                                        val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
-                                                        val c = params["chapter"]?.toIntOrNull() ?: currentChapter
-                                                        val v = params["verse"]?.toIntOrNull() ?: 1
-                                                        val end = params["endVerse"]?.toIntOrNull() ?: v
-                                                        currentOnVerseClick(b, c, v, end)
+                                                        return true
                                                     }
-                                                    return true
                                                 }
+                                                return super.onTouchEvent(widget, buffer, event)
                                             }
-                                            return super.onTouchEvent(widget, buffer, event)
                                         }
                                     }
+                                },
+                                update = { textView ->
+                                    textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                    textView.setTextColor(textColor.toArgb())
+                                    if (textView.tag !== chunkText) {
+                                        textView.tag = chunkText
+                                        textView.text = chunkText
+                                    }
                                 }
-                            },
-                            update = { textView ->
-                                textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                textView.setTextColor(textColor.toArgb())
-                                if (textView.tag !== chunkText) {
-                                    textView.tag = chunkText
-                                    textView.text = chunkText
-                                }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
+
+            // ONLY EDGES SWIPE - 24dp left / right, invisible
+            // Left edge = Previous, Right edge = Next
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev)
+            )
         }
     }
 }
