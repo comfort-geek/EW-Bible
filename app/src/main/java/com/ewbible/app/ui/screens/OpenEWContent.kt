@@ -222,7 +222,6 @@ private fun combineChunk(chunk: List<SpannableString>): CharSequence {
     return b
 }
 
-// FIX: Added @Composable - was missing, caused build error at line 226
 @Composable
 private fun Modifier.swipeChapter(
     onNextChapter: () -> Unit,
@@ -256,7 +255,7 @@ fun OpenEWContent(
     fontSize: Float,
     textColor: Color,
     hasError: Boolean = false,
-    isLoading: Boolean = false,
+    isLoading: Boolean = false, // kept for API compat, NOT used for UI - no loading text
     bookName: String = "",
     chapter: Int = 1,
     onVerseClick: (book: String, chapter: Int, verse: Int, endVerse: Int) -> Unit = { _, _, _, _ -> },
@@ -270,6 +269,7 @@ fun OpenEWContent(
     val currentOnVerseClick by rememberUpdatedState(onVerseClick)
     val currentOnNext by rememberUpdatedState(onNextChapter)
     val currentOnPrev by rememberUpdatedState(onPreviousChapter)
+    val currentOnPrefetch by rememberUpdatedState(onPrefetchChapter)
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
 
     val cacheKey = "$bookName-$chapter"
@@ -295,9 +295,21 @@ fun OpenEWContent(
             lastGoodKey = cacheKey
         }
     }
+
+    // INSTANT OPEN: if new chapter not ready yet, keep showing previous chapter instantly. No blank, no loading.
     val displayParagraphs = paragraphs ?: lastGoodParagraphs ?: emptyList()
     val displayKey = if (paragraphs != null) cacheKey else lastGoodKey
     val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else lastGoodKey
+
+    // Prefetch next + previous in background while user reads - so swipe is instant too
+    LaunchedEffect(bookName, chapter) {
+        val bookId = BookCatalog.id(bookName)
+        if (bookId != 0) {
+            val total = BookCatalog.chapters(bookId)
+            if (chapter + 1 <= total) currentOnPrefetch(bookName, chapter + 1)
+            if (chapter - 1 >= 1) currentOnPrefetch(bookName, chapter - 1)
+        }
+    }
 
     val chunked = remember(displayParagraphs, displayKey) {
         displayParagraphs.chunked(8).map { combineChunk(it) }
@@ -324,22 +336,21 @@ fun OpenEWContent(
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            if (hasError && displayParagraphs.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
-                    Text(
-                        "Could not load commentary. Swipe to try another chapter.",
-                        color = textColor.copy(alpha = 0.6f),
-                        fontSize = effectiveFontSize.sp,
-                        lineHeight = (effectiveFontSize + 8).sp
-                    )
-                }
-            } else if (displayParagraphs.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
-                    Text(
-                        "Loading commentary...",
-                        color = textColor.copy(alpha = 0.4f),
-                        fontSize = effectiveFontSize.sp
-                    )
+            // INSTANT: no loading text. If truly no content and no cache, show blank - parent prewarms so this rarely happens.
+            // If hasError and nothing to show, show error. Otherwise show content instantly.
+            if (displayParagraphs.isEmpty()) {
+                if (hasError) {
+                    Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+                        Text(
+                            "Could not load commentary. Swipe to try another chapter.",
+                            color = textColor.copy(alpha = 0.6f),
+                            fontSize = effectiveFontSize.sp,
+                            lineHeight = (effectiveFontSize + 8).sp
+                        )
+                    }
+                } else {
+                    // Empty but not error = show nothing, wait for parent to prewarm. No loading text, no waiting UI.
+                    Box(modifier = Modifier.fillMaxSize())
                 }
             } else {
                 key(displayKey) {
