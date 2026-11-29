@@ -31,15 +31,15 @@ class AiRepository {
     private val REMOTE_MODELS_URL =
         "https://raw.githubusercontent.com/comfort-geek/EW-Bible/main/models.json"
 
-    // v8.1 - matches models.json v8 + worker v8.1 (worker fallback 4096)
-    private val FALLBACK_GEMINI = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
-    private val FALLBACK_GROQ = listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
-    private val FALLBACK_CLOUDFLARE = listOf("@cf/qwen/qwen3.8-27b", "@cf/deepseek-ai/deepseek-v4.1-flash-1017", "@cf/meta/llama-3.1-8b-instruct-fast")
+    // v10 - matches models.json v10 + worker v10 (worker fallback 4096)
+    private val FALLBACK_GEMINI = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
+    private val FALLBACK_GROQ = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+    private val FALLBACK_CLOUDFLARE = listOf("@cf/qwen/qwen3.8-27b", "@cf/meta/llama-3.1-8b-instruct-fast", "@cf/zai-org/glm-4.7-flash")
 
     private var remoteGemini = FALLBACK_GEMINI
     private var remoteGroq = FALLBACK_GROQ
     private var remoteCloudflare = FALLBACK_CLOUDFLARE
-    private var remoteVersion = 8
+    private var remoteVersion = 10
 
     private var lastWorkingGemini: String? = null
     private var lastWorkingGroq: String? = null
@@ -159,7 +159,7 @@ class AiRepository {
         val prefs = context.getSharedPreferences("ew_models", Context.MODE_PRIVATE)
         loadModelsMemory(prefs)
         try {
-            val savedVersion = prefs.getInt("version", 8)
+            val savedVersion = prefs.getInt("version", 10)
             val savedGemini = prefs.getString("gemini", null)
             val savedGroq = prefs.getString("groq", null)
             val savedCf = prefs.getString("cloudflare", null)
@@ -459,15 +459,15 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        // v8.1 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
-        for (model in cfModels) {
-            if (tryOne("Cloudflare", model, tryCloudflareStreaming(model, basePrompt, isBreakdown, question))) return@flow
-        }
+        // v10 ORDER: Groq -> Gemini -> Cloudflare LAST (saves 10k neurons/day)
         for (model in groqModels) {
             if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
         for (model in geminiModels) {
             if (tryOne("Gemini", model, tryGeminiStreaming(model, basePrompt, null, question, isBreakdown))) return@flow
+        }
+        for (model in cfModels) {
+            if (tryOne("Cloudflare", model, tryCloudflareStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
         if (errors.isNotEmpty() && errors.all { it.contains("429") }) {
             emit("Free daily limit reached for today. Please try again tomorrow.")
@@ -512,15 +512,7 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            // v8.1 DEFAULT ORDER: Cloudflare Qwen first -> Groq -> Gemini
-            for (model in cfModels) {
-                try {
-                    if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
-                        return Result.success(cleanMarkdown(sb.toString()).trim())
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { lastErr = e }
-            }
+            // v10 ORDER: Groq -> Gemini -> Cloudflare LAST (saves 10k neurons/day)
             for (model in groqModels) {
                 try {
                     if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
@@ -537,13 +529,21 @@ class AiRepository {
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { lastErr = e }
             }
+            for (model in cfModels) {
+                try {
+                    if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
+                        return Result.success(cleanMarkdown(sb.toString()).trim())
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { lastErr = e }
+            }
             Result.failure(lastErr ?: Exception("I am busy right now. Please try again in a minute."))
         } catch (e: CancellationException) { throw e }
     }
 
     fun persistModelsMemory(context: Context) { saveModelsMemory(context) }
 
-    // FIXED TOKENS - v8.1 - Matches Worker fallback 4096, fast for short, full for breakdown
+    // FIXED TOKENS - v10 - Matches Worker fallback 4096, fast for short, full for breakdown
     private fun maxTokensFor(question: String, isBreakdown: Boolean): Int {
         if (isBreakdown) return MAX_TOKENS // 4096
         return when {
