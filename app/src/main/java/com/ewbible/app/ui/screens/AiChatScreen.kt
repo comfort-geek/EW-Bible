@@ -297,7 +297,6 @@ fun AiChatScreen(
         }
     }
 
-    // BIBLE MODE: keep currentRef -> tells ViewModel / AiRepository which passage to use
     LaunchedEffect(currentRef) {
         if (currentRef.isNotBlank()) {
             viewModel.setScreenContext(currentRef, selectedTranslation)
@@ -331,15 +330,55 @@ fun AiChatScreen(
         viewModel.startNewChat(currentRef, selectedTranslation)
     }
 
-    LaunchedEffect(state.messages.size, state.isLoading, state.streamingText.length / 300) {
-        if (state.messages.isEmpty() && !state.isLoading) return@LaunchedEffect
-        val lastIndex = state.messages.size
-        val visible = listState.layoutInfo.visibleItemsInfo
-        val lastVisible = visible.lastOrNull()?.index ?: 0
-        val isNearBottom = lastVisible >= lastIndex - 2
-        if (isNearBottom) {
-            runCatching { listState.scrollToItem(lastIndex) }
+    // FIX: Stable scroll - only scroll if user was already at bottom.
+    // Track it via snapshotFlow, not via layoutInfo inside LaunchedEffect (that itself recomposes).
+    var userAtBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }.collect { userAtBottom = it }
+    }
+
+    // FIX: Correct target index + throttled. Total items = messages + (1 if loading)
+    // Old code used messages.size even when loading item exists -> off-by-one jump.
+    val totalItems = state.messages.size + if (state.isLoading) 1 else 0
+    val scrollTrigger = state.messages.size to (state.streamingText.length / 500)
+    LaunchedEffect(scrollTrigger, state.isLoading) {
+        if (totalItems == 0) return@LaunchedEffect
+        if (!userAtBottom) return@LaunchedEffect
+        // scrollToItem, NOT animate - animate fights streaming
+        runCatching { listState.scrollToItem(totalItems - 1) }
+    }
+
+    // FIX: Pre-compute showSources once per messages list, not per-item per-frame.
+    // Old code did indexOfFirst inside items{} -> O(n^2) on every streaming char -> jank.
+    val showSourcesById = remember(state.messages) {
+        val map = mutableMapOf<String, Boolean>()
+        var lastUserAsked = false
+        for (msg in state.messages) {
+            if (msg.isUser) {
+                lastUserAsked = userAskedForSources(msg.text)
+                map[msg.id] = false
+            } else {
+                map[msg.id] = lastUserAsked
+            }
         }
+        map
+    }
+    val lastUserAskedForStreaming = remember(state.messages) {
+        state.messages.lastOrNull { it.isUser }?.let { userAskedForSources(it.text) } ?: false
+    }
+    // FIX: Throttle streaming text parsing - don't re-run heavy regex on every token.
+    // Bucket to 500 chars for scroll, and for display use streamingText directly,
+    // LinkText already remembers by text, so this is stable.
+    val displayStreaming = remember(state.streamingText, lastUserAskedForStreaming) {
+        if (lastUserAskedForStreaming) state.streamingText else stripInlineLinks(stripSourcesSection(state.streamingText))
     }
 
     val gray = remember { Color.Gray }
@@ -370,13 +409,9 @@ fun AiChatScreen(
         containerColor = background,
         topBar = {
             Column(modifier = Modifier.background(background).statusBarsPadding()) {
-                // FIX: Ask Anything + Book/Chapter on SAME top row, both CenterVertically aligned
-                // currentRef is still here, still drives Bible Mode - just moved up, not removed
                 Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, null, tint = textColor) }
                     IconButton(onClick = { showHistory = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.History, null, tint = textColor) }
-
-                    // Ask Anything - flexible, won't push chapter off screen
                     Text(
                         text = titleText,
                         color = textColor,
@@ -387,9 +422,6 @@ fun AiChatScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-
-                    // Book / Chapter - SAME row, SAME vertical center as Ask Anything
-                    // This is the visual label only - logic still uses currentRef / latestRef below
                     if (currentRef.isNotBlank()) {
                         Text(
                             text = currentRef,
@@ -402,11 +434,8 @@ fun AiChatScreen(
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-
                     IconButton(onClick = { viewModel.startNewChat(latestRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
-
-                // Translations row - unchanged
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     translations.forEach { t ->
                         val isSelected = selectedTranslation == t
@@ -434,21 +463,15 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
             ) {
                 items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
-                    val showSources = if (msg.isUser) false else {
-                        val idx = state.messages.indexOfFirst { it.id == msg.id }
-                        val prevUser = state.messages.take(idx).lastOrNull { it.isUser }
-                        prevUser?.let { userAskedForSources(it.text) } ?: false
-                    }
-                    MessageBubble(text = msg.text, isUser = msg.isUser, textColor = textColor, gold = gold, panel = panel, showSources = showSources)
+                    MessageBubble(text = msg.text, isUser = msg.isUser, textColor = textColor, gold = gold, panel = panel, showSources = showSourcesById[msg.id] ?: false)
                 }
                 if (state.isLoading) {
-                    item(key = "loading-${state.currentChatId}", contentType = "loading") {
+                    // FIX: Stable key - don't include chatId that changes, keep one stable loading item
+                    // so LazyColumn doesn't recreate it on every chunk.
+                    item(key = "loading", contentType = "loading") {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                             Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
                                 if (state.streamingText.isNotEmpty()) {
-                                    val lastUser = state.messages.lastOrNull { it.isUser }
-                                    val showStreamingSources = lastUser?.let { userAskedForSources(it.text) } ?: false
-                                    val displayStreaming = if (showStreamingSources) state.streamingText else stripInlineLinks(stripSourcesSection(state.streamingText))
                                     LinkText(text = displayStreaming, color = textColor, modifier = Modifier.fillMaxWidth())
                                 } else {
                                     Text(text = thinkingText, color = textColor, fontSize = 15.sp)
@@ -475,6 +498,8 @@ fun AiChatScreen(
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
                         selectedImage = null
+                        // FIX: On send, force scroll to bottom once, don't let throttling delay it
+                        userAtBottom = true
                     },
                     enabled = input.isNotBlank(),
                     modifier = Modifier.size(40.dp)
