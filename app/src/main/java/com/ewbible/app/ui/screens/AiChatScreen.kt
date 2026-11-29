@@ -207,6 +207,7 @@ private fun MessageBubble(
     gold: Color,
     panel: Color,
     showSources: Boolean = false,
+    provider: String = "",
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -246,14 +247,25 @@ private fun MessageBubble(
             }
         }
         if (!isUser) {
-            IconButton(
-                onClick = {
-                    clipboard.setText(AnnotatedString(cleanTextForCopy))
-                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.size(32.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(cleanTextForCopy))
+                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                }
+                if (provider.isNotBlank()) {
+                    Text(
+                        text = "Answered by $provider",
+                        fontSize = 10.sp,
+                        color = Color.Gray
+                    )
+                }
             }
         }
     }
@@ -330,8 +342,6 @@ fun AiChatScreen(
         viewModel.startNewChat(currentRef, selectedTranslation)
     }
 
-    // FIX: Stable scroll - only scroll if user was already at bottom.
-    // Track it via snapshotFlow, not via layoutInfo inside LaunchedEffect (that itself recomposes).
     var userAtBottom by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         snapshotFlow {
@@ -345,19 +355,14 @@ fun AiChatScreen(
         }.collect { userAtBottom = it }
     }
 
-    // FIX: Correct target index + throttled. Total items = messages + (1 if loading)
-    // Old code used messages.size even when loading item exists -> off-by-one jump.
     val totalItems = state.messages.size + if (state.isLoading) 1 else 0
     val scrollTrigger = state.messages.size to (state.streamingText.length / 500)
     LaunchedEffect(scrollTrigger, state.isLoading) {
         if (totalItems == 0) return@LaunchedEffect
         if (!userAtBottom) return@LaunchedEffect
-        // scrollToItem, NOT animate - animate fights streaming
         runCatching { listState.scrollToItem(totalItems - 1) }
     }
 
-    // FIX: Pre-compute showSources once per messages list, not per-item per-frame.
-    // Old code did indexOfFirst inside items{} -> O(n^2) on every streaming char -> jank.
     val showSourcesById = remember(state.messages) {
         val map = mutableMapOf<String, Boolean>()
         var lastUserAsked = false
@@ -374,9 +379,6 @@ fun AiChatScreen(
     val lastUserAskedForStreaming = remember(state.messages) {
         state.messages.lastOrNull { it.isUser }?.let { userAskedForSources(it.text) } ?: false
     }
-    // FIX: Throttle streaming text parsing - don't re-run heavy regex on every token.
-    // Bucket to 500 chars for scroll, and for display use streamingText directly,
-    // LinkText already remembers by text, so this is stable.
     val displayStreaming = remember(state.streamingText, lastUserAskedForStreaming) {
         if (lastUserAskedForStreaming) state.streamingText else stripInlineLinks(stripSourcesSection(state.streamingText))
     }
@@ -463,11 +465,17 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
             ) {
                 items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
-                    MessageBubble(text = msg.text, isUser = msg.isUser, textColor = textColor, gold = gold, panel = panel, showSources = showSourcesById[msg.id] ?: false)
+                    MessageBubble(
+                        text = msg.text,
+                        isUser = msg.isUser,
+                        textColor = textColor,
+                        gold = gold,
+                        panel = panel,
+                        showSources = showSourcesById[msg.id] ?: false,
+                        provider = msg.provider
+                    )
                 }
                 if (state.isLoading) {
-                    // FIX: Stable key - don't include chatId that changes, keep one stable loading item
-                    // so LazyColumn doesn't recreate it on every chunk.
                     item(key = "loading", contentType = "loading") {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                             Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
@@ -498,7 +506,6 @@ fun AiChatScreen(
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
                         selectedImage = null
-                        // FIX: On send, force scroll to bottom once, don't let throttling delay it
                         userAtBottom = true
                     },
                     enabled = input.isNotBlank(),
