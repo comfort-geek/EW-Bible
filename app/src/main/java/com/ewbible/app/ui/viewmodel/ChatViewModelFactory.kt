@@ -17,7 +17,7 @@ class ChatViewModelFactory(
         if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
             return ChatViewModel(
                 bibleDao = dao,
-                geminiRepository = aiRepository,
+                aiRepository = aiRepository,
                 syncManager = syncManager
             ) as T
         }
