@@ -9,15 +9,14 @@
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b"
   ],
-  "cloudflare": [
-    "@cf/qwen/qwen3.8-27b",
-    "@cf/meta/llama-3.1-8b-instruct-fast",
-    "@cf/zai-org/glm-4.7-flash"
+  "openrouter": [
+    "openrouter/free"
   ],
   "defaults": {
-    "gemini": "gemini-4-hydrogen",
     "groq": "openai/gpt-oss-120b",
-    "cloudflare": "@cf/qwen/qwen3.8-27b"
+    "gemini": "gemini-4-hydrogen",
+    "openrouter": "openrouter/free"
   },
-  "version": 10
+  "priority": ["groq", "gemini", "openrouter"],
+  "version": 11
 }
