@@ -222,7 +222,8 @@ private fun combineChunk(chunk: List<SpannableString>): CharSequence {
     return b
 }
 
-// EDGE SWIPE ONLY - same as BibleContent
+// FIX: Added @Composable - was missing, caused build error at line 226
+@Composable
 private fun Modifier.swipeChapter(
     onNextChapter: () -> Unit,
     onPreviousChapter: () -> Unit
@@ -409,7 +410,6 @@ fun OpenEWContent(
             }
 
             // ONLY EDGES SWIPE - 24dp left / right, invisible
-            // Left edge = Previous, Right edge = Next
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
