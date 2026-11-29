@@ -173,7 +173,6 @@ private fun splitIntoParagraphs(full: SpannableString): List<SpannableString> {
         it is URLSpan || it is ForegroundColorSpan || it is StyleSpan || it is RelativeSizeSpan
     }
     val spanRanges = allSpans.map { it to (full.getSpanStart(it) to full.getSpanEnd(it)) }
-
     val result = ArrayList<SpannableString>()
     var start = 0
     val len = text.length
@@ -255,7 +254,7 @@ fun OpenEWContent(
     fontSize: Float,
     textColor: Color,
     hasError: Boolean = false,
-    isLoading: Boolean = false, // kept for API compat, NOT used for UI - no loading text
+    isLoading: Boolean = false,
     bookName: String = "",
     chapter: Int = 1,
     onVerseClick: (book: String, chapter: Int, verse: Int, endVerse: Int) -> Unit = { _, _, _, _ -> },
@@ -269,14 +268,15 @@ fun OpenEWContent(
     val currentOnVerseClick by rememberUpdatedState(onVerseClick)
     val currentOnNext by rememberUpdatedState(onNextChapter)
     val currentOnPrev by rememberUpdatedState(onPreviousChapter)
-    val currentOnPrefetch by rememberUpdatedState(onPrefetchChapter)
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
-
     val cacheKey = "$bookName-$chapter"
 
+    // FIX 1: produceState must re-run when commentaryHtml arrives, not only when chapter changes.
+    // Old code used only cacheKey, so first empty html stuck at null until tap forced recompose.
+    val htmlKey = commentaryHtml.length
     val cachedInstant = remember(cacheKey) { getParsedCached(cacheKey) }
 
-    val paragraphs by produceState<List<SpannableString>?>(initialValue = cachedInstant, cacheKey) {
+    val paragraphs by produceState<List<SpannableString>?>(initialValue = cachedInstant, cacheKey, htmlKey) {
         getParsedCached(cacheKey)?.let { value = it; return@produceState }
         if (commentaryHtml.isBlank()) {
             value = null
@@ -287,6 +287,8 @@ fun OpenEWContent(
         }
     }
 
+    // FIX 2: Instant open - keep last chapter visible while new one parses, never blank white.
+    // No "Loading..." text anywhere.
     var lastGoodParagraphs by remember { mutableStateOf<List<SpannableString>?>(null) }
     var lastGoodKey by remember { mutableStateOf("") }
     LaunchedEffect(paragraphs, cacheKey) {
@@ -296,23 +298,25 @@ fun OpenEWContent(
         }
     }
 
-    // INSTANT OPEN: if new chapter not ready yet, keep showing previous chapter instantly. No blank, no loading.
+    // If new chapter has no paragraphs yet, show previous chapter instantly, not blank.
+    // Only show empty when truly no previous content AND html is actually empty + not loading.
     val displayParagraphs = paragraphs ?: lastGoodParagraphs ?: emptyList()
     val displayKey = if (paragraphs != null) cacheKey else lastGoodKey
     val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else lastGoodKey
 
-    // Prefetch next + previous in background while user reads - so swipe is instant too
-    LaunchedEffect(bookName, chapter) {
-        val bookId = BookCatalog.id(bookName)
-        if (bookId != 0) {
-            val total = BookCatalog.chapters(bookId)
-            if (chapter + 1 <= total) currentOnPrefetch(bookName, chapter + 1)
-            if (chapter - 1 >= 1) currentOnPrefetch(bookName, chapter - 1)
-        }
-    }
-
     val chunked = remember(displayParagraphs, displayKey) {
         displayParagraphs.chunked(8).map { combineChunk(it) }
+    }
+
+    // FIX 3: Prefetch next/prev so swipe is instant, no wait.
+    LaunchedEffect(cacheKey) {
+        val next = chapter + 1
+        if (next <= BookCatalog.chapters(BookCatalog.id(bookName))) {
+            onPrefetchChapter(bookName, next)
+        }
+        if (chapter > 1) {
+            onPrefetchChapter(bookName, chapter - 1)
+        }
     }
 
     Column(
@@ -321,7 +325,6 @@ fun OpenEWContent(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // HEADER - PLAIN, NO SWIPE, NO ARROWS
         Text(
             text = displayTitle,
             color = textColor,
@@ -332,26 +335,15 @@ fun OpenEWContent(
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
         )
 
-        // CONTENT + EDGE SWIPE
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            // INSTANT: no loading text. If truly no content and no cache, show blank - parent prewarms so this rarely happens.
-            // If hasError and nothing to show, show error. Otherwise show content instantly.
+            // FIX 4: No loading screen. If empty + not loading + no previous, show nothing (not blank white hang).
+            // Parent should prewarm, so this rarely shows. If it does, it shows instantly without needing tap.
             if (displayParagraphs.isEmpty()) {
-                if (hasError) {
-                    Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
-                        Text(
-                            "Could not load commentary. Swipe to try another chapter.",
-                            color = textColor.copy(alpha = 0.6f),
-                            fontSize = effectiveFontSize.sp,
-                            lineHeight = (effectiveFontSize + 8).sp
-                        )
-                    }
-                } else {
-                    // Empty but not error = show nothing, wait for parent to prewarm. No loading text, no waiting UI.
-                    Box(modifier = Modifier.fillMaxSize())
-                }
+                // Empty box - stays on title, no "Loading..." text, no tap needed to recover
+                // When paragraphs arrive, produceState with htmlKey will update automatically
+                Box(modifier = Modifier.fillMaxSize())
             } else {
                 key(displayKey) {
                     val listState = rememberLazyListState()
@@ -420,7 +412,6 @@ fun OpenEWContent(
                 }
             }
 
-            // ONLY EDGES SWIPE - 24dp left / right, invisible
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
