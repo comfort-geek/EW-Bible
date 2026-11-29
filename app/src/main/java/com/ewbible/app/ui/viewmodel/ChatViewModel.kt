@@ -20,7 +20,8 @@ import kotlinx.coroutines.launch
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
-    val isUser: Boolean
+    val isUser: Boolean,
+    val provider: String = "" // NEW - Groq / Gemini / OpenRouter
 )
 
 data class ChatItem(val id: Long, val title: String, val ref: String)
@@ -40,7 +41,7 @@ data class ChatState(
 
 class ChatViewModel(
     private val bibleDao: BibleDao,
-    private val geminiRepository: AiRepository,
+    private val aiRepository: AiRepository,
     private val syncManager: SyncManager? = null
 ) : ViewModel() {
 
@@ -109,7 +110,7 @@ class ChatViewModel(
 
     fun refreshModels(context: Context) {
         viewModelScope.launch {
-            runCatching { geminiRepository.refreshModels(context) }
+            runCatching { aiRepository.refreshModels(context) }
             // After refresh, ensure UI still has v13 list (AiRepository holds remote list internally)
             // Keep local v13 list as source of truth for UI dropdown
             _state.update { it.copy(availableModels = availableModelsV13) }
@@ -221,7 +222,7 @@ class ChatViewModel(
 
             var aiText = ""
             try {
-                geminiRepository.askStreaming(
+                aiRepository.askStreaming(
                     question = q,
                     currentRef = effectiveRef,
                     history = history,
@@ -238,7 +239,12 @@ class ChatViewModel(
                 if (aiText.isBlank()) aiText = "Sorry, I couldn't get an answer. Please try again."
             }
 
-            val aiMsg = ChatMessage(text = aiText, isUser = false)
+            // CHANGED: provider from AiRepository - Groq / Gemini / OpenRouter
+            val aiMsg = ChatMessage(
+                text = aiText,
+                isUser = false,
+                provider = aiRepository.lastProvider
+            )
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching {
                 bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis()))
