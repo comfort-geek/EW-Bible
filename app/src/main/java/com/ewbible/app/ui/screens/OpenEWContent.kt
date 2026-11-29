@@ -32,12 +32,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -271,9 +268,20 @@ fun OpenEWContent(
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
 
-    // FIX 1: produceState must re-run when commentaryHtml arrives, not only when chapter changes.
-    // Old code used only cacheKey, so first empty html stuck at null until tap forced recompose.
-    val htmlKey = commentaryHtml.length
+    // FIX 1: ONE listState for whole lifetime. Never inside key(). Never recreated.
+    // This is the #1 jump fix.
+    val listState = rememberLazyListState()
+
+    // FIX 2: Scroll to top in effect when chapter changes, not by destroying LazyColumn.
+    LaunchedEffect(cacheKey) {
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
+
+    // FIX 3: Stable key = cacheKey + html hash, not length. Length changes on every
+    // parent recompose with same content -> re-parse -> jump. Use hashCode which is stable.
+    val htmlKey = commentaryHtml.hashCode()
     val cachedInstant = remember(cacheKey) { getParsedCached(cacheKey) }
 
     val paragraphs by produceState<List<SpannableString>?>(initialValue = cachedInstant, cacheKey, htmlKey) {
@@ -287,28 +295,19 @@ fun OpenEWContent(
         }
     }
 
-    // FIX 2: Instant open - keep last chapter visible while new one parses, never blank white.
-    // No "Loading..." text anywhere.
-    var lastGoodParagraphs by remember { mutableStateOf<List<SpannableString>?>(null) }
-    var lastGoodKey by remember { mutableStateOf("") }
-    LaunchedEffect(paragraphs, cacheKey) {
-        if (paragraphs != null) {
-            lastGoodParagraphs = paragraphs
-            lastGoodKey = cacheKey
-        }
-    }
+    // FIX 4: NO lastGood from other chapter. Showing Genesis 3 body under Genesis 4 title,
+    // then swapping to Genesis 4 body = visible jump. Show only this chapter, or nothing.
+    // Prefetch + cache makes "nothing" last 0ms in practice.
+    val displayParagraphs = paragraphs ?: cachedInstant ?: emptyList()
+    val displayKey = cacheKey
+    val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else ""
 
-    // If new chapter has no paragraphs yet, show previous chapter instantly, not blank.
-    // Only show empty when truly no previous content AND html is actually empty + not loading.
-    val displayParagraphs = paragraphs ?: lastGoodParagraphs ?: emptyList()
-    val displayKey = if (paragraphs != null) cacheKey else lastGoodKey
-    val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else lastGoodKey
-
+    // FIX 5: Smaller chunks = smaller measure = no scroll jank. 8 -> 3 paragraphs per TextView.
+    // TextView measure is expensive, smaller items let LazyColumn recycle smoothly.
     val chunked = remember(displayParagraphs, displayKey) {
-        displayParagraphs.chunked(8).map { combineChunk(it) }
+        displayParagraphs.chunked(3).map { combineChunk(it) }
     }
 
-    // FIX 3: Prefetch next/prev so swipe is instant, no wait.
     LaunchedEffect(cacheKey) {
         val next = chapter + 1
         if (next <= BookCatalog.chapters(BookCatalog.id(bookName))) {
@@ -338,77 +337,69 @@ fun OpenEWContent(
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            // FIX 4: No loading screen. If empty + not loading + no previous, show nothing (not blank white hang).
-            // Parent should prewarm, so this rarely shows. If it does, it shows instantly without needing tap.
-            if (displayParagraphs.isEmpty()) {
-                // Empty box - stays on title, no "Loading..." text, no tap needed to recover
-                // When paragraphs arrive, produceState with htmlKey will update automatically
-                Box(modifier = Modifier.fillMaxSize())
-            } else {
-                key(displayKey) {
-                    val listState = rememberLazyListState()
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
-                    ) {
-                        itemsIndexed(
-                            items = chunked,
-                            key = { index: Int, _: CharSequence -> "$displayKey-chunk-$index" },
-                            contentType = { _: Int, _: CharSequence -> "chunk" }
-                        ) { _: Int, chunkText: CharSequence ->
-                            AndroidView(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                factory = { ctx ->
-                                    TextView(ctx).apply {
-                                        setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                        setLineSpacing(0f, 1.45f)
-                                        setTextColor(textColor.toArgb())
-                                        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                                        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-                                        isVerticalScrollBarEnabled = false
-                                        movementMethod = object : LinkMovementMethod() {
-                                            override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
-                                                if (event.action == MotionEvent.ACTION_UP) {
-                                                    val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
-                                                    val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
-                                                    val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
-                                                    if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
-                                                    val line = layout.getLineForVertical(y)
-                                                    val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-                                                    val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
-                                                    if (link != null && link.url.startsWith("ew://verse")) {
-                                                        runCatching {
-                                                            val query = link.url.substringAfter("?", "")
-                                                            val params = query.split("&").associate {
-                                                                val parts = it.split("=", limit = 2)
-                                                                if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
-                                                            }
-                                                            val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
-                                                            val c = params["chapter"]?.toIntOrNull() ?: currentChapter
-                                                            val v = params["verse"]?.toIntOrNull() ?: 1
-                                                            val end = params["endVerse"]?.toIntOrNull() ?: v
-                                                            currentOnVerseClick(b, c, v, end)
-                                                        }
-                                                        return true
+            // FIX 6: LazyColumn is ALWAYS composed, even when empty. Never swap Box <-> LazyColumn.
+            // Swapping containers = layout jump. Empty list just shows nothing, same layout.
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+            ) {
+                itemsIndexed(
+                    items = chunked,
+                    key = { index: Int, _: CharSequence -> "$displayKey-chunk-$index" },
+                    contentType = { _: Int, _: CharSequence -> "chunk" }
+                ) { _: Int, chunkText: CharSequence ->
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        factory = { ctx ->
+                            TextView(ctx).apply {
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                setLineSpacing(0f, 1.45f)
+                                setTextColor(textColor.toArgb())
+                                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+                                isVerticalScrollBarEnabled = false
+                                movementMethod = object : LinkMovementMethod() {
+                                    override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
+                                        if (event.action == MotionEvent.ACTION_UP) {
+                                            val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
+                                            val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
+                                            val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
+                                            if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
+                                            val line = layout.getLineForVertical(y)
+                                            val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+                                            val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
+                                            if (link != null && link.url.startsWith("ew://verse")) {
+                                                runCatching {
+                                                    val query = link.url.substringAfter("?", "")
+                                                    val params = query.split("&").associate {
+                                                        val parts = it.split("=", limit = 2)
+                                                        if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
                                                     }
+                                                    val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
+                                                    val c = params["chapter"]?.toIntOrNull() ?: currentChapter
+                                                    val v = params["verse"]?.toIntOrNull() ?: 1
+                                                    val end = params["endVerse"]?.toIntOrNull() ?: v
+                                                    currentOnVerseClick(b, c, v, end)
                                                 }
-                                                return super.onTouchEvent(widget, buffer, event)
+                                                return true
                                             }
                                         }
-                                    }
-                                },
-                                update = { textView ->
-                                    textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                    textView.setTextColor(textColor.toArgb())
-                                    if (textView.tag !== chunkText) {
-                                        textView.tag = chunkText
-                                        textView.text = chunkText
+                                        return super.onTouchEvent(widget, buffer, event)
                                     }
                                 }
-                            )
+                            }
+                        },
+                        update = { textView ->
+                            textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                            textView.setTextColor(textColor.toArgb())
+                            // FIX 7: Only set text when it actually changed. setText() forces re-layout = jump.
+                            if (textView.tag !== chunkText) {
+                                textView.tag = chunkText
+                                textView.text = chunkText
+                            }
                         }
-                    }
+                    )
                 }
             }
 
