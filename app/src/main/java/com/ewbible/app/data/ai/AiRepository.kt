@@ -31,22 +31,19 @@ class AiRepository {
     private val REMOTE_MODELS_URL =
         "https://raw.githubusercontent.com/comfort-geek/EW-Bible/main/models.json"
 
-    // v12 - matches models.json v12
+    // v13 - matches models.json v13 - NO CLOUDFLARE
     private val FALLBACK_GEMINI = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
     private val FALLBACK_GROQ = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
     private val FALLBACK_OPENROUTER = listOf("baidu/ernie-5.5-flash-preview:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
-    private val FALLBACK_CLOUDFLARE = listOf("@cf/qwen/qwen3.8-27b", "@cf/meta/llama-3.1-8b-instruct-fast", "@cf/zai-org/glm-4.7-flash")
 
     private var remoteGemini = FALLBACK_GEMINI
     private var remoteGroq = FALLBACK_GROQ
     private var remoteOpenrouter = FALLBACK_OPENROUTER
-    private var remoteCloudflare = FALLBACK_CLOUDFLARE
-    private var remoteVersion = 12
+    private var remoteVersion = 13
 
     private var lastWorkingGemini: String? = null
     private var lastWorkingGroq: String? = null
     private var lastWorkingOpenrouter: String? = null
-    private var lastWorkingCloudflare: String? = null
     private var lastWorkingLoaded = false
     private var appContext: Context? = null
 
@@ -67,7 +64,6 @@ class AiRepository {
             "Gemini" -> if (lastWorkingGemini != model) { lastWorkingGemini = model; changed = true }
             "Groq" -> if (lastWorkingGroq != model) { lastWorkingGroq = model; changed = true }
             "OpenRouter" -> if (lastWorkingOpenrouter != model) { lastWorkingOpenrouter = model; changed = true }
-            "Cloudflare" -> if (lastWorkingCloudflare != model) { lastWorkingCloudflare = model; changed = true }
         }
         if (changed) appContext?.let { saveModelsMemory(it) }
     }
@@ -79,7 +75,6 @@ class AiRepository {
             lastWorkingGemini = prefs.getString("last_working_gemini", null)
             lastWorkingGroq = prefs.getString("last_working_groq", null)
             lastWorkingOpenrouter = prefs.getString("last_working_openrouter", null)
-            lastWorkingCloudflare = prefs.getString("last_working_cloudflare", null)
         } catch (_: Exception) { }
     }
 
@@ -90,7 +85,6 @@ class AiRepository {
                 .putString("last_working_gemini", lastWorkingGemini)
                 .putString("last_working_groq", lastWorkingGroq)
                 .putString("last_working_openrouter", lastWorkingOpenrouter)
-                .putString("last_working_cloudflare", lastWorkingCloudflare)
                 .apply()
         } catch (_: Exception) { }
     }
@@ -163,11 +157,10 @@ class AiRepository {
         val prefs = context.getSharedPreferences("ew_models", Context.MODE_PRIVATE)
         loadModelsMemory(prefs)
         try {
-            val savedVersion = prefs.getInt("version", 12)
+            val savedVersion = prefs.getInt("version", 13)
             val savedGemini = prefs.getString("gemini", null)
             val savedGroq = prefs.getString("groq", null)
             val savedOr = prefs.getString("openrouter", null)
-            val savedCf = prefs.getString("cloudflare", null)
             if (savedGemini != null) {
                 val arr = JSONArray(savedGemini)
                 if (arr.length() > 0) remoteGemini = (0 until arr.length()).map { arr.getString(it) }
@@ -179,10 +172,6 @@ class AiRepository {
             if (savedOr != null) {
                 val arr = JSONArray(savedOr)
                 if (arr.length() > 0) remoteOpenrouter = (0 until arr.length()).map { arr.getString(it) }
-            }
-            if (savedCf != null) {
-                val arr = JSONArray(savedCf)
-                if (arr.length() > 0) remoteCloudflare = (0 until arr.length()).map { arr.getString(it) }
             }
             remoteVersion = savedVersion
         } catch (_: Exception) { }
@@ -202,18 +191,15 @@ class AiRepository {
                     val g = json.optJSONArray("gemini")
                     val q = json.optJSONArray("groq")
                     val o = json.optJSONArray("openrouter")
-                    val c = json.optJSONArray("cloudflare")
                     if (g != null && g.length() > 0) remoteGemini = (0 until g.length()).map { g.getString(it) }
                     if (q != null && q.length() > 0) remoteGroq = (0 until q.length()).map { q.getString(it) }
                     if (o != null && o.length() > 0) remoteOpenrouter = (0 until o.length()).map { o.getString(it) }
-                    if (c != null && c.length() > 0) remoteCloudflare = (0 until c.length()).map { c.getString(it) }
                     remoteVersion = newVersion
                     prefs.edit()
                         .putInt("version", newVersion)
                         .putString("gemini", JSONArray(remoteGemini).toString())
                         .putString("groq", JSONArray(remoteGroq).toString())
                         .putString("openrouter", JSONArray(remoteOpenrouter).toString())
-                        .putString("cloudflare", JSONArray(remoteCloudflare).toString())
                         .apply()
                 }
             }
@@ -354,7 +340,7 @@ class AiRepository {
             conn = (searchUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 applyWorkerHeaders()
-                setRequestProperty("Accept", "application/json, text/plain, */*")
+                setRequestProperty("Accept", "application/json, text/event-stream, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                 connectTimeout = 2500
                 readTimeout = SEARCH_TIMEOUT_MS.toInt()
@@ -447,7 +433,6 @@ class AiRepository {
         val groqModels = orderedModels(remoteGroq, lastWorkingGroq)
         val geminiModels = orderedModels(remoteGemini, lastWorkingGemini)
         val openrouterModels = orderedModels(remoteOpenrouter, lastWorkingOpenrouter)
-        val cfModels = orderedModels(remoteCloudflare, lastWorkingCloudflare)
         suspend fun tryOne(provider: String, model: String, stream: Flow<String>): Boolean {
             var gotAnything = false
             try {
@@ -472,7 +457,7 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        // v12 ORDER: Groq -> Gemini -> OpenRouter -> Cloudflare LAST
+        // v13 ORDER: Groq -> Gemini -> OpenRouter LAST - NO CLOUDFLARE
         for (model in groqModels) {
             if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
@@ -481,9 +466,6 @@ class AiRepository {
         }
         for (model in openrouterModels) {
             if (tryOne("OpenRouter", model, tryOpenrouterStreaming(model, basePrompt, isBreakdown, question))) return@flow
-        }
-        for (model in cfModels) {
-            if (tryOne("Cloudflare", model, tryCloudflareStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
         if (errors.isNotEmpty() && errors.all { it.contains("429") }) {
             emit("Free daily limit reached for today. Please try again tomorrow.")
@@ -502,7 +484,6 @@ class AiRepository {
         val groqModels = orderedModels(remoteGroq, lastWorkingGroq)
         val geminiModels = orderedModels(remoteGemini, lastWorkingGemini)
         val openrouterModels = orderedModels(remoteOpenrouter, lastWorkingOpenrouter)
-        val cfModels = orderedModels(remoteCloudflare, lastWorkingCloudflare)
         suspend fun tryOneSync(provider: String, model: String, stream: Flow<String>): Boolean {
             sb.clear()
             try {
@@ -529,7 +510,7 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            // v12 ORDER: Groq -> Gemini -> OpenRouter -> Cloudflare LAST
+            // v13 ORDER: Groq -> Gemini -> OpenRouter LAST - NO CLOUDFLARE
             for (model in groqModels) {
                 try {
                     if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
@@ -549,14 +530,6 @@ class AiRepository {
             for (model in openrouterModels) {
                 try {
                     if (tryOneSync("OpenRouter", model, tryOpenrouterStreaming(model, fullPrompt, isBreakdown, prompt))) {
-                        return Result.success(cleanMarkdown(sb.toString()).trim())
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { lastErr = e }
-            }
-            for (model in cfModels) {
-                try {
-                    if (tryOneSync("Cloudflare", model, tryCloudflareStreaming(model, fullPrompt, isBreakdown, prompt))) {
                         return Result.success(cleanMarkdown(sb.toString()).trim())
                     }
                 } catch (e: CancellationException) { throw e }
@@ -824,60 +797,8 @@ class AiRepository {
                     val delta = choices.getJSONObject(0).optJSONObject("delta")
                     var content = delta?.optString("content") ?: ""
                     if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
-                    if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("reasoning") ?: ""
-                    if (content.isEmpty()) content = delta?.optString("reasoning") ?: ""
-                    if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
-                } catch (_: Exception) { }
-            }
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
-    }
-
-    private fun tryCloudflareStreaming(model: String, prompt: String, isBreakdown: Boolean, question: String = ""): Flow<String> = flow {
-        var conn: HttpURLConnection? = null
-        try {
-            val url = URL(PROXY_BASE + "cloudflare")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                applyWorkerHeaders()
-                setRequestProperty("Accept", "application/json, text/event-stream, */*")
-                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                connectTimeout = 2000
-                readTimeout = 90000
-                doOutput = true
-            }
-            val messages = JSONArray()
-                .put(JSONObject().put("role", "system").put("content", SYSTEM_MSG))
-                .put(JSONObject().put("role", "user").put("content", prompt))
-            val body = JSONObject()
-                .put("model", model)
-                .put("messages", messages)
-                .put("stream", true)
-                .put("max_tokens", maxTokensFor(question, isBreakdown))
-                .toString()
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) throw Exception("Cloudflare ${conn.responseCode}")
-            val reader = BufferedReader(conn.inputStream.bufferedReader())
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line!!.trim()
-                if (l.isEmpty() || l == "[DONE]") continue
-                val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
-                if (data.isEmpty() || data == "[DONE]") continue
-                try {
-                    val json = JSONObject(data)
-                    var content = json.optJSONObject("result")?.optString("response") ?: ""
-                    if (content.isEmpty()) {
-                        content = json.optString("response", "")
-                    }
-                    if (content.isEmpty()) {
-                        val choices = json.optJSONArray("choices")
-                        if (choices != null && choices.length() > 0) {
-                            content = choices.getJSONObject(0).optJSONObject("delta")?.optString("content") ?: ""
-                            if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
-                        }
-                    }
+                    // FIX: NEVER emit reasoning - reasoning is thinking, not answer
+                    // Old code emitted reasoning when content was empty -> leaked "Here's a thinking process..."
                     if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
                 } catch (_: Exception) { }
             }
