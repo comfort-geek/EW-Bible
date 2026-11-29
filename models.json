@@ -1,23 +1,23 @@
 {
   "gemini": [
-    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
     "gemini-3.8-flash",
-    "gemini-4-hydrogen"
+    "gemini-3.5-flash-lite"
   ],
   "groq": [
-    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
     "qwen/qwen3.8-27b",
-    "openai/gpt-oss-120b"
+    "openai/gpt-oss-20b"
   ],
   "cloudflare": [
     "@cf/qwen/qwen3.8-27b",
     "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-    "@cf/meta/llama-3.1-8b-instruct-fast"
+    "@cf/zai-org/glm-5.3-flash"
   ],
   "defaults": {
-    "gemini": "gemini-3.5-flash-lite",
-    "groq": "openai/gpt-oss-20b",
+    "gemini": "gemini-4-hydrogen",
+    "groq": "openai/gpt-oss-120b",
     "cloudflare": "@cf/qwen/qwen3.8-27b"
   },
-  "version": 8
+  "version": 9
 }
