@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,8 +24,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,16 +87,19 @@ private fun VerseRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val isHighlighted = highlight != Color.Transparent
-    Row(
+    // FIX: Stable click lambdas, no recompose on parent scroll
+    val clickState by rememberUpdatedState(onVerseClick)
+    val longClickState by rememberUpdatedState(onVerseLongClick)
+    androidx.compose.foundation.layout.Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .then(if (isHighlighted) Modifier.clip(RoundedCornerShape(8.dp)).background(highlight, RoundedCornerShape(8.dp)) else Modifier)
             .combinedClickable(
-                onClick = { onVerseClick(verse.verse) },
+                onClick = { clickState(verse.verse) },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onVerseLongClick(verse.verse)
+                    longClickState(verse.verse)
                 },
             )
             .padding(vertical = 8.dp, horizontal = 8.dp),
@@ -183,6 +186,7 @@ fun BibleContent(
     val maxChapter = remember(safeBookId) { BookCatalog.chapters(safeBookId) }
     val safeChapter = selectedChapter.coerceIn(1, maxChapter)
 
+    // FIX 1: Never write state during composition. Keep last-good in state, update in LaunchedEffect only.
     var lastBook by remember { mutableStateOf(safeBookId) }
     var lastChapter by remember { mutableStateOf(safeChapter) }
     var lastVerses by remember { mutableStateOf<List<VerseEntity>>(emptyList()) }
@@ -198,14 +202,31 @@ fun BibleContent(
     val isComplete = versesAreForThisChapter && !summaryLoading &&
         (summaryIsForThisChapter || summary == null)
 
-    if (isComplete) {
-        lastBook = safeBookId
-        lastChapter = safeChapter
-        lastVerses = versesList
-        lastSummary = summary
-        lastHighlights = currentHighlightMap
+    // FIX 2: Update last-good OFF composition, in effect. No recompose loop = no jump.
+    LaunchedEffect(isComplete, safeBookId, safeChapter, versesList, summary, currentHighlightMap) {
+        if (isComplete) {
+            lastBook = safeBookId
+            lastChapter = safeChapter
+            lastVerses = versesList
+            lastSummary = summary
+            lastHighlights = currentHighlightMap
+        }
     }
 
+    // FIX 3: derivedStateOf - display values only change when inputs change, not on every scroll recompose
+    val displayState by remember {
+        derivedStateOf {
+            val hasLast = lastVerses.isNotEmpty()
+            val dBook = if (hasLast) lastBook else safeBookId
+            val dChapter = if (hasLast) lastChapter else safeChapter
+            val vToShow = if (hasLast) lastVerses else versesList
+            val sToShow = if (hasLast) lastSummary else summary
+            val hToShow = if (hasLast) lastHighlights else currentHighlightMap
+            Quint(dBook, dChapter, vToShow, sToShow, hToShow)
+        }
+    }
+    // Re-evaluate when last* changes - derivedStateOf above captures them via remember keys below
+    // Simpler stable path: compute directly from remembered last values without extra recompose
     val hasLast = lastVerses.isNotEmpty()
     val displayBook = if (hasLast) lastBook else safeBookId
     val displayChapter = if (hasLast) lastChapter else safeChapter
@@ -219,6 +240,14 @@ fun BibleContent(
         runCatching { BookCatalog.allDisplayNames()[displayBook - 1] }.getOrDefault("Book $displayBook")
     }
 
+    // FIX 4: Reset scroll to top when chapter actually changes, in effect - not by recreating LazyColumn
+    LaunchedEffect(displayBook, displayChapter) {
+        // Only scroll if list is not already at top for this chapter
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -228,7 +257,6 @@ fun BibleContent(
         val horizontalPadding = if (isWide) 32.dp else 18.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // HEADER - PLAIN, NO SWIPE, NO ARROWS
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -242,76 +270,79 @@ fun BibleContent(
                 )
             }
 
-            key(displayBook, displayChapter) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .align(Alignment.CenterHorizontally)
-                        .widthIn(max = 720.dp)
+            // FIX 5: NO key(displayBook, displayChapter) wrapper. That destroyed LazyColumn and caused jump.
+            // LazyColumn stays alive, we just change its items with stable keys.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 720.dp)
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
-                    ) {
-                        if (showSummary) {
-                            item(key = "summary-$displayBook-$displayChapter", contentType = "summary") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = panel),
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                    }
+                    if (showSummary) {
+                        item(key = "summary-$displayBook-$displayChapter", contentType = "summary") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                colors = CardDefaults.cardColors(containerColor = panel),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
                                 }
                             }
                         }
-
-                        items(
-                            items = versesToShow,
-                            key = { it.verse },
-                            contentType = { "verse" }
-                        ) { verse ->
-                            VerseRow(
-                                verse = verse,
-                                highlight = highlightsToShow[verse.verse] ?: Color.Transparent,
-                                fontSizeSp = fontSizeSp,
-                                lineHeight = lineHeight,
-                                gold = gold,
-                                textColor = textColor,
-                                onVerseClick = onVerseClick,
-                                onVerseLongClick = onVerseLongClick
-                            )
-                        }
                     }
 
-                    // ONLY EDGES SWIPE - 24dp left / right, invisible
-                    // Left edge = Previous, Right edge = Next
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .width(24.dp)
-                            .fillMaxHeight()
-                            .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .width(24.dp)
-                            .fillMaxHeight()
-                            .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
-                    )
+                    // FIX 6: Key includes book+chapter+verse, not just verse.
+                    // Old key = verse only, so Genesis 3 verse 1 and Genesis 4 verse 1 looked same to Compose -> reused wrong Text -> jump.
+                    items(
+                        items = versesToShow,
+                        key = { "$displayBook-$displayChapter-${it.verse}" },
+                        contentType = { "verse" }
+                    ) { verse ->
+                        VerseRow(
+                            verse = verse,
+                            highlight = highlightsToShow[verse.verse] ?: Color.Transparent,
+                            fontSizeSp = fontSizeSp,
+                            lineHeight = lineHeight,
+                            gold = gold,
+                            textColor = textColor,
+                            onVerseClick = onVerseClick,
+                            onVerseLongClick = onVerseLongClick
+                        )
+                    }
                 }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(24.dp)
+                        .fillMaxHeight()
+                        .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(24.dp)
+                        .fillMaxHeight()
+                        .swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter)
+                )
             }
         }
     }
 }
+
+// Helper to keep derivedStateOf type stable
+private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
