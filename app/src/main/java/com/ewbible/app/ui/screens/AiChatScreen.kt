@@ -297,6 +297,7 @@ fun AiChatScreen(
         }
     }
 
+    // BIBLE MODE: keep currentRef -> tells ViewModel / AiRepository which passage to use
     LaunchedEffect(currentRef) {
         if (currentRef.isNotBlank()) {
             viewModel.setScreenContext(currentRef, selectedTranslation)
@@ -369,10 +370,13 @@ fun AiChatScreen(
         containerColor = background,
         topBar = {
             Column(modifier = Modifier.background(background).statusBarsPadding()) {
-                // FIX: Ask Anything on its own row - never wrapped, never squeezed
+                // FIX: Ask Anything + Book/Chapter on SAME top row, both CenterVertically aligned
+                // currentRef is still here, still drives Bible Mode - just moved up, not removed
                 Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, null, tint = textColor) }
                     IconButton(onClick = { showHistory = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.History, null, tint = textColor) }
+
+                    // Ask Anything - flexible, won't push chapter off screen
                     Text(
                         text = titleText,
                         color = textColor,
@@ -381,23 +385,28 @@ fun AiChatScreen(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = true)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+
+                    // Book / Chapter - SAME row, SAME vertical center as Ask Anything
+                    // This is the visual label only - logic still uses currentRef / latestRef below
+                    if (currentRef.isNotBlank()) {
+                        Text(
+                            text = currentRef,
+                            color = gold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+
                     IconButton(onClick = { viewModel.startNewChat(latestRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
-                // FIX: currentRef on its own line below - visible, no wrap, can't push title
-                if (currentRef.isNotBlank()) {
-                    Text(
-                        text = currentRef,
-                        color = gold,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(start = 52.dp, end = 12.dp, bottom = 2.dp)
-                    )
-                }
+
+                // Translations row - unchanged
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     translations.forEach { t ->
                         val isSelected = selectedTranslation == t
