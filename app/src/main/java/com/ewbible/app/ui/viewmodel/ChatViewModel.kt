@@ -35,7 +35,7 @@ data class ChatState(
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV",
     val availableModels: List<String> = emptyList(),
-    val selectedModel: String = "@cf/qwen/qwen3.8-27b"
+    val selectedModel: String = "openai/gpt-oss-120b"
 )
 
 class ChatViewModel(
@@ -50,26 +50,26 @@ class ChatViewModel(
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
 
-    // v8 - matches models.json v8 + AiRepository v8 + Worker v8
-    // Order = Default order: Cloudflare first -> Groq -> Gemini
-    private val availableModelsV8 = listOf(
-        // Cloudflare - DEFAULT
-        "@cf/qwen/qwen3.8-27b",
-        "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-        "@cf/meta/llama-3.1-8b-instruct-fast",
-        // Groq - Fallback 1
-        "openai/gpt-oss-20b",
-        "qwen/qwen3.8-27b",
+    // v10 - matches models.json v10 + AiRepository v10 + Worker v10
+    // Order = Groq -> Gemini -> Cloudflare LAST (saves 10k neurons/day)
+    private val availableModelsV10 = listOf(
+        // Groq - DEFAULT
         "openai/gpt-oss-120b",
-        // Gemini - Fallback 2
-        "gemini-3.5-flash-lite",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+        // Gemini - Fallback 1
+        "gemini-4-hydrogen",
         "gemini-3.8-flash",
-        "gemini-4-hydrogen"
+        "gemini-3.5-flash-lite",
+        // Cloudflare - LAST RESORT ONLY
+        "@cf/qwen/qwen3.8-27b",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
+        "@cf/zai-org/glm-4.7-flash"
     )
 
     init {
         // Fill availableModels immediately so UI never sees empty list
-        _state.update { it.copy(availableModels = availableModelsV8, selectedModel = "@cf/qwen/qwen3.8-27b") }
+        _state.update { it.copy(availableModels = availableModelsV10, selectedModel = "openai/gpt-oss-120b") }
     }
 
     fun setSelectedModel(model: String) {
@@ -110,9 +110,9 @@ class ChatViewModel(
     fun refreshModels(context: Context) {
         viewModelScope.launch {
             runCatching { geminiRepository.refreshModels(context) }
-            // After refresh, ensure UI still has v8 list (AiRepository holds remote list internally)
-            // Keep local v8 list as source of truth for UI dropdown
-            _state.update { it.copy(availableModels = availableModelsV8) }
+            // After refresh, ensure UI still has v10 list (AiRepository holds remote list internally)
+            // Keep local v10 list as source of truth for UI dropdown
+            _state.update { it.copy(availableModels = availableModelsV10) }
         }
     }
 
@@ -124,7 +124,7 @@ class ChatViewModel(
                     chats = entities.map { ChatItem(it.id, it.title, it.ref) },
                     chatsLoaded = true,
                     // FIX: ensure availableModels never empty after load
-                    availableModels = if (it.availableModels.isEmpty()) availableModelsV8 else it.availableModels
+                    availableModels = if (it.availableModels.isEmpty()) availableModelsV10 else it.availableModels
                 )
             }
         }
