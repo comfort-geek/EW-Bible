@@ -23,7 +23,6 @@ import java.util.Locale
 
 class AiRepository {
 
-    // NEW - read by ChatViewModel: Groq / Gemini / OpenRouter
     var lastProvider: String = ""
         private set
 
