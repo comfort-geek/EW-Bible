@@ -457,7 +457,7 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        // v13 ORDER: Groq -> Gemini -> OpenRouter LAST - NO CLOUDFLARE
+        // v13 ORDER: Groq -> Gemini -> OpenRouter - NO CLOUDFLARE
         for (model in groqModels) {
             if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
@@ -510,7 +510,7 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            // v13 ORDER: Groq -> Gemini -> OpenRouter LAST - NO CLOUDFLARE
+            // v13 ORDER: Groq -> Gemini -> OpenRouter - NO CLOUDFLARE
             for (model in groqModels) {
                 try {
                     if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
@@ -795,10 +795,9 @@ class AiRepository {
                     val choices = json.optJSONArray("choices") ?: continue
                     if (choices.length() == 0) continue
                     val delta = choices.getJSONObject(0).optJSONObject("delta")
+                    // FIX v13: NEVER emit reasoning - only content
                     var content = delta?.optString("content") ?: ""
                     if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
-                    // FIX: NEVER emit reasoning - reasoning is thinking, not answer
-                    // Old code emitted reasoning when content was empty -> leaked "Here's a thinking process..."
                     if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
                 } catch (_: Exception) { }
             }
