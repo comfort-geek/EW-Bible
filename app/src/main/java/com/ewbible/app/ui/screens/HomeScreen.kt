@@ -58,6 +58,7 @@ import com.ewbible.app.data.database.NoteEntity
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -116,8 +117,12 @@ fun HomeScreen(
     val isDark = state.darkMode ?: isSystemInDarkTheme()
     val prefs = remember { AppPreferences(context) }
     val googleAuth = remember { GoogleAuth(context) }
-    val savedScrollIndex by prefs.lastScrollIndex.collectAsState(initial = 0)
-    val savedScrollOffset by prefs.lastScrollOffset.collectAsState(initial = 0)
+
+    // FIX: Do NOT collectAsState lastScrollIndex / lastScrollOffset.
+    // Every prefs write recomposed the whole HomeScreen and re-triggered
+    // the scroll-restore effect = scroll flash / jump loop.
+    // We read them ONCE inside LaunchedEffect below with .first().
+
     var settingsOpen by remember { mutableStateOf(false) }
     var showAllNotes by remember { mutableStateOf(false) }
     var dailyVerseDialog by remember { mutableStateOf(false) }
@@ -154,19 +159,27 @@ fun HomeScreen(
     val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent
 
-    LaunchedEffect(state.isReadingRestored, savedScrollIndex, savedScrollOffset) {
-        if (state.isReadingRestored) initialLoadDone = true
-        if (hasRestoredScroll) return@LaunchedEffect
+    // FIX: Restore scroll ONCE. Key is only isReadingRestored, NOT savedScrollIndex/Offset.
+    // Old code: LaunchedEffect(isReadingRestored, savedScrollIndex, savedScrollOffset)
+    // -> every prefs write re-ran scrollToItem -> flash.
+    LaunchedEffect(state.isReadingRestored) {
         if (!state.isReadingRestored) return@LaunchedEffect
+        if (hasRestoredScroll) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
         if (first.bookId != state.currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
+
         hasRestoredScroll = true
+        initialLoadDone = true
+        lastBookChapter = state.currentBookId to state.selectedChapter
+
+        // Read prefs ONCE, inside effect
+        val savedScrollIndex = runCatching { prefs.lastScrollIndex.first() }.getOrDefault(0)
+        val savedScrollOffset = runCatching { prefs.lastScrollOffset.first() }.getOrDefault(0)
         if (savedScrollIndex > 0 || savedScrollOffset > 0) {
             val target = (savedScrollIndex + 1).coerceIn(0, state.verses.size)
             runCatching { listState.scrollToItem(target, savedScrollOffset) }
         }
-        lastBookChapter = state.currentBookId to state.selectedChapter
     }
 
     val viewModelState by rememberUpdatedState(viewModel)
@@ -227,9 +240,6 @@ fun HomeScreen(
                 onSelectTab = { viewModel.selectTab(it) },
                 onSettings = { settingsOpen = true }
             )
-            // FIX: Duplicate header DELETED here.
-            // BibleContent already shows "$displayBookName $displayChapter".
-            // Keeping this one caused 2x Genesis 14.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (state.selectedTab) {
                     "Bible" -> {
@@ -238,8 +248,10 @@ fun HomeScreen(
                             versesList = state.verses, currentHighlightMap = state.highlights, fontSize = state.fontSize,
                             gold = gold, panel = panel, textColor = textColor, listState = listState,
                             onVerseClick = { viewModel.selectVerse(it) }, onVerseLongClick = { viewModel.selectVerse(it) },
-                            onNextChapter = { viewModel.nextChapter(); scope.launch { runCatching { listState.scrollToItem(0) } } },
-                            onPreviousChapter = { viewModel.previousChapter(); scope.launch { runCatching { listState.scrollToItem(0) } } },
+                            // FIX: No scrollToItem here. BibleContent / openBook owns scroll reset.
+                            // Old code did scrollToItem(0) here AND in BibleContent = double jump = flash.
+                            onNextChapter = { viewModel.nextChapter() },
+                            onPreviousChapter = { viewModel.previousChapter() },
                             summaryLoading = state.summaryLoading
                         )
                     }
