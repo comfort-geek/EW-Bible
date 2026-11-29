@@ -23,6 +23,10 @@ import java.util.Locale
 
 class AiRepository {
 
+    // NEW - read by ChatViewModel: Groq / Gemini / OpenRouter
+    var lastProvider: String = ""
+        private set
+
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev/"
     private val PROXY_HEADER = "X-EW-App"
     private val PROXY_VALUE = "ew-bible-v1"
@@ -439,11 +443,11 @@ class AiRepository {
                 withTimeoutOrNull(STREAM_TIMEOUT_MS) {
                     stream.collect { chunk -> if (chunk.isNotEmpty()) { gotAnything = true; emit(chunk) } }
                 }
-                if (gotAnything) { rememberWorkingModel(provider, model); return true }
+                if (gotAnything) { lastProvider = provider; rememberWorkingModel(provider, model); return true }
                 return false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (gotAnything) { rememberWorkingModel(provider, model); return true }
+                if (gotAnything) { lastProvider = provider; rememberWorkingModel(provider, model); return true }
                 errors.add("$provider $model: ${e.message}")
                 if (provider == "Gemini") CrashReporter.geminiLog("Gemini $model failed: ${e.message}")
                 else CrashReporter.groqLog("$provider $model failed: ${e.message}")
@@ -488,11 +492,11 @@ class AiRepository {
             sb.clear()
             try {
                 withTimeoutOrNull(STREAM_TIMEOUT_MS) { stream.collect { sb.append(it) } }
-                if (sb.isNotBlank()) { rememberWorkingModel(provider, model); return true }
+                if (sb.isNotBlank()) { lastProvider = provider; rememberWorkingModel(provider, model); return true }
                 return false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (sb.isNotBlank()) { rememberWorkingModel(provider, model); return true }
+                if (sb.isNotBlank()) { lastProvider = provider; rememberWorkingModel(provider, model); return true }
                 sb.clear()
                 return false
             }
