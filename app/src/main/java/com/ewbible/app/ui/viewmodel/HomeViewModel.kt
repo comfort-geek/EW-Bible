@@ -111,6 +111,7 @@ class HomeViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
+    // FIX: distinctUntilChanged at end - cached emit + dao emit of same list = 1 update, not 2 = no flash
     val verses: Flow<List<VerseEntity>> = bookChapterKey
         .flatMapLatest { (bookId, chapter) ->
             val key = "$bookId-$chapter"
@@ -125,6 +126,7 @@ class HomeViewModel(
                 .catch { emit(cached ?: emptyList()) }
                 .flowOn(Dispatchers.IO)
         }
+        .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     val highlights: Flow<Map<Int, Color>> = bookChapterKey
@@ -134,10 +136,12 @@ class HomeViewModel(
                 .catch { emit(emptyMap()) }
                 .flowOn(Dispatchers.IO)
         }
+        .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     val notes: Flow<List<NoteEntity>> = dao.getAllNotes()
         .catch { emit(emptyList()) }
+        .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     val searchResultsFlow: StateFlow<List<VerseSearchResult>> = searchResults.asStateFlow()
@@ -150,15 +154,15 @@ class HomeViewModel(
         synchronized(pendingLock) {
             if (pendingUploads > 0) return
         }
-        _uiState.update { s -> s.copy(
-            lastSyncMillis = System.currentTimeMillis(),
-            hasUnsyncedChanges = false
-        ) }
+        _uiState.update { s ->
+            if (s.hasUnsyncedChanges == false && s.lastSyncMillis != null) s
+            else s.copy(lastSyncMillis = System.currentTimeMillis(), hasUnsyncedChanges = false)
+        }
     }
 
     private fun markUnsynced() {
         synchronized(pendingLock) { pendingUploads++ }
-        _uiState.update { s -> s.copy(hasUnsyncedChanges = true) }
+        _uiState.update { s -> if (s.hasUnsyncedChanges) s else s.copy(hasUnsyncedChanges = true) }
     }
 
     private fun markOneUploadDone(success: Boolean) {
@@ -167,18 +171,15 @@ class HomeViewModel(
             if (pendingUploads > 0) return
         }
         if (success) {
-            _uiState.update { s -> s.copy(
-                lastSyncMillis = System.currentTimeMillis(),
-                hasUnsyncedChanges = false
-            ) }
+            _uiState.update { s -> s.copy(lastSyncMillis = System.currentTimeMillis(), hasUnsyncedChanges = false) }
         } else {
-            _uiState.update { s -> s.copy(hasUnsyncedChanges = true) }
+            _uiState.update { s -> if (s.hasUnsyncedChanges) s else s.copy(hasUnsyncedChanges = true) }
         }
     }
 
     fun setOnline(isOnline: Boolean) {
         val wasOnline = _uiState.value.isOnline
-        _uiState.update { s -> s.copy(isOnline = isOnline) }
+        _uiState.update { s -> if (s.isOnline == isOnline) s else s.copy(isOnline = isOnline) }
         if (isOnline && !wasOnline) {
             cloudSyncDone = false
             viewModelScope.launch { syncFromCloud() }
@@ -190,52 +191,62 @@ class HomeViewModel(
         commentaryBookIdFlow.value = bookId
         commentaryChapterFlow.value = chapter
         commentaryError.value = error
-        _uiState.update { s -> s.copy(
-            commentaryHtml = html,
-            commentaryBookId = bookId,
-            commentaryChapter = chapter,
-            commentaryError = error
-        ) }
+        _uiState.update { s ->
+            if (s.commentaryHtml == html && s.commentaryBookId == bookId && s.commentaryChapter == chapter && s.commentaryError == error) s
+            else s.copy(commentaryHtml = html, commentaryBookId = bookId, commentaryChapter = chapter, commentaryError = error)
+        }
     }
 
     init {
         viewModelScope.launch { restoreSavedReading() }
 
-        viewModelScope.launch { books.collect { _uiState.update { s -> s.copy(books = it) } } }
-        viewModelScope.launch { verses.collect { _uiState.update { s -> s.copy(verses = it) } } }
-        viewModelScope.launch { highlights.collect { _uiState.update { s -> s.copy(highlights = it) } } }
-        viewModelScope.launch { notes.collect { _uiState.update { s -> s.copy(notes = it) } } }
+        // FIX: Guarded collectors - if value == old, return s unchanged = NO recompose = NO flash
+        viewModelScope.launch { books.collect { list -> _uiState.update { s -> if (s.books == list) s else s.copy(books = list) } } }
+        viewModelScope.launch { verses.collect { list -> _uiState.update { s -> if (s.verses == list) s else s.copy(verses = list) } } }
+        viewModelScope.launch { highlights.collect { map -> _uiState.update { s -> if (s.highlights == map) s else s.copy(highlights = map) } } }
+        viewModelScope.launch { notes.collect { list -> _uiState.update { s -> if (s.notes == list) s else s.copy(notes = list) } } }
         viewModelScope.launch { selectedBookId.collect { id ->
-            _uiState.update { s -> s.copy(currentBookId = id, currentBook = BookCatalog.name(id), selectedBook = BookCatalog.name(id)) }
+            _uiState.update { s ->
+                if (s.currentBookId == id) s
+                else s.copy(currentBookId = id, currentBook = BookCatalog.name(id), selectedBook = BookCatalog.name(id))
+            }
         } }
-        viewModelScope.launch { selectedChapter.collect { _uiState.update { s -> s.copy(selectedChapter = it) } } }
-        viewModelScope.launch { selectedVerse.collect { _uiState.update { s -> s.copy(selectedVerse = it) } } }
-        viewModelScope.launch { selectedTab.collect { _uiState.update { s -> s.copy(selectedTab = it) } } }
+        viewModelScope.launch { selectedChapter.collect { v -> _uiState.update { s -> if (s.selectedChapter == v) s else s.copy(selectedChapter = v) } } }
+        viewModelScope.launch { selectedVerse.collect { v -> _uiState.update { s -> if (s.selectedVerse == v) s else s.copy(selectedVerse = v) } } }
+        viewModelScope.launch { selectedTab.collect { v -> _uiState.update { s -> if (s.selectedTab == v) s else s.copy(selectedTab = v) } } }
         viewModelScope.launch { summaryState.collect { summ ->
-            _uiState.update { s -> s.copy(summary = summ, summaryText = summ?.summary ?: "", summaryWhatHappened = summ?.whatHappened ?: "", summaryApplication = summ?.application ?: "") }
+            _uiState.update { s ->
+                if (s.summary == summ) s
+                else s.copy(summary = summ, summaryText = summ?.summary ?: "", summaryWhatHappened = summ?.whatHappened ?: "", summaryApplication = summ?.application ?: "")
+            }
         } }
-        viewModelScope.launch { _summaryLoading.collect { _uiState.update { s -> s.copy(summaryLoading = it) } } }
-        viewModelScope.launch { chapterCounts.collect { _uiState.update { s -> s.copy(chapterCounts = it) } } }
-        viewModelScope.launch { searchResults.collect { _uiState.update { s -> s.copy(searchResults = it) } } }
-        viewModelScope.launch { searchFilter.collect { _uiState.update { s -> s.copy(searchFilter = it) } } }
-        viewModelScope.launch { dailyVerse.collect { _uiState.update { s -> s.copy(dailyVerse = it) } } }
-        viewModelScope.launch { scrollRestoreKey.collect { _uiState.update { s -> s.copy(scrollRestoreKey = it) } } }
-        viewModelScope.launch { linkedVerseText.collect { _uiState.update { s -> s.copy(linkedVerseText = it) } } }
-        viewModelScope.launch { linkedVerseRef.collect { _uiState.update { s -> s.copy(linkedVerseRef = it) } } }
-        viewModelScope.launch { showNoteDialogState.collect { _uiState.update { s -> s.copy(showNoteDialog = it) } } }
-        viewModelScope.launch { showAiChatState.collect { _uiState.update { s -> s.copy(showAiChat = it) } } }
-        viewModelScope.launch { currentNoteText.collect { _uiState.update { s -> s.copy(currentNoteText = it) } } }
-        viewModelScope.launch { isReadingRestored.collect { _uiState.update { s -> s.copy(isReadingRestored = it) } } }
-        viewModelScope.launch { prefs.isDarkMode.collect { _uiState.update { s -> s.copy(darkMode = it) } } }
-        viewModelScope.launch { prefs.fontSize.collect { _uiState.update { s -> s.copy(fontSize = it.coerceIn(12f, 20f)) } } }
+        viewModelScope.launch { _summaryLoading.collect { v -> _uiState.update { s -> if (s.summaryLoading == v) s else s.copy(summaryLoading = v) } } }
+        viewModelScope.launch { chapterCounts.collect { map -> _uiState.update { s -> if (s.chapterCounts == map) s else s.copy(chapterCounts = map) } } }
+        viewModelScope.launch { searchResults.collect { list -> _uiState.update { s -> if (s.searchResults == list) s else s.copy(searchResults = list) } } }
+        viewModelScope.launch { searchFilter.collect { v -> _uiState.update { s -> if (s.searchFilter == v) s else s.copy(searchFilter = v) } } }
+        viewModelScope.launch { dailyVerse.collect { v -> _uiState.update { s -> if (s.dailyVerse == v) s else s.copy(dailyVerse = v) } } }
+        viewModelScope.launch { scrollRestoreKey.collect { v -> _uiState.update { s -> if (s.scrollRestoreKey == v) s else s.copy(scrollRestoreKey = v) } } }
+        viewModelScope.launch { linkedVerseText.collect { v -> _uiState.update { s -> if (s.linkedVerseText == v) s else s.copy(linkedVerseText = v) } } }
+        viewModelScope.launch { linkedVerseRef.collect { v -> _uiState.update { s -> if (s.linkedVerseRef == v) s else s.copy(linkedVerseRef = v) } } }
+        viewModelScope.launch { showNoteDialogState.collect { v -> _uiState.update { s -> if (s.showNoteDialog == v) s else s.copy(showNoteDialog = v) } } }
+        viewModelScope.launch { showAiChatState.collect { v -> _uiState.update { s -> if (s.showAiChat == v) s else s.copy(showAiChat = v) } } }
+        viewModelScope.launch { currentNoteText.collect { v -> _uiState.update { s -> if (s.currentNoteText == v) s else s.copy(currentNoteText = v) } } }
+        viewModelScope.launch { isReadingRestored.collect { v -> _uiState.update { s -> if (s.isReadingRestored == v) s else s.copy(isReadingRestored = v) } } }
+        viewModelScope.launch { prefs.isDarkMode.collect { v -> _uiState.update { s -> if (s.darkMode == v) s else s.copy(darkMode = v) } } }
+        viewModelScope.launch { prefs.fontSize.collect { v ->
+            val clamped = v.coerceIn(12f, 20f)
+            _uiState.update { s -> if (s.fontSize == clamped) s else s.copy(fontSize = clamped) }
+        } }
         viewModelScope.launch {
             combine(prefs.userName, prefs.userEmail) { n, e -> n to e }.collect { (n, e) ->
-                _uiState.update { s -> s.copy(userName = n, userEmail = e, isLoggedIn = n != "Guest" && e.isNotBlank()) }
+                val loggedIn = n != "Guest" && e.isNotBlank()
+                _uiState.update { s ->
+                    if (s.userName == n && s.userEmail == e && s.isLoggedIn == loggedIn) s
+                    else s.copy(userName = n, userEmail = e, isLoggedIn = loggedIn)
+                }
             }
         }
 
-        // FIX: Gate by tab. Before this loaded BOTH summary + commentary on every swipe,
-        // even on Bible tab. Commentary parse is heavy and stole CPU from Bible scroll.
         viewModelScope.launch {
             combine(bookChapterKey, selectedTab) { bc, tab -> bc to tab }
                 .distinctUntilChanged()
@@ -247,7 +258,6 @@ class HomeViewModel(
                     } else if (tab == "Open EW") {
                         loadCommentary(bookId, chapter)
                     }
-                    // Other tabs: load nothing, swipe stays light
                 }
         }
 
@@ -447,18 +457,21 @@ class HomeViewModel(
         }
     }
 
+    // FIX: Don't toggle summaryLoading if we already have cached summary.
+    // Toggling true->false makes Summary Card pop in/out = LazyColumn height jump = flash.
     fun loadSummary(bookId: Int = currentBookId.value, chapter: Int = selectedChapter.value) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
             if (bookId == currentBookId.value && chapter == selectedChapter.value) {
-                summaryState.value = cached
-                _summaryLoading.value = false
+                if (summaryState.value != cached) summaryState.value = cached
+                if (_summaryLoading.value) _summaryLoading.value = false
             }
             return
         }
         summaryJob?.cancel()
         if (bookId == currentBookId.value && chapter == selectedChapter.value) {
-            _summaryLoading.value = true
+            // Only show loading if we have NO summary to show yet
+            if (summaryState.value == null) _summaryLoading.value = true
         }
         summaryJob = viewModelScope.launch {
             try {
@@ -468,7 +481,7 @@ class HomeViewModel(
                     synchronized(summaryCache) { summaryCache.put(key, s) }
                     if (isCurrentNow) summaryState.value = s
                 } else {
-                    if (isCurrentNow) summaryState.value = null
+                    if (isCurrentNow && summaryState.value != null) summaryState.value = null
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { }
@@ -588,7 +601,6 @@ class HomeViewModel(
         prefetchCommentary(BookCatalog.id(bookName), chapter)
     }
 
-    // FIX: delay preload so it never runs DURING swipe. Only runs if user stays 500ms.
     private fun preloadNextCommentary(bookId: Int, chapter: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             delay(500)
