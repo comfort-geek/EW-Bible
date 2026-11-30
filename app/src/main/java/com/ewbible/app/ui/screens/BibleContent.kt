@@ -190,18 +190,13 @@ fun BibleContent(
     val versesAreForThisChapter = firstVerse != null &&
         firstVerse.bookId == safeBookId && firstVerse.chapter == safeChapter
 
-    // FIX: Don't show empty list during switch - that is the flash.
-    // Show skeletons instead, so LazyColumn height / scroll stays stable.
-    val versesToShow = if (versesAreForThisChapter) versesList else emptyList()
-    val isVersesLoading = versesToShow.isEmpty()
-
     val summaryToShow = if (summary != null && summary.bookId == safeBookId && summary.chapter == safeChapter) summary else null
-
-    // FIX: Summary + Bible are ONE list, so summary must reserve space.
-    // If summary is loading, show a skeleton card in the EXACT same slot.
-    // When real summary arrives, it replaces skeleton at same position = no push-down, no jump.
     val showSummary = summaryToShow != null
-    val showSummarySkeleton = !showSummary && summaryLoading
+
+    // PAIRED: Summary + Verses walk together.
+    // Verses wait for summary, summary waits for verses.
+    // No one shows first. No push-down. No flash.
+    val pairReady = versesAreForThisChapter && !summaryLoading
 
     val displayBookName = remember(safeBookId) {
         runCatching { BookCatalog.allDisplayNames()[safeBookId - 1] }.getOrDefault("Book $safeBookId")
@@ -215,6 +210,7 @@ fun BibleContent(
         val horizontalPadding = 18.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
+            // Title stays always - it never flashes
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -235,67 +231,44 @@ fun BibleContent(
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = 720.dp)
             ) {
-                // FIX: NO key(safeBookId, safeChapter) wrapper.
-                // That was destroying LazyColumn on every chapter change
-                // while HomeScreen was also calling scrollToItem() = double jump.
-                // Item keys below already handle chapter change correctly.
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
-                ) {
-                    // --- Summary slot: ALWAYS same position, never pops in ---
-                    if (showSummary) {
-                        item(key = "summary-$safeBookId-$safeChapter", contentType = "summary") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                colors = CardDefaults.cardColors(containerColor = panel),
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                }
-                            }
-                        }
-                    } else if (showSummarySkeleton) {
-                        // Same slot, same card, fixed height = verses below don't move
-                        item(key = "summary-skeleton-$safeBookId-$safeChapter", contentType = "summary") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth().height(210.dp).padding(bottom = 12.dp),
-                                colors = CardDefaults.cardColors(containerColor = panel),
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Box(modifier = Modifier.width(80.dp).height(14.dp).background(textColor.copy(alpha = 0.15f), RoundedCornerShape(4.dp)))
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Box(modifier = Modifier.fillMaxWidth().height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Box(modifier = Modifier.fillMaxWidth(0.85f).height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Box(modifier = Modifier.fillMaxWidth(0.7f).height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
-                                }
-                            }
-                        }
+                if (!pairReady) {
+                    // ONE loading state for BOTH. Not two.
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Loading...", color = textColor.copy(alpha = 0.6f), fontSize = 16.sp)
                     }
-                    // If summaryLoading == false and summary == null, no summary item at all.
-                    // That is final state - no later insertion, so no jump.
-
-                    if (isVersesLoading) {
-                        // Verse skeletons: keep list tall, no empty -> pop flash
-                        items(count = 8, key = { "verse-skeleton-$safeBookId-$safeChapter-$it" }, contentType = { "verse" }) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                Box(modifier = Modifier.fillMaxWidth().height(44.dp).background(textColor.copy(alpha = 0.08f), RoundedCornerShape(8.dp)))
+                } else {
+                    // Both ready - show together, in ONE LazyColumn
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
+                    ) {
+                        if (showSummary) {
+                            item(key = "summary-$safeBookId-$safeChapter", contentType = "summary") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = panel),
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                    }
+                                }
                             }
                         }
-                    } else {
+
                         items(
-                            items = versesToShow,
+                            items = versesList,
                             key = { "$safeBookId-$safeChapter-${it.verse}" },
                             contentType = { "verse" }
                         ) { verse ->
