@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +59,8 @@ import com.ewbible.app.data.database.NoteEntity
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -104,7 +107,7 @@ private fun NoteRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -118,16 +121,10 @@ fun HomeScreen(
     val prefs = remember { AppPreferences(context) }
     val googleAuth = remember { GoogleAuth(context) }
 
-    // FIX: Do NOT collectAsState lastScrollIndex / lastScrollOffset.
-    // Every prefs write recomposed the whole HomeScreen and re-triggered
-    // the scroll-restore effect = scroll flash / jump loop.
-    // We read them ONCE inside LaunchedEffect below with .first().
-
     var settingsOpen by remember { mutableStateOf(false) }
     var showAllNotes by remember { mutableStateOf(false) }
     var dailyVerseDialog by remember { mutableStateOf(false) }
     var hasRestoredScroll by remember { mutableStateOf(false) }
-    var lastBookChapter by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedBook by remember { mutableStateOf<Int?>(null) }
     var showHighlightPicker by remember { mutableStateOf(false) }
@@ -136,7 +133,6 @@ fun HomeScreen(
     var linkedVerseChapter by remember { mutableStateOf(1) }
     var linkedVerseNum by remember { mutableStateOf(1) }
     var linkedVerseEnd by remember { mutableStateOf(1) }
-    var initialLoadDone by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
 
@@ -154,45 +150,64 @@ fun HomeScreen(
     val ntBooks = remember(state.books) { state.books.filter { it.id >= 40 }.sortedBy { it.id } }
     val tabs = remember { listOf("Bible", "Open EW", "Search") }
 
+    // FIX 1: NEVER blank Open EW. Keep last good HTML until new one arrives.
+    // OpenEWContent already keys on bookName+chapter, so old HTML won't show
+    // under new title - it keeps its own parsed cache per chapter.
+    // Blank "" was the white flash.
     val isCommentaryForCurrent = state.commentaryBookId == state.currentBookId &&
         state.commentaryChapter == state.selectedChapter
-    val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
-    val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent
+    val effectiveCommentaryHtml = state.commentaryHtml // keep last, don't blank to ""
+    val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
-    // FIX: Restore scroll ONCE. Key is only isReadingRestored, NOT savedScrollIndex/Offset.
-    // Old code: LaunchedEffect(isReadingRestored, savedScrollIndex, savedScrollOffset)
-    // -> every prefs write re-ran scrollToItem -> flash.
-    LaunchedEffect(state.isReadingRestored) {
+    // FIX 2: Restore scroll when verses actually arrive, not just when flag flips.
+    // Old: LaunchedEffect(isReadingRestored) returned early on empty verses and never retried.
+    // New: key on restored + book + chapter + verses size. Runs once per chapter.
+    LaunchedEffect(state.isReadingRestored, currentBookId, state.selectedChapter, state.verses.size) {
         if (!state.isReadingRestored) return@LaunchedEffect
         if (hasRestoredScroll) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
-        if (first.bookId != state.currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
+        if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
         hasRestoredScroll = true
-        initialLoadDone = true
-        lastBookChapter = state.currentBookId to state.selectedChapter
-
-        // Read prefs ONCE, inside effect
         val savedScrollIndex = runCatching { prefs.lastScrollIndex.first() }.getOrDefault(0)
         val savedScrollOffset = runCatching { prefs.lastScrollOffset.first() }.getOrDefault(0)
         if (savedScrollIndex > 0 || savedScrollOffset > 0) {
-            val target = (savedScrollIndex + 1).coerceIn(0, state.verses.size)
+            // BibleContent has summary at index 0 when present, verses start at 1.
+            // Saved index was verse index, so +1 if summary exists.
+            val hasSummary = state.summary != null
+            val target = (savedScrollIndex + if (hasSummary) 1 else 0)
+                .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
             runCatching { listState.scrollToItem(target, savedScrollOffset) }
         }
+    }
+
+    // FIX 3: SAVE scroll. Old file never wrote prefs, so restore read stale data forever.
+    // Debounced, only on Bible tab, only after restore, don't save while jumping to top.
+    LaunchedEffect(listState, state.selectedTab, hasRestoredScroll) {
+        if (state.selectedTab != "Bible") return@LaunchedEffect
+        if (!hasRestoredScroll) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .debounce(500)
+            .collect { (index, offset) ->
+                // Convert LazyColumn index back to verse index (strip summary)
+                val hasSummary = state.summary != null
+                val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
+                // Don't save top-of-chapter as scroll - that's openBook() reset
+                if (verseIndex == 0 && offset == 0) return@collect
+                runCatching {
+                    prefs.saveScrollPosition(verseIndex, offset)
+                }
+            }
     }
 
     val viewModelState by rememberUpdatedState(viewModel)
     val drawerStateRef by rememberUpdatedState(drawerState)
     val listStateRef by rememberUpdatedState(listState)
-    val setHasRestoredScroll: (Boolean) -> Unit = { hasRestoredScroll = it }
-    val setExpandedBook: (Int?) -> Unit = { expandedBook = it }
-    val setHasRestoredScrollRef by rememberUpdatedState(setHasRestoredScroll)
-    val setExpandedBookRef by rememberUpdatedState(setExpandedBook)
     val openBookStable: (Int, Int) -> Unit = remember {
         { bookId: Int, chapter: Int ->
-            setHasRestoredScrollRef(true)
-            setExpandedBookRef(null)
+            hasRestoredScroll = true // don't re-restore after explicit open
+            expandedBook = null
             viewModelState.openBook(bookId, chapter)
             scope.launch {
                 runCatching { listStateRef.scrollToItem(0) }
@@ -203,7 +218,7 @@ fun HomeScreen(
     fun openBook(bookId: Int, chapter: Int) = openBookStable(bookId, chapter)
     fun openBook(bookName: String, chapter: Int) { openBook(BookCatalog.id(bookName), chapter) }
 
-    if (!state.isReadingRestored && !initialLoadDone) {
+    if (!state.isReadingRestored) {
         Box(modifier = Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
             Text("Loading...", color = textColor, fontSize = 18.sp)
         }
@@ -248,8 +263,6 @@ fun HomeScreen(
                             versesList = state.verses, currentHighlightMap = state.highlights, fontSize = state.fontSize,
                             gold = gold, panel = panel, textColor = textColor, listState = listState,
                             onVerseClick = { viewModel.selectVerse(it) }, onVerseLongClick = { viewModel.selectVerse(it) },
-                            // FIX: No scrollToItem here. BibleContent / openBook owns scroll reset.
-                            // Old code did scrollToItem(0) here AND in BibleContent = double jump = flash.
                             onNextChapter = { viewModel.nextChapter() },
                             onPreviousChapter = { viewModel.previousChapter() },
                             summaryLoading = state.summaryLoading
