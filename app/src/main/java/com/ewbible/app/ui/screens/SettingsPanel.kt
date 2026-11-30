@@ -33,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -91,7 +90,6 @@ fun SettingsPanel(
     onClose: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
     onDarkModeChange: (Boolean) -> Unit,
-    onDailyVerse: () -> Unit,
     onShowNotes: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -105,8 +103,6 @@ fun SettingsPanel(
     var reminderText by remember { mutableStateOf(ReminderManager.getReminderText(context)) }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    // FIX: was delay(1000) - redrew whole panel every second and collided with click = flash
-    // Now only updates every 30s, and stops cleanly when panel closes
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
         while (visible) {
@@ -115,7 +111,6 @@ fun SettingsPanel(
         }
     }
 
-    // ✅ FIX: Offline must NEVER say "Synced X ago"
     val syncText = when {
         !isLoggedIn -> "Not signed in"
         !isOnline -> "Not yet synced"
@@ -293,9 +288,6 @@ fun SettingsPanel(
                     .background(panel, RoundedCornerShape(10.dp))
                     .combinedClickable(
                         onClick = {
-                            // FIX: was onClose() then onOpenAiChat()
-                            // That showed Bible for 1 frame in-between = flash
-                            // Now open AI first, then close panel
                             onOpenAiChat()
                             onClose()
                         },
@@ -344,17 +336,6 @@ fun SettingsPanel(
 
             Spacer(modifier = Modifier.height(14.dp))
             HorizontalDivider()
-
-            Button(
-                onClick = onDailyVerse,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(40.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = panel),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Icon(Icons.Default.MenuBook, contentDescription = null, tint = textColor, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Daily Verse", color = textColor, fontSize = 13.sp)
-            }
 
             Button(
                 onClick = onShowNotes,
