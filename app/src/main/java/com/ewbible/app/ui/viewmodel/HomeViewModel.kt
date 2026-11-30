@@ -67,11 +67,9 @@ data class HomeUiState(
     val hasUnsyncedChanges: Boolean = false,
     val pendingScroll: Pair<Int, Int>? = null,
     val pendingScrollNonce: Int = 0,
-    // --- Reading Plan ---
     val readingPlanId: String = "bible_1yr",
     val readingPlanDay: Int = 1,
     val readingPlanDone: Set<Int> = emptySet(),
-    // --- Daily Verse ---
     val dailyVerseDate: String = "",
     val dailyVerseBookId: Int = 1,
     val dailyVerseChapter: Int = 1,
@@ -80,7 +78,6 @@ data class HomeUiState(
     val dailyVerseRef: String = "",
     val dailyVerseRead: Boolean = false,
     val dailyVerseFavorite: Boolean = false,
-    // --- Reminder ---
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 7,
     val reminderMinute: Int = 0
@@ -168,14 +165,15 @@ class HomeViewModel(
 
     private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
 
-    // --- Daily Verse pool: deterministic by day-of-year, no DB needed ---
-    private val dailyVersePool = listOf(
-        Triple(43, 3, 16), Triple(23, 23, 1), Triple(40, 11, 28), Triple(50, 4, 13),
-        Triple(49, 4, 6), Triple(45, 8, 28), Triple(43, 14, 27), Triple(1, 1, 1),
-        Triple(19, 46, 10), Triple(40, 5, 16), Triple(59, 1, 27), Triple(58, 11, 1),
-        Triple(23, 119, 105), Triple(45, 15, 13), Triple(47, 2, 10), Triple(60, 4, 7),
-        Triple(20, 3, 5), Triple(24, 40, 31), Triple(19, 37, 4), Triple(43, 10, 10)
-    )
+    // --- Daily Verse pool: 10,000 from DB, cached in memory ---
+    // No hardcoded Triple list. Loaded once from dao.getDailyVersePoolSpread()
+    private var dailyVersePoolCache: List<VerseSearchResult>? = null
+    private suspend fun getDailyVersePool(): List<VerseSearchResult> {
+        dailyVersePoolCache?.let { if (it.isNotEmpty()) return it }
+        val pool = runCatching { withContext(Dispatchers.IO) { dao.getDailyVersePoolSpread() } }.getOrDefault(emptyList())
+        if (pool.isNotEmpty()) dailyVersePoolCache = pool
+        return pool
+    }
 
     private val versesFlow: Flow<List<VerseEntity>> = bookChapter
         .flatMapLatest { (bookId, chapter) ->
@@ -357,7 +355,6 @@ class HomeViewModel(
         commentaryState.value = next
     }
 
-    // --- Reading Plan (persisted + synced) ---
     fun setReadingPlan(planId: String) {
         viewModelScope.launch {
             runCatching { prefs.saveReadingPlan(planId, 1, emptySet()) }
@@ -396,7 +393,7 @@ class HomeViewModel(
         openBook(dayObj.bookId, dayObj.chapter)
     }
 
-    // --- Daily Verse ---
+    // --- Daily Verse: 10,000 pool from DB ---
     fun loadDailyVerse() {
         val today = todayDateString()
         if (dailyVerseState.value.date == today && dailyVerseState.value.text.isNotBlank()) return
@@ -409,20 +406,27 @@ class HomeViewModel(
                     return@launch
                 }
             }
-            // 2. Local deterministic pick
-            val dayOfYear = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
-            val (b, c, v) = dailyVersePool[dayOfYear % dailyVersePool.size]
-            val verseEntity = runCatching { withContext(Dispatchers.IO) { dao.getVerseRange(b, c, v, v).firstOrNull() } }.getOrNull()
-            val text = verseEntity?.text ?: ""
-            val ref = "${BookCatalog.name(b)} $c:$v"
-            dailyVerseState.value = DailyVerseState(today, b, c, v, text, ref, false, false)
-            // 3. Upload for sync (so other device sees same verse)
-            if (isLoggedInNow() && text.isNotBlank()) {
-                markUnsynced()
-                runCatching {
-                    val r = syncManager?.uploadDailyVerse(today, b, c, v, text, ref, false, false)
-                    markOneUploadDone(r?.isSuccess == true)
+            // 2. Local deterministic pick from 10,000 pool
+            val pool = getDailyVersePool()
+            if (pool.isNotEmpty()) {
+                val daysSinceEpoch = System.currentTimeMillis() / 86_400_000L
+                val item = pool[(daysSinceEpoch % pool.size).toInt()]
+                val ref = "${item.bookName} ${item.chapter}:${item.verse}"
+                dailyVerseState.value = DailyVerseState(today, item.bookId, item.chapter, item.verse, item.text, ref, false, false)
+                if (isLoggedInNow() && item.text.isNotBlank()) {
+                    markUnsynced()
+                    runCatching {
+                        val r = syncManager?.uploadDailyVerse(today, item.bookId, item.chapter, item.verse, item.text, ref, false, false)
+                        markOneUploadDone(r?.isSuccess == true)
+                    }
                 }
+                return@launch
+            }
+            // 3. Fallback: random if pool empty (should never happen)
+            val fallback = runCatching { withContext(Dispatchers.IO) { dao.getRandomVerse() } }.getOrNull()
+            if (fallback != null) {
+                val ref = "${fallback.bookName} ${fallback.chapter}:${fallback.verse}"
+                dailyVerseState.value = DailyVerseState(today, fallback.bookId, fallback.chapter, fallback.verse, fallback.text, ref, false, false)
             }
         }
     }
@@ -465,7 +469,6 @@ class HomeViewModel(
         markDailyVerseRead(true)
     }
 
-    // --- Reminder (state + sync, actual Alarm set from SettingsPanel via ReminderManager) ---
     fun setReminder(enabled: Boolean, hour: Int, minute: Int) {
         reminderState.value = ReminderState(enabled, hour, minute)
         viewModelScope.launch {
@@ -580,7 +583,6 @@ class HomeViewModel(
                     }
                 }
 
-                // --- Reading Plan: cloud wins only if local is default (fresh install / new device) ---
                 val cloudPlan = planResult.getOrNull()
                 if (cloudPlan != null) {
                     val localPlanId = prefs.readingPlanId.first()
@@ -592,18 +594,15 @@ class HomeViewModel(
                     }
                 }
 
-                // --- Reminder: cloud wins if local is default (7:00 disabled) ---
                 val cloudReminder = reminderResult.getOrNull()
                 if (cloudReminder != null) {
                     val localRem = reminderState.value
                     val isLocalDefault = !localRem.enabled && localRem.hour == 7 && localRem.minute == 0
                     if (isLocalDefault && (cloudReminder.enabled || cloudReminder.hour != 7 || cloudReminder.minute != 0)) {
                         reminderState.value = ReminderState(cloudReminder.enabled, cloudReminder.hour, cloudReminder.minute)
-                        // NOTE: HomeScreen should observe uiState.reminderEnabled/hour/minute and call ReminderManager.setReminder() if enabled
                     }
                 }
 
-                // --- Daily Verse: cloud wins if we haven't loaded today yet ---
                 val cloudDaily = dailyVerseResult.getOrNull()
                 if (cloudDaily != null && cloudDaily.text.isNotBlank()) {
                     if (dailyVerseState.value.date != todayDateString() || dailyVerseState.value.text.isBlank()) {
