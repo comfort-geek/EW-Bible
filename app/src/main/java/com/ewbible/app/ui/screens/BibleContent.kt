@@ -240,6 +240,10 @@ fun BibleContent(
                         modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
                     ) {
+                        // Summary is INSIDE LazyColumn on purpose:
+                        // Summary on top, Bible below it, scroll past summary to verses.
+                        // Do NOT move it outside - it would stay pinned and Bible
+                        // would only be a tiny sliver at the bottom.
                         if (showSummary) {
                             item(key = "summary-$safeBookId-$safeChapter", contentType = "summary") {
                                 Card(
