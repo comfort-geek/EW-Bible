@@ -79,8 +79,7 @@ class HomeViewModel(
     private val commentaryChapterFlow = MutableStateFlow(1)
     private val commentaryError = MutableStateFlow(false)
     private val summaryState = MutableStateFlow<SummaryEntity?>(null)
-    private val _summaryLoading = MutableStateFlow(false)
-    val summaryLoading: StateFlow<Boolean> = _summaryLoading.asStateFlow()
+    private val summaryLoadingFlow = MutableStateFlow(false)
     private val isReadingRestored = MutableStateFlow(false)
     private val chapterCounts = MutableStateFlow(BookCatalog.all.associate { it.id to it.chapters })
     private val searchResults = MutableStateFlow<List<VerseSearchResult>>(emptyList())
@@ -88,6 +87,8 @@ class HomeViewModel(
     private val scrollRestoreKey = MutableStateFlow(0)
     private val linkedVerseText = MutableStateFlow("")
     private val linkedVerseRef = MutableStateFlow("")
+    private val syncState = MutableStateFlow<Triple<Long?, Boolean, Boolean>>(Triple(null, true, false))
+    // lastSync, isOnline, hasUnsynced
 
     private var commentaryJob: Job? = null
     private var summaryJob: Job? = null
@@ -104,14 +105,11 @@ class HomeViewModel(
 
     private val prophecyBooks = setOf(23,24,26,27,28,29,30,31,32,33,34,35,36,37,38,39,66)
 
-    val books: Flow<List<BookEntity>> = flowOf(BookCatalog.all.map { BookCatalog.toEntity(it) })
-    val currentBookId: StateFlow<Int> = selectedBookId.asStateFlow()
-
     private val bookChapterKey = combine(selectedBookId, selectedChapter) { b, c -> b to c }
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    val verses: Flow<List<VerseEntity>> = bookChapterKey
+    private val versesFlow: Flow<List<VerseEntity>> = bookChapterKey
         .flatMapLatest { (bookId, chapter) ->
             val key = "$bookId-$chapter"
             val cached = synchronized(versesCache) { versesCache.get(key) }
@@ -128,7 +126,7 @@ class HomeViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    val highlights: Flow<Map<Int, Color>> = bookChapterKey
+    private val highlightsFlow: Flow<Map<Int, Color>> = bookChapterKey
         .flatMapLatest { (bookId, chapter) ->
             dao.getHighlights(bookId, chapter)
                 .map { list -> list.associate { it.verse to Color(it.color) } }
@@ -138,43 +136,100 @@ class HomeViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    val notes: Flow<List<NoteEntity>> = dao.getAllNotes()
+    private val notesFlow: Flow<List<NoteEntity>> = dao.getAllNotes()
         .catch { emit(emptyList()) }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    val searchResultsFlow: StateFlow<List<VerseSearchResult>> = searchResults.asStateFlow()
-    val searchFilterFlow: StateFlow<String> = searchFilter.asStateFlow()
+    // FIX: ONE combine = ONE uiState emission per change, not 20.
+    // Old code: 20 collectors each _uiState.update -> 20 recomposes per chapter change.
+    val uiState: StateFlow<HomeUiState> = combine(
+        versesFlow, highlightsFlow, notesFlow, selectedBookId, selectedChapter,
+        selectedVerse, selectedTab, summaryState, summaryLoadingFlow,
+        chapterCounts, searchResults, searchFilter, dailyVerse, scrollRestoreKey,
+        linkedVerseText, linkedVerseRef, showNoteDialogState, showAiChatState,
+        currentNoteText, isReadingRestored, prefs.isDarkMode, prefs.fontSize,
+        prefs.userName, prefs.userEmail, commentary, commentaryBookIdFlow,
+        commentaryChapterFlow, commentaryError, syncState
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        val verses = args[0] as List<VerseEntity>
+        val highlights = args[1] as Map<Int, Color>
+        val notes = args[2] as List<NoteEntity>
+        val bookId = args[3] as Int
+        val chapter = args[4] as Int
+        val verse = args[5] as Int?
+        val tab = args[6] as String
+        val summary = args[7] as SummaryEntity?
+        val summaryLoading = args[8] as Boolean
+        val counts = args[9] as Map<Int, Int>
+        val results = args[10] as List<VerseSearchResult>
+        val filter = args[11] as String
+        val daily = args[12] as String
+        val scrollKey = args[13] as Int
+        val linkedText = args[14] as String
+        val linkedRef = args[15] as String
+        val showNote = args[16] as Boolean
+        val showChat = args[17] as Boolean
+        val noteText = args[18] as String
+        val restored = args[19] as Boolean
+        val dark = args[20] as Boolean?
+        val font = (args[21] as Float).coerceIn(12f, 20f)
+        val user = args[22] as String
+        val email = args[23] as String
+        val commHtml = args[24] as String
+        val commBook = args[25] as Int
+        val commChapter = args[26] as Int
+        val commError = args[27] as Boolean
+        val (lastSync, online, unsynced) = args[28] as Triple<Long?, Boolean, Boolean>
+        HomeUiState(
+            books = BookCatalog.all.map { BookCatalog.toEntity(it) },
+            verses = verses, highlights = highlights, notes = notes,
+            summary = summary, summaryLoading = summaryLoading,
+            summaryText = summary?.summary ?: "", summaryWhatHappened = summary?.whatHappened ?: "",
+            summaryApplication = summary?.application ?: "",
+            commentaryHtml = commHtml, commentaryBookId = commBook, commentaryChapter = commChapter, commentaryError = commError,
+            linkedVerseText = linkedText, linkedVerseRef = linkedRef, chapterCounts = counts,
+            searchResults = results, searchFilter = filter, dailyVerse = daily,
+            currentBookId = bookId, currentBook = BookCatalog.name(bookId), selectedBook = BookCatalog.name(bookId),
+            selectedChapter = chapter, selectedVerse = verse, selectedTab = tab,
+            darkMode = dark, fontSize = font, isLoggedIn = user != "Guest" && email.isNotBlank(),
+            userName = user, userEmail = email, scrollRestoreKey = scrollKey,
+            showNoteDialog = showNote, showAiChat = showChat, currentNoteText = noteText,
+            isReadingRestored = restored, lastSyncMillis = lastSync, isOnline = online, hasUnsyncedChanges = unsynced
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
-    private val _uiState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    // Back-compat for code that used these flows
+    val books: Flow<List<BookEntity>> = flowOf(BookCatalog.all.map { BookCatalog.toEntity(it) })
+    val currentBookId: StateFlow<Int> = selectedBookId.asStateFlow()
+    val verses: Flow<List<VerseEntity>> = versesFlow
+    val highlights: Flow<Map<Int, Color>> = highlightsFlow
+    val notes: Flow<List<NoteEntity>> = notesFlow
+    val summaryLoading: StateFlow<Boolean> = summaryLoadingFlow.asStateFlow()
 
-    private fun markSynced() {
-        synchronized(pendingLock) {
-            if (pendingUploads > 0) return
-        }
-        _uiState.update { s -> s.copy(lastSyncMillis = System.currentTimeMillis(), hasUnsyncedChanges = false) }
+    private fun updateSync(lastSync: Long? = syncState.value.first, online: Boolean = syncState.value.second, unsynced: Boolean = syncState.value.third) {
+        syncState.value = Triple(lastSync, online, unsynced)
     }
-
+    private fun markSynced() {
+        synchronized(pendingLock) { if (pendingUploads > 0) return }
+        updateSync(lastSync = System.currentTimeMillis(), unsynced = false)
+    }
     private fun markUnsynced() {
         synchronized(pendingLock) { pendingUploads++ }
-        _uiState.update { s -> if (s.hasUnsyncedChanges) s else s.copy(hasUnsyncedChanges = true) }
+        if (!syncState.value.third) updateSync(unsynced = true)
     }
-
     private fun markOneUploadDone(success: Boolean) {
         synchronized(pendingLock) {
             if (pendingUploads > 0) pendingUploads--
             if (pendingUploads > 0) return
         }
-        if (success) {
-            _uiState.update { s -> s.copy(lastSyncMillis = System.currentTimeMillis(), hasUnsyncedChanges = false) }
-        } else {
-            _uiState.update { s -> if (s.hasUnsyncedChanges) s else s.copy(hasUnsyncedChanges = true) }
-        }
+        if (success) updateSync(lastSync = System.currentTimeMillis(), unsynced = false)
+        else if (!syncState.value.third) updateSync(unsynced = true)
     }
 
     fun setOnline(isOnline: Boolean) {
-        val wasOnline = _uiState.value.isOnline
-        _uiState.update { s -> if (s.isOnline == isOnline) s else s.copy(isOnline = isOnline) }
+        val wasOnline = syncState.value.second
+        if (wasOnline != isOnline) updateSync(online = isOnline)
         if (isOnline && !wasOnline) {
             cloudSyncDone = false
             viewModelScope.launch { syncFromCloud() }
@@ -182,51 +237,18 @@ class HomeViewModel(
     }
 
     private fun setCommentary(bookId: Int, chapter: Int, html: String, error: Boolean = false) {
+        // FIX: Set all 4 in one go, no separate uiState updates.
+        // Old code set 3 flows + uiState = 4 emissions.
+        if (commentary.value == html && commentaryBookIdFlow.value == bookId && commentaryChapterFlow.value == chapter && commentaryError.value == error) return
         commentary.value = html
         commentaryBookIdFlow.value = bookId
         commentaryChapterFlow.value = chapter
         commentaryError.value = error
-        _uiState.update { s ->
-            if (s.commentaryHtml == html && s.commentaryBookId == bookId && s.commentaryChapter == chapter && s.commentaryError == error) s
-            else s.copy(commentaryHtml = html, commentaryBookId = bookId, commentaryChapter = chapter, commentaryError = error)
-        }
     }
 
     init {
         viewModelScope.launch { restoreSavedReading() }
 
-        // FIX: Guarded copies - if equal, return same object, no recompose
-        viewModelScope.launch { books.collect { list -> _uiState.update { s -> if (s.books == list) s else s.copy(books = list) } } }
-        viewModelScope.launch { verses.collect { list -> _uiState.update { s -> if (s.verses == list) s else s.copy(verses = list) } } }
-        viewModelScope.launch { highlights.collect { map -> _uiState.update { s -> if (s.highlights == map) s else s.copy(highlights = map) } } }
-        viewModelScope.launch { notes.collect { list -> _uiState.update { s -> if (s.notes == list) s else s.copy(notes = list) } } }
-        viewModelScope.launch { selectedBookId.collect { id -> _uiState.update { s -> if (s.currentBookId == id) s else s.copy(currentBookId = id, currentBook = BookCatalog.name(id), selectedBook = BookCatalog.name(id)) } } }
-        viewModelScope.launch { selectedChapter.collect { ch -> _uiState.update { s -> if (s.selectedChapter == ch) s else s.copy(selectedChapter = ch) } } }
-        viewModelScope.launch { selectedVerse.collect { v -> _uiState.update { s -> if (s.selectedVerse == v) s else s.copy(selectedVerse = v) } } }
-        viewModelScope.launch { selectedTab.collect { t -> _uiState.update { s -> if (s.selectedTab == t) s else s.copy(selectedTab = t) } } }
-        viewModelScope.launch { summaryState.collect { summ -> _uiState.update { s -> if (s.summary == summ) s else s.copy(summary = summ, summaryText = summ?.summary ?: "", summaryWhatHappened = summ?.whatHappened ?: "", summaryApplication = summ?.application ?: "") } } }
-        viewModelScope.launch { _summaryLoading.collect { b -> _uiState.update { s -> if (s.summaryLoading == b) s else s.copy(summaryLoading = b) } } }
-        viewModelScope.launch { chapterCounts.collect { m -> _uiState.update { s -> if (s.chapterCounts == m) s else s.copy(chapterCounts = m) } } }
-        viewModelScope.launch { searchResults.collect { list -> _uiState.update { s -> if (s.searchResults == list) s else s.copy(searchResults = list) } } }
-        viewModelScope.launch { searchFilter.collect { f -> _uiState.update { s -> if (s.searchFilter == f) s else s.copy(searchFilter = f) } } }
-        viewModelScope.launch { dailyVerse.collect { d -> _uiState.update { s -> if (s.dailyVerse == d) s else s.copy(dailyVerse = d) } } }
-        viewModelScope.launch { scrollRestoreKey.collect { k -> _uiState.update { s -> if (s.scrollRestoreKey == k) s else s.copy(scrollRestoreKey = k) } } }
-        viewModelScope.launch { linkedVerseText.collect { t -> _uiState.update { s -> if (s.linkedVerseText == t) s else s.copy(linkedVerseText = t) } } }
-        viewModelScope.launch { linkedVerseRef.collect { r -> _uiState.update { s -> if (s.linkedVerseRef == r) s else s.copy(linkedVerseRef = r) } } }
-        viewModelScope.launch { showNoteDialogState.collect { b -> _uiState.update { s -> if (s.showNoteDialog == b) s else s.copy(showNoteDialog = b) } } }
-        viewModelScope.launch { showAiChatState.collect { b -> _uiState.update { s -> if (s.showAiChat == b) s else s.copy(showAiChat = b) } } }
-        viewModelScope.launch { currentNoteText.collect { t -> _uiState.update { s -> if (s.currentNoteText == t) s else s.copy(currentNoteText = t) } } }
-        viewModelScope.launch { isReadingRestored.collect { b -> _uiState.update { s -> if (s.isReadingRestored == b) s else s.copy(isReadingRestored = b) } } }
-        viewModelScope.launch { prefs.isDarkMode.collect { b -> _uiState.update { s -> if (s.darkMode == b) s else s.copy(darkMode = b) } } }
-        viewModelScope.launch { prefs.fontSize.collect { f -> val v = f.coerceIn(12f, 20f); _uiState.update { s -> if (s.fontSize == v) s else s.copy(fontSize = v) } } }
-        viewModelScope.launch {
-            combine(prefs.userName, prefs.userEmail) { n, e -> n to e }.collect { (n, e) ->
-                _uiState.update { s -> if (s.userName == n && s.userEmail == e) s else s.copy(userName = n, userEmail = e, isLoggedIn = n != "Guest" && e.isNotBlank()) }
-            }
-        }
-
-        // FIX: Prefetch commentary on Bible tab too, cache only, no UI update.
-        // So first tap on Open EW is instant, no blank white.
         viewModelScope.launch {
             combine(bookChapterKey, selectedTab) { bc, tab -> bc to tab }
                 .distinctUntilChanged()
@@ -300,14 +322,15 @@ class HomeViewModel(
                 val localBook = runCatching { prefs.getLastBookId() }.getOrDefault(1)
                 val localChapter = runCatching { prefs.getLastChapter() }.getOrDefault(1)
                 val isLocalDefault = localBook == 1 && localChapter == 1
-                if (isLocalDefault) {
+                // FIX: Don't overwrite restored reading. Only apply cloud if local is default AND restore already ran.
+                if (isLocalDefault && restoreDone) {
                     val bookId = BookCatalog.id(cloudProgress.book)
                     if (bookId in 1..66) {
                         selectedBookId.value = bookId
                         selectedChapter.value = cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
                         selectedVerse.value = cloudProgress.verse
                         scrollRestoreKey.value += 1
-                        prefs.saveLastReading(bookId = bookId, chapter = cloudProgress.chapter, verse = cloudProgress.verse, scrollIndex = cloudProgress.scrollIndex, scrollOffset = cloudProgress.scrollOffset)
+                        prefs.saveReadingPosition(bookId = bookId, chapter = cloudProgress.chapter, verse = cloudProgress.verse, scrollIndex = cloudProgress.scrollIndex, scrollOffset = cloudProgress.scrollOffset)
                     }
                 }
             }
@@ -321,42 +344,42 @@ class HomeViewModel(
         selectedChapter.value = 1
         selectedVerse.value = null
         scrollRestoreKey.value += 1
-        saveReadingProgress()
+        saveReadingProgress(resetScroll = true)
     }
     fun selectBook(bookName: String) = selectBook(BookCatalog.id(bookName))
     fun selectChapter(chapter: Int) {
-        val max = BookCatalog.chapters(currentBookId.value)
+        val max = BookCatalog.chapters(selectedBookId.value)
         selectedChapter.value = chapter.coerceIn(1, max)
         selectedVerse.value = null
         scrollRestoreKey.value += 1
-        saveReadingProgress()
+        saveReadingProgress(resetScroll = true)
     }
     fun previousChapter() {
         if (selectedChapter.value > 1) { selectChapter(selectedChapter.value - 1); return }
-        val prev = currentBookId.value - 1
+        val prev = selectedBookId.value - 1
         if (prev < 1) return
         selectedBookId.value = prev
         selectedChapter.value = BookCatalog.chapters(prev)
         selectedVerse.value = null
         scrollRestoreKey.value += 1
-        saveReadingProgress()
+        saveReadingProgress(resetScroll = true)
     }
     fun nextChapter() {
-        val max = BookCatalog.chapters(currentBookId.value)
+        val max = BookCatalog.chapters(selectedBookId.value)
         if (selectedChapter.value < max) { selectChapter(selectedChapter.value + 1); return }
-        val next = currentBookId.value + 1
+        val next = selectedBookId.value + 1
         if (next > 66) return
         selectedBookId.value = next
         selectedChapter.value = 1
         selectedVerse.value = null
         scrollRestoreKey.value += 1
-        saveReadingProgress()
+        saveReadingProgress(resetScroll = true)
     }
     fun selectVerse(verse: Int?) {
         selectedVerse.value = verse
         if (verse != null) {
             viewModelScope.launch {
-                val note = runCatching { withContext(Dispatchers.IO) { dao.getNoteAtVerse(currentBookId.value, selectedChapter.value, verse) } }.getOrNull()
+                val note = runCatching { withContext(Dispatchers.IO) { dao.getNoteAtVerse(selectedBookId.value, selectedChapter.value, verse) } }.getOrNull()
                 currentNoteText.value = note?.text ?: ""
             }
         }
@@ -368,7 +391,7 @@ class HomeViewModel(
         selectedChapter.value = chapter.coerceIn(1, BookCatalog.chapters(safeId))
         selectedVerse.value = null
         scrollRestoreKey.value += 1
-        saveReadingProgress()
+        saveReadingProgress(resetScroll = true)
     }
     fun openBook(bookName: String, chapter: Int) = openBook(BookCatalog.id(bookName), chapter)
     fun selectTab(tab: String) { selectedTab.value = tab }
@@ -388,23 +411,35 @@ class HomeViewModel(
         viewModelScope.launch {
             runCatching { prefs.clearUser() }
             synchronized(pendingLock) { pendingUploads = 0 }
-            _uiState.update { s -> s.copy(lastSyncMillis = null, hasUnsyncedChanges = false) }
+            updateSync(lastSync = null, unsynced = false)
         }
     }
-    fun saveReadingProgress(verse: VerseEntity? = null, scrollIndex: Int = 0, scrollOffset: Int = 0) {
+
+    // FIX: Don't wipe scroll on every chapter change.
+    // Old: saveReadingProgress() always wrote scrollIndex=0, offset=0,
+    // racing HomeScreen's snapshotFlow save. New: only reset when explicitly asked.
+    fun saveReadingProgress(verse: VerseEntity? = null, scrollIndex: Int? = null, scrollOffset: Int? = null, resetScroll: Boolean = false) {
         viewModelScope.launch {
-            val bookId = currentBookId.value
+            val bookId = selectedBookId.value
             val chapter = selectedChapter.value
             val verseNum = verse?.verse ?: (selectedVerse.value ?: 1)
-            runCatching { prefs.saveLastReading(bookId = bookId, chapter = chapter, verse = verseNum, scrollIndex = scrollIndex, scrollOffset = scrollOffset) }
-            if (!_uiState.value.isLoggedIn) return@launch
-            markUnsynced()
             runCatching {
-                val result = syncManager?.uploadProgress(mode = "New King James Version", book = BookCatalog.name(bookId), chapter = chapter, verse = verseNum, scrollIndex = scrollIndex, scrollOffset = scrollOffset)
-                markOneUploadDone(result?.isSuccess == true)
+                prefs.saveReadingPosition(
+                    bookId = bookId, chapter = chapter, verse = verseNum,
+                    scrollIndex = if (resetScroll) 0 else scrollIndex,
+                    scrollOffset = if (resetScroll) 0 else scrollOffset
+                )
+            }
+            if (uiState.value.isLoggedIn) {
+                markUnsynced()
+                runCatching {
+                    val result = syncManager?.uploadProgress(mode = "New King James Version", book = BookCatalog.name(bookId), chapter = chapter, verse = verseNum, scrollIndex = scrollIndex ?: 0, scrollOffset = scrollOffset ?: 0)
+                    markOneUploadDone(result?.isSuccess == true)
+                }
             }
         }
     }
+
     private suspend fun restoreSavedReading() {
         if (restoreDone) return
         try {
@@ -421,21 +456,21 @@ class HomeViewModel(
         }
     }
 
-    fun loadSummary(bookId: Int = currentBookId.value, chapter: Int = selectedChapter.value) {
+    fun loadSummary(bookId: Int = selectedBookId.value, chapter: Int = selectedChapter.value) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
-            if (bookId == currentBookId.value && chapter == selectedChapter.value) {
+            if (bookId == selectedBookId.value && chapter == selectedChapter.value) {
                 summaryState.value = cached
-                _summaryLoading.value = false
+                summaryLoadingFlow.value = false
             }
             return
         }
         summaryJob?.cancel()
-        if (bookId == currentBookId.value && chapter == selectedChapter.value) _summaryLoading.value = true
+        if (bookId == selectedBookId.value && chapter == selectedChapter.value) summaryLoadingFlow.value = true
         summaryJob = viewModelScope.launch {
             try {
                 val s = runCatching { withContext(Dispatchers.IO) { dao.getSummary(bookId, chapter) } }.getOrNull()
-                val isCurrentNow = bookId == currentBookId.value && chapter == selectedChapter.value
+                val isCurrentNow = bookId == selectedBookId.value && chapter == selectedChapter.value
                 if (s != null) {
                     synchronized(summaryCache) { summaryCache.put(key, s) }
                     if (isCurrentNow) summaryState.value = s
@@ -443,7 +478,7 @@ class HomeViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { }
             finally {
-                if (bookId == currentBookId.value && chapter == selectedChapter.value) _summaryLoading.value = false
+                if (bookId == selectedBookId.value && chapter == selectedChapter.value) summaryLoadingFlow.value = false
             }
         }
     }
@@ -480,7 +515,7 @@ class HomeViewModel(
         }
     }
 
-    fun loadCommentary(bookId: Int = currentBookId.value, chapter: Int = selectedChapter.value) {
+    fun loadCommentary(bookId: Int = selectedBookId.value, chapter: Int = selectedChapter.value) {
         val key = "$bookId-$chapter"
         synchronized(commentaryHtmlCache) { commentaryHtmlCache.get(key) }?.let { cached ->
             if (commentary.value != cached || commentaryChapterFlow.value != chapter || commentaryBookIdFlow.value != bookId) {
@@ -505,7 +540,7 @@ class HomeViewModel(
                 }
                 val finalHtml = if (html.isNullOrBlank()) "<html><body><p><i>Commentary for ${BookCatalog.name(bookId)} $chapter is not available yet.</i></p></body></html>" else html
                 synchronized(commentaryHtmlCache) { commentaryHtmlCache.put(key, finalHtml) }
-                if (bookId == currentBookId.value && chapter == selectedChapter.value) {
+                if (bookId == selectedBookId.value && chapter == selectedChapter.value) {
                     lastCommentaryKey = key
                     setCommentary(bookId, chapter, finalHtml, false)
                     withContext(Dispatchers.Default) { runCatching { prewarmOpenEWCache(BookCatalog.name(bookId), chapter, finalHtml) } }
@@ -513,7 +548,7 @@ class HomeViewModel(
                 preloadNextCommentary(bookId, chapter)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                if (bookId == currentBookId.value && chapter == selectedChapter.value) setCommentary(bookId, chapter, "<html><body><p>Commentary error: ${e.message}</p></body></html>", true)
+                if (bookId == selectedBookId.value && chapter == selectedChapter.value) setCommentary(bookId, chapter, "<html><body><p>Commentary error: ${e.message}</p></body></html>", true)
             }
         }
     }
@@ -545,7 +580,7 @@ class HomeViewModel(
     private fun preloadNextCommentary(bookId: Int, chapter: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             delay(500)
-            if (bookId != currentBookId.value || chapter != selectedChapter.value) return@launch
+            if (bookId != selectedBookId.value || chapter != selectedChapter.value) return@launch
             if (selectedTab.value != "Open EW") return@launch
             runCatching {
                 val max = BookCatalog.chapters(bookId)
@@ -586,7 +621,7 @@ class HomeViewModel(
     fun saveNote(noteText: String) {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = currentBookId.value
+            val bookId = selectedBookId.value
             val chapter = selectedChapter.value
             val timestamp = System.currentTimeMillis()
             runCatching {
@@ -597,7 +632,7 @@ class HomeViewModel(
                 }
                 currentNoteText.value = noteText
             }
-            if (!_uiState.value.isLoggedIn) return@launch
+            if (!uiState.value.isLoggedIn) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.uploadNote(bookId, chapter, verseNum, noteText); markOneUploadDone(result?.isSuccess == true) }
         }
@@ -605,11 +640,11 @@ class HomeViewModel(
     fun saveHighlight(color: Color) {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = currentBookId.value
+            val bookId = selectedBookId.value
             val chapter = selectedChapter.value
             val colorInt = color.toArgb()
             runCatching { withContext(Dispatchers.IO) { dao.saveHighlight(HighlightEntity(bookId = bookId, chapter = chapter, verse = verseNum, color = colorInt)) } }
-            if (!_uiState.value.isLoggedIn) return@launch
+            if (!uiState.value.isLoggedIn) return@launch
             markUnsynced()
             val hex = "#%08X".format(colorInt)
             runCatching { val result = syncManager?.uploadHighlight(bookId, chapter, verseNum, hex); markOneUploadDone(result?.isSuccess == true) }
@@ -618,10 +653,10 @@ class HomeViewModel(
     fun removeHighlight() {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = currentBookId.value
+            val bookId = selectedBookId.value
             val chapter = selectedChapter.value
             runCatching { withContext(Dispatchers.IO) { dao.deleteHighlight(bookId, chapter, verseNum) } }
-            if (!_uiState.value.isLoggedIn) return@launch
+            if (!uiState.value.isLoggedIn) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.deleteHighlight(bookId, chapter, verseNum); markOneUploadDone(result?.isSuccess == true) }
         }
