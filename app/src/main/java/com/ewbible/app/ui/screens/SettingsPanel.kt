@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -96,6 +98,19 @@ fun SettingsPanel(
     onSetReadingPlan: (String) -> Unit = {},
     onMarkReadingDayDone: () -> Unit = {},
     onOpenReadingPlanDay: () -> Unit = {},
+    // --- Daily Verse (synced) ---
+    dailyVerseText: String = "",
+    dailyVerseRef: String = "",
+    dailyVerseIsRead: Boolean = false,
+    dailyVerseIsFavorite: Boolean = false,
+    onDailyVerseRead: () -> Unit = {},
+    onDailyVerseFavorite: () -> Unit = {},
+    onOpenDailyVerse: () -> Unit = {},
+    // --- Reminder (synced) ---
+    reminderEnabled: Boolean = false,
+    reminderHour: Int = 7,
+    reminderMinute: Int = 0,
+    onReminderChanged: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
     onClose: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
     onAppThemeChange: (String) -> Unit,
@@ -109,7 +124,19 @@ fun SettingsPanel(
     var showTimePicker by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    // Keep local text in sync with cloud / ViewModel value
     var reminderText by remember { mutableStateOf(ReminderManager.getReminderText(context)) }
+    LaunchedEffect(reminderEnabled, reminderHour, reminderMinute, visible) {
+        if (reminderEnabled) {
+            val h = if (reminderHour == 0) 12 else if (reminderHour > 12) reminderHour - 12 else reminderHour
+            val ampm = if (reminderHour < 12) "AM" else "PM"
+            reminderText = String.format("%d:%02d %s", h, reminderMinute, ampm)
+        } else {
+            // Fall back to local if cloud says disabled but local still has one
+            val local = ReminderManager.getReminder(context)
+            reminderText = if (local == null) ReminderManager.getReminderText(context) else ReminderManager.getReminderText(context)
+        }
+    }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(visible) {
@@ -138,7 +165,17 @@ fun SettingsPanel(
         ReminderManager.requestExactAlarmPermission(context)
         ReminderManager.setReminder(context, hour, minute)
         reminderText = ReminderManager.getReminderText(context)
+        // --- SYNC TO CLOUD ---
+        onReminderChanged(true, hour, minute)
         Toast.makeText(context, "Reminder set for $reminderText daily", Toast.LENGTH_SHORT).show()
+    }
+
+    fun cancelReminder() {
+        ReminderManager.cancelReminder(context)
+        reminderText = ReminderManager.getReminderText(context)
+        // --- SYNC TO CLOUD ---
+        onReminderChanged(false, reminderHour, reminderMinute)
+        Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -174,8 +211,8 @@ fun SettingsPanel(
         val nowCal = Calendar.getInstance()
         val saved = ReminderManager.getReminder(context)
         val timePickerState = rememberTimePickerState(
-            initialHour = saved?.first ?: nowCal.get(Calendar.HOUR_OF_DAY),
-            initialMinute = saved?.second ?: nowCal.get(Calendar.MINUTE),
+            initialHour = saved?.first ?: reminderHour,
+            initialMinute = saved?.second ?: reminderMinute,
             is24Hour = false
         )
         AlertDialog(
@@ -202,13 +239,11 @@ fun SettingsPanel(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    if (ReminderManager.getReminder(context) != null) {
-                        ReminderManager.cancelReminder(context)
-                        reminderText = ReminderManager.getReminderText(context)
-                        Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
+                    if (ReminderManager.getReminder(context) != null || reminderEnabled) {
+                        cancelReminder()
                     }
                     showTimePicker = false
-                }) { Text(if (ReminderManager.getReminder(context) != null) "Cancel Reminder" else "Close", color = Color.Red) }
+                }) { Text(if (ReminderManager.getReminder(context) != null || reminderEnabled) "Cancel Reminder" else "Close", color = Color.Red) }
             },
             containerColor = background
         )
@@ -320,6 +355,42 @@ fun SettingsPanel(
             }
 
             HorizontalDivider()
+
+            // --- DAILY VERSE (synced) ---
+            if (dailyVerseText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Daily Verse", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(panel, RoundedCornerShape(10.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("\"$dailyVerseText\"", color = textColor, fontSize = 13.sp)
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(dailyVerseRef, color = gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        IconButton(onClick = onDailyVerseFavorite, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                if (dailyVerseIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (dailyVerseIsFavorite) Color.Red else textColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onOpenDailyVerse(); onClose() },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = gold)
+                        ) { Text("Open", color = Color.White, fontSize = 13.sp) }
+                        OutlinedButton(onClick = onDailyVerseRead, modifier = Modifier.weight(1f), enabled = !dailyVerseIsRead) {
+                            Text(if (dailyVerseIsRead) "Read ✓" else "Mark Read", fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider()
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
             Text("Font Size", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
@@ -456,7 +527,7 @@ fun SettingsPanel(
                 Icon(Icons.Default.Alarm, contentDescription = null, tint = gold, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (reminderText == "Set Reminder") "Reminder" else "Reminder - $reminderText",
+                    text = if (!reminderEnabled && ReminderManager.getReminder(context) == null) "Reminder" else "Reminder - $reminderText",
                     color = textColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
