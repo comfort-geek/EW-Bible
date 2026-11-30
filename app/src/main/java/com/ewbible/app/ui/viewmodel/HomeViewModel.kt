@@ -111,7 +111,10 @@ class HomeViewModel(
     private val searchFilterFlowInternal = MutableStateFlow("All")
     private val dialogState = MutableStateFlow(DialogState())
     private val commentaryState = MutableStateFlow(CommentaryState())
-    private val summaryStateInternal = MutableStateFlow(SummaryState())
+    // FIX 1: Start as loading=true, not false.
+    // Old: initial SummaryState(null, false) meant HomeScreen could scroll
+    // with hasSummary=false before loadSummary() ever ran = race on first open.
+    private val summaryStateInternal = MutableStateFlow(SummaryState(null, true))
     private val isReadingRestored = MutableStateFlow(false)
     private val chapterCounts = MutableStateFlow(BookCatalog.all.associate { it.id to it.chapters })
     private val dailyVerse = MutableStateFlow("")
@@ -399,6 +402,10 @@ class HomeViewModel(
                         val bookId = BookCatalog.id(cloudProgress.book)
                         if (bookId in 1..66) {
                             val safeChapter = cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
+                            // FIX 2 also applies here: clear summary + loading=true
+                            // BEFORE changing bookChapter, so HomeScreen can't
+                            // scroll with stale hasSummary=false.
+                            summaryStateInternal.value = SummaryState(null, true)
                             bookChapter.value = bookId to safeChapter
                             selectedVerse.value = cloudProgress.verse
                             requestScroll(cloudProgress.scrollIndex, cloudProgress.scrollOffset)
@@ -412,11 +419,16 @@ class HomeViewModel(
         }
     }
 
+    // FIX 2: The core fix. Clear old summary + set loading=true
+    // BEFORE bookChapter changes. Old code changed bookChapter first,
+    // verses emitted instantly, HomeScreen scrolled, then loadSummary()
+    // set loading=true too late.
     private fun setBookChapter(bookId: Int, chapter: Int) {
         val safeId = bookId.coerceIn(1, 66)
         val safeChapter = chapter.coerceIn(1, BookCatalog.chapters(safeId))
         val next = safeId to safeChapter
         if (bookChapter.value != next) {
+            summaryStateInternal.value = SummaryState(null, true)
             bookChapter.value = next
             scrollRestoreKey.value += 1
             requestScroll(0, 0)
@@ -505,6 +517,8 @@ class HomeViewModel(
         try {
             val last = runCatching { prefs.getLastReading() }.getOrNull()
             if (last != null && last.bookId in 1..66) {
+                // FIX 2 (restore path): same ordering — loading=true BEFORE bookChapter.
+                summaryStateInternal.value = SummaryState(null, true)
                 bookChapter.value = last.bookId to last.chapter.coerceIn(1, BookCatalog.chapters(last.bookId))
                 requestScroll(last.scrollIndex, last.scrollOffset)
             }
@@ -517,6 +531,9 @@ class HomeViewModel(
         }
     }
 
+    // FIX 3: On error, always end loading. Old code had empty catch {}
+    // so if dao.getSummary() threw, loading could stay true forever
+    // and HomeScreen would never scroll.
     fun loadSummary(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
@@ -536,7 +553,9 @@ class HomeViewModel(
                     if (isCurrentNow) summaryStateInternal.value = SummaryState(s, false)
                 } else if (isCurrentNow) summaryStateInternal.value = SummaryState(null, false)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { }
+            catch (e: Exception) {
+                if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.value = SummaryState(null, false)
+            }
             finally {
                 if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.update { it.copy(loading = false) }
             }
