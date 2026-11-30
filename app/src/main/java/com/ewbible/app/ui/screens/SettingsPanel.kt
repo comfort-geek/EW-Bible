@@ -129,7 +129,6 @@ fun SettingsPanel(
     state: SettingsPanelState,
     actions: SettingsPanelActions,
 ) {
-    // Unpack once - body below is unchanged, just uses state./actions.
     val visible = state.visible
     val isLoggedIn = state.isLoggedIn
     val userName = state.userName
@@ -312,15 +311,17 @@ fun SettingsPanel(
                 .fillMaxHeight()
                 .fillMaxWidth(0.82f)
                 .widthIn(max = 340.dp)
-                .background(background)
+                .background(background, RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {}
                 .verticalScroll(scrollState)
+                // FIX: Panel was touching top / status bar, Close button cut off
+                // statusBarsPadding + extra top padding + bottom padding
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -488,11 +489,11 @@ fun SettingsPanel(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // FIX: Removed Midnight - only 3 themes now, so no clipping on right
                 listOf(
                     "light" to "Light",
                     "sepia" to "Sepia",
-                    "dark" to "Dark",
-                    "midnight" to "Midnight"
+                    "dark" to "Dark"
                 ).forEach { (value, label) ->
                     val selected = appTheme == value
                     Box(
