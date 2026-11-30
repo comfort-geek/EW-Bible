@@ -56,13 +56,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.database.BookCatalog
 import com.ewbible.app.data.database.NoteEntity
-import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+
+// Requires in HomeViewModel / HomeUiState:
+//   val pendingScroll: Pair<Int, Int>? = null   // (verseIndex, offset), verseIndex WITHOUT summary offset
+//   val pendingScrollNonce: Int = 0             // ++ every time pendingScroll is set
+//   fun consumePendingScroll()                  // sets pendingScroll = null
+//   openBook() / selectBook() / next/previousChapter() set pendingScroll = 0 to 0 + nonce++
+//   restoreSavedReading() sets pendingScroll = saved scroll + nonce++
+//   syncFromCloud() cloud-progress sets pendingScroll = cloud scroll + nonce++
+// HomeScreen never reads AppPreferences directly. ViewModel is the single owner of restore.
 
 @Composable
 private fun TopBar(
@@ -118,13 +126,13 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val isDark = state.darkMode ?: isSystemInDarkTheme()
-    val prefs = remember { AppPreferences(context) }
+    // FIX: No AppPreferences here. Old code created a 2nd prefs instance and
+    // read getLastReading() directly, racing the ViewModel's own restore.
     val googleAuth = remember { GoogleAuth(context) }
 
     var settingsOpen by remember { mutableStateOf(false) }
     var showAllNotes by remember { mutableStateOf(false) }
     var dailyVerseDialog by remember { mutableStateOf(false) }
-    var hasRestoredScroll by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedBook by remember { mutableStateOf<Int?>(null) }
     var showHighlightPicker by remember { mutableStateOf(false) }
@@ -152,46 +160,42 @@ fun HomeScreen(
 
     val isCommentaryForCurrent = state.commentaryBookId == state.currentBookId &&
         state.commentaryChapter == state.selectedChapter
-    // FIX 1: Pass HTML ONLY when it matches current chapter, else "".
-    // Old: "keep last, never blank" passed Genesis 1 HTML to Genesis 2,
-    // and OpenEWContent parsed + cached it as Genesis 2. Wrong content.
-    // "" is the correct stale signal -> OpenEWContent shows Loading.
-    // Going BACK to Genesis 1 still shows instantly via its per-chapter parsedCache.
     val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
     val hasSummaryState by rememberUpdatedState(state.summary != null)
 
-    // FIX 2: Restore ONLY onto the saved chapter, not whatever chapter is
-    // current on first verses arrival. Old code set restoreTarget = current,
-    // so navigating before verses loaded restored old scroll onto new chapter.
-    // Now: single getLastReading() read, compare to current, use its scroll.
-    LaunchedEffect(state.isReadingRestored, currentBookId, state.selectedChapter, state.verses.size) {
+    // FIX: One scroll effect for ALL scroll targets: local restore, cloud
+    // progress, and explicit navigation (pendingScroll = 0 to 0).
+    // Old: two separate paths, hasRestoredScroll gate blocked cloud scroll,
+    // and openBook() called scrollToItem(0) immediately while the list still
+    // showed the OLD chapter, so the scroll was lost when new verses arrived.
+    // Now: ViewModel sets pendingScroll + nonce, this effect waits until
+    // verses for THAT chapter have arrived, then scrolls once, then consumes.
+    // Keys include verses.size so a nonce that fires before verses load
+    // re-runs when verses arrive, instead of scrolling an empty/wrong list.
+    LaunchedEffect(state.pendingScrollNonce, state.verses.size, state.isReadingRestored) {
+        val target = state.pendingScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
-        if (hasRestoredScroll) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
-        hasRestoredScroll = true
-        val saved = runCatching { prefs.getLastReading() }.getOrNull() ?: return@LaunchedEffect
-        // User navigated to a different chapter before restore -> skip, don't
-        // apply saved scroll to the new chapter.
-        if (saved.bookId != currentBookId || saved.chapter != state.selectedChapter) return@LaunchedEffect
-        if (saved.scrollIndex > 0 || saved.scrollOffset > 0) {
-            val hasSummary = hasSummaryState
-            val target = (saved.scrollIndex + if (hasSummary) 1 else 0)
-                .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
-            runCatching { listState.scrollToItem(target, saved.scrollOffset) }
-        }
+        val (verseIndex, offset) = target
+        val hasSummary = hasSummaryState
+        val listIndex = (verseIndex + if (hasSummary) 1 else 0)
+            .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
+        runCatching { listState.scrollToItem(listIndex, offset) }
+        viewModel.consumePendingScroll()
     }
 
-    // FIX 3: Track latest BEFORE debounce. Old: latestIndex only set after
-    // debounce emitted, so scroll -> immediate tab switch lost the scroll
-    // because finally saw latestIndex == -1. Now onEach captures it instantly.
-    LaunchedEffect(listState, state.selectedTab, hasRestoredScroll) {
+    // Scroll persistence: track latest BEFORE debounce, flush on exit.
+    // Saves via ViewModel so there is one writer. ViewModel forwards to prefs.
+    // If your ViewModel doesn't have saveScrollPosition(), keep the prefs
+    // call here but do NOT also read prefs here for restore.
+    LaunchedEffect(listState, state.selectedTab, state.isReadingRestored) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
-        if (!hasRestoredScroll) return@LaunchedEffect
+        if (!state.isReadingRestored) return@LaunchedEffect
         var latestIndex = -1
         var latestOffset = 0
         try {
@@ -202,14 +206,14 @@ fun HomeScreen(
                     val hasSummary = hasSummaryState
                     val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
                     if (verseIndex == 0 && offset == 0) return@collect
-                    runCatching { prefs.saveScrollPosition(verseIndex, offset) }
+                    viewModel.saveScrollPosition(verseIndex, offset)
                 }
         } finally {
             if (latestIndex >= 0) {
                 val hasSummary = hasSummaryState
                 val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
                 if (!(verseIndex == 0 && latestOffset == 0)) {
-                    runCatching { prefs.saveScrollPosition(verseIndex, latestOffset) }
+                    viewModel.saveScrollPosition(verseIndex, latestOffset)
                 }
             }
         }
@@ -217,16 +221,14 @@ fun HomeScreen(
 
     val viewModelState by rememberUpdatedState(viewModel)
     val drawerStateRef by rememberUpdatedState(drawerState)
-    val listStateRef by rememberUpdatedState(listState)
+    // FIX: No scrollToItem(0) here. ViewModel.openBook() sets
+    // pendingScroll = 0 to 0 + nonce++, the effect above scrolls after
+    // the new chapter's verses arrive. No race with old list.
     val openBookStable: (Int, Int) -> Unit = remember {
         { bookId: Int, chapter: Int ->
-            hasRestoredScroll = true
             expandedBook = null
             viewModelState.openBook(bookId, chapter)
-            scope.launch {
-                runCatching { listStateRef.scrollToItem(0) }
-                drawerStateRef.close()
-            }
+            scope.launch { drawerStateRef.close() }
         }
     }
     fun openBook(bookId: Int, chapter: Int) = openBookStable(bookId, chapter)
@@ -421,10 +423,8 @@ fun HomeScreen(
     }
 
     if (state.showNoteDialog) {
-        // FIX 4: Seed noteText ONCE per verse. Old: remember(verse, currentNoteText)
-        // reset when DAO load landed, wiping what user had typed.
-        // Now: key on verse only. currentNoteText is the initial value on first
-        // composition for that verse; later DAO updates don't reset typing.
+        // Seed noteText ONCE per verse. Key on verse only, so later DAO
+        // updates don't wipe what the user typed.
         var noteText by remember(state.selectedVerse) { mutableStateOf(state.currentNoteText) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissNoteDialog() }, containerColor = background,
