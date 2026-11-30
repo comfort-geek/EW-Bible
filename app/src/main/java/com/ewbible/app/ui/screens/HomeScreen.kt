@@ -125,6 +125,9 @@ fun HomeScreen(
     var showAllNotes by remember { mutableStateOf(false) }
     var dailyVerseDialog by remember { mutableStateOf(false) }
     var hasRestoredScroll by remember { mutableStateOf(false) }
+    // FIX 1: Remember which chapter we are restoring FOR. Never restore onto a
+    // different chapter the user navigated to before verses loaded.
+    var restoreTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedBook by remember { mutableStateOf<Int?>(null) }
     var showHighlightPicker by remember { mutableStateOf(false) }
@@ -150,18 +153,18 @@ fun HomeScreen(
     val ntBooks = remember(state.books) { state.books.filter { it.id >= 40 }.sortedBy { it.id } }
     val tabs = remember { listOf("Bible", "Open EW", "Search") }
 
-    // FIX 1: NEVER blank Open EW. Keep last good HTML until new one arrives.
-    // OpenEWContent already keys on bookName+chapter, so old HTML won't show
-    // under new title - it keeps its own parsed cache per chapter.
-    // Blank "" was the white flash.
     val isCommentaryForCurrent = state.commentaryBookId == state.currentBookId &&
         state.commentaryChapter == state.selectedChapter
-    val effectiveCommentaryHtml = state.commentaryHtml // keep last, don't blank to ""
+    val effectiveCommentaryHtml = state.commentaryHtml // keep last, never blank to ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
-    // FIX 2: Restore scroll when verses actually arrive, not just when flag flips.
-    // Old: LaunchedEffect(isReadingRestored) returned early on empty verses and never retried.
-    // New: key on restored + book + chapter + verses size. Runs once per chapter.
+    // FIX 2: Always read LATEST summary via rememberUpdatedState, not the
+    // stale `state` captured when LaunchedEffect started.
+    val hasSummaryState by rememberUpdatedState(state.summary != null)
+
+    // FIX 1 (restore): Lock target on first run. If user navigates away before
+    // verses arrive, we skip restore for the new chapter instead of applying
+    // old scroll to it.
     LaunchedEffect(state.isReadingRestored, currentBookId, state.selectedChapter, state.verses.size) {
         if (!state.isReadingRestored) return@LaunchedEffect
         if (hasRestoredScroll) return@LaunchedEffect
@@ -169,36 +172,53 @@ fun HomeScreen(
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
+        if (restoreTarget == null) restoreTarget = currentBookId to state.selectedChapter
+        // User navigated before restore finished -> don't restore onto new chapter
+        if (restoreTarget != currentBookId to state.selectedChapter) {
+            hasRestoredScroll = true
+            return@LaunchedEffect
+        }
+
         hasRestoredScroll = true
         val savedScrollIndex = runCatching { prefs.lastScrollIndex.first() }.getOrDefault(0)
         val savedScrollOffset = runCatching { prefs.lastScrollOffset.first() }.getOrDefault(0)
         if (savedScrollIndex > 0 || savedScrollOffset > 0) {
-            // BibleContent has summary at index 0 when present, verses start at 1.
-            // Saved index was verse index, so +1 if summary exists.
-            val hasSummary = state.summary != null
+            val hasSummary = hasSummaryState
             val target = (savedScrollIndex + if (hasSummary) 1 else 0)
                 .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
             runCatching { listState.scrollToItem(target, savedScrollOffset) }
         }
     }
 
-    // FIX 3: SAVE scroll. Old file never wrote prefs, so restore read stale data forever.
-    // Debounced, only on Bible tab, only after restore, don't save while jumping to top.
+    // FIX 2+3: SAVE scroll. Uses hasSummaryState (fresh), and try/finally
+    // flushes the latest position when effect cancels (tab switch / chapter change),
+    // so debounce doesn't eat the last scroll.
     LaunchedEffect(listState, state.selectedTab, hasRestoredScroll) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!hasRestoredScroll) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .debounce(500)
-            .collect { (index, offset) ->
-                // Convert LazyColumn index back to verse index (strip summary)
-                val hasSummary = state.summary != null
-                val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
-                // Don't save top-of-chapter as scroll - that's openBook() reset
-                if (verseIndex == 0 && offset == 0) return@collect
-                runCatching {
-                    prefs.saveScrollPosition(verseIndex, offset)
+        var latestIndex = -1
+        var latestOffset = 0
+        try {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .debounce(500)
+                .collect { (index, offset) ->
+                    latestIndex = index
+                    latestOffset = offset
+                    val hasSummary = hasSummaryState
+                    val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
+                    if (verseIndex == 0 && offset == 0) return@collect
+                    runCatching { prefs.saveScrollPosition(verseIndex, offset) }
+                }
+        } finally {
+            // Flush on cancel: tab switch / chapter change / dispose
+            if (latestIndex >= 0) {
+                val hasSummary = hasSummaryState
+                val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
+                if (!(verseIndex == 0 && latestOffset == 0)) {
+                    runCatching { prefs.saveScrollPosition(verseIndex, latestOffset) }
                 }
             }
+        }
     }
 
     val viewModelState by rememberUpdatedState(viewModel)
