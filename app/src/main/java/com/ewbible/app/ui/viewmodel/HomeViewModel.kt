@@ -55,10 +55,14 @@ data class HomeUiState(
     val isReadingRestored: Boolean = false,
     val lastSyncMillis: Long? = null,
     val isOnline: Boolean = true,
-    val hasUnsyncedChanges: Boolean = false
+    val hasUnsyncedChanges: Boolean = false,
+    // FIX: Cloud progress scroll. HomeScreen's one-shot restore already ran by
+    // the time sync returns, so cloud scroll can't reuse it. This is a
+    // second, explicit scroll target. HomeScreen scrolls when nonce changes.
+    val pendingScroll: Pair<Int, Int>? = null,
+    val pendingScrollNonce: Int = 0
 )
 
-// FIX: One object per logical state = one emission, no intermediate glitch.
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
 private data class SummaryState(val summary: SummaryEntity? = null, val loading: Boolean = false)
 private data class PrefsState(val darkMode: Boolean? = null, val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "")
@@ -74,8 +78,6 @@ class HomeViewModel(
     private val syncManager: SyncManager? = null
 ) : ViewModel() {
 
-    // FIX: Single flow for book+chapter. Old: 2 flows -> openBook emitted
-    // (new book, old chapter) then (new book, new chapter) = wrong-chapter flash.
     private val bookChapter = MutableStateFlow(1 to 1)
     private val selectedVerse = MutableStateFlow<Int?>(null)
     private val selectedTab = MutableStateFlow("Bible")
@@ -91,12 +93,18 @@ class HomeViewModel(
     private val scrollRestoreKey = MutableStateFlow(0)
     private val linkedState = MutableStateFlow(LinkedState())
     private val syncState = MutableStateFlow(SyncState())
+    private val pendingScroll = MutableStateFlow<Pair<Int, Int>?>(null)
+    private val pendingScrollNonce = MutableStateFlow(0)
 
     private var commentaryJob: Job? = null
     private var summaryJob: Job? = null
     private var restoreDone = false
     private var cloudSyncDone = false
     private var lastCommentaryKey = ""
+    // FIX: When local restore finished. Cloud progress may only yank the user
+    // if sync started within a few seconds of restore (fresh launch).
+    // Sign-in / reconnect minutes later must NOT yank a user who is reading.
+    private var restoreCompletedAt = 0L
 
     private var pendingUploads = 0
     private val pendingLock = Any()
@@ -107,7 +115,6 @@ class HomeViewModel(
 
     private val prophecyBooks = setOf(23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 66)
 
-    // FIX: Build once, not on every combine emission.
     private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
 
     private val versesFlow: Flow<List<VerseEntity>> = bookChapter
@@ -149,12 +156,12 @@ class HomeViewModel(
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
 
-    // FIX: Typed combine, no args[0] as ... crash risk.
     val uiState: StateFlow<HomeUiState> = combine(
         versesFlow, highlightsFlow, notesFlow, bookChapter, selectedVerse, selectedTab,
         summaryStateInternal, chapterCounts, searchFlow, dailyVerse, scrollRestoreKey,
-        linkedState, dialogState, isReadingRestored, prefsFlow, commentaryState, syncState
-    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily, scrollKey, linked, dialog, restored, prefsS, comm, sync ->
+        linkedState, dialogState, isReadingRestored, prefsFlow, commentaryState, syncState,
+        pendingScroll, pendingScrollNonce
+    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily, scrollKey, linked, dialog, restored, prefsS, comm, sync, pendScroll, pendNonce ->
         val (bookId, chapter) = bc
         HomeUiState(
             books = allBooks,
@@ -171,7 +178,8 @@ class HomeViewModel(
             isLoggedIn = prefsS.userName != "Guest" && prefsS.userEmail.isNotBlank(),
             userName = prefsS.userName, userEmail = prefsS.userEmail, scrollRestoreKey = scrollKey,
             showNoteDialog = dialog.showNote, showAiChat = dialog.showChat, currentNoteText = dialog.noteText,
-            isReadingRestored = restored, lastSyncMillis = sync.lastSync, isOnline = sync.isOnline, hasUnsyncedChanges = sync.hasUnsynced
+            isReadingRestored = restored, lastSyncMillis = sync.lastSync, isOnline = sync.isOnline, hasUnsyncedChanges = sync.hasUnsynced,
+            pendingScroll = pendScroll, pendingScrollNonce = pendNonce
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -187,8 +195,6 @@ class HomeViewModel(
     private val currentBookIdValue: Int get() = bookChapter.value.first
     private val currentChapterValue: Int get() = bookChapter.value.second
 
-    // FIX: Don't read isLoggedIn from uiState.value (initial false before UI collects).
-    // Read prefs directly.
     private suspend fun isLoggedInNow(): Boolean {
         val name = prefs.userName.first()
         val email = prefs.userEmail.first()
@@ -227,16 +233,17 @@ class HomeViewModel(
     private fun setCommentary(bookId: Int, chapter: Int, html: String, error: Boolean = false) {
         val next = CommentaryState(html, bookId, chapter, error)
         if (commentaryState.value == next) return
-        commentaryState.value = next // FIX: One assignment = one emission.
+        commentaryState.value = next
     }
 
     init {
-        // FIX: Sync waits for restore. Old: both launched in parallel, sync could
-        // finish before restoreDone and drop cloud progress forever.
-        viewModelScope.launch {
-            restoreSavedReading()
-            syncFromCloud()
-        }
+        // FIX: Non-blocking. Restore local FIRST and show UI immediately,
+        // sync runs concurrently in the background. Offline: restore still
+        // succeeds, UI shows, sync just fails silently and retries on setOnline.
+        // Old idea (restore -> await sync -> set restored) would hang on
+        // Loading... for the whole network timeout when offline.
+        viewModelScope.launch { restoreSavedReading() }
+        viewModelScope.launch { syncFromCloud() }
 
         viewModelScope.launch {
             combine(bookChapter, selectedTab) { bc, tab -> bc to tab }
@@ -285,6 +292,9 @@ class HomeViewModel(
     private suspend fun syncFromCloud() {
         val sm = syncManager ?: return
         if (cloudSyncDone) return
+        // FIX 1: Snapshot where the user was when sync STARTED. If they
+        // navigated while network was in flight, drop cloud progress.
+        val bookAtSyncStart = bookChapter.value
         cloudSyncDone = true
         try {
             val notesResult = sm.getNotes()
@@ -307,17 +317,28 @@ class HomeViewModel(
             }
             val cloudProgress = progressResult.getOrNull()
             if (cloudProgress != null) {
-                val localBook = runCatching { prefs.getLastBookId() }.getOrDefault(1)
-                val localChapter = runCatching { prefs.getLastChapter() }.getOrDefault(1)
-                val isLocalDefault = localBook == 1 && localChapter == 1
-                // restoreDone is now guaranteed true (init awaits restore first)
-                if (isLocalDefault && restoreDone) {
+                // FIX 2: One atomic read, not book + chapter separately.
+                val local = runCatching { prefs.getLastReading() }.getOrNull()
+                val isLocalDefault = local == null || (local.bookId == 1 && local.chapter == 1)
+                // FIX 3: Only apply cloud progress on a fresh launch.
+                // - User must not have navigated since sync started.
+                // - Sync must have started within ~5s of local restore.
+                //   Sign-in / reconnect minutes later must NOT yank a
+                //   user who is already reading.
+                val isFreshLaunch = System.currentTimeMillis() - restoreCompletedAt < 5_000
+                val userHasNotNavigated = bookChapter.value == bookAtSyncStart
+                if (isLocalDefault && isFreshLaunch && userHasNotNavigated) {
                     val bookId = BookCatalog.id(cloudProgress.book)
                     if (bookId in 1..66) {
-                        bookChapter.value = bookId to cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
+                        val safeChapter = cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
+                        bookChapter.value = bookId to safeChapter
                         selectedVerse.value = cloudProgress.verse
-                        scrollRestoreKey.value += 1
-                        prefs.saveReadingPosition(bookId = bookId, chapter = cloudProgress.chapter, verse = cloudProgress.verse, scrollIndex = cloudProgress.scrollIndex, scrollOffset = cloudProgress.scrollOffset)
+                        // FIX 4: Publish scroll via uiState, not via HomeScreen's
+                        // one-shot restore (already consumed). HomeScreen scrolls
+                        // when pendingScrollNonce changes.
+                        pendingScroll.value = cloudProgress.scrollIndex to cloudProgress.scrollOffset
+                        pendingScrollNonce.value += 1
+                        prefs.saveReadingPosition(bookId = bookId, chapter = safeChapter, verse = cloudProgress.verse, scrollIndex = cloudProgress.scrollIndex, scrollOffset = cloudProgress.scrollOffset)
                     }
                 }
             }
@@ -330,9 +351,13 @@ class HomeViewModel(
         val safeId = bookId.coerceIn(1, 66)
         val safeChapter = chapter.coerceIn(1, BookCatalog.chapters(safeId))
         val next = safeId to safeChapter
-        if (bookChapter.value != next) bookChapter.value = next
+        // FIX: Only bump scrollRestoreKey when chapter actually changed.
+        // Old: incremented even on same chapter = pointless recomposition.
+        if (bookChapter.value != next) {
+            bookChapter.value = next
+            scrollRestoreKey.value += 1
+        }
         selectedVerse.value = null
-        scrollRestoreKey.value += 1
     }
 
     fun selectBook(bookId: Int) {
@@ -420,15 +445,19 @@ class HomeViewModel(
     private suspend fun restoreSavedReading() {
         if (restoreDone) return
         try {
-            val lastBookId = runCatching { prefs.getLastBookId() }.getOrDefault(1)
-            val lastChapter = runCatching { prefs.getLastChapter() }.getOrDefault(1)
-            if (lastBookId in 1..66) {
-                bookChapter.value = lastBookId to lastChapter.coerceIn(1, BookCatalog.chapters(lastBookId))
+            // FIX: One atomic read. Old: getLastBookId() + getLastChapter()
+            // could straddle a saveReadingPosition() write.
+            val last = runCatching { prefs.getLastReading() }.getOrNull()
+            if (last != null && last.bookId in 1..66) {
+                bookChapter.value = last.bookId to last.chapter.coerceIn(1, BookCatalog.chapters(last.bookId))
             }
         } catch (e: Exception) {
             bookChapter.value = 1 to 1
         } finally {
-            restoreDone = true; isReadingRestored.value = true
+            restoreDone = true
+            restoreCompletedAt = System.currentTimeMillis()
+            // Show UI immediately, even if sync is still in flight / offline.
+            isReadingRestored.value = true
         }
     }
 
@@ -525,7 +554,9 @@ class HomeViewModel(
                 preloadNextCommentary(bookId, chapter)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                if (bookId == currentBookIdValue && chapter == currentChapterValue) setCommentary(bookId, chapter, "<html><body><p>Commentary error: ${e.message}</p></body></html>", true)
+                // FIX: html = "" on error, so HomeScreen's Retry UI shows.
+                // Old: error HTML was rendered as if it were commentary.
+                if (bookId == currentBookIdValue && chapter == currentChapterValue) setCommentary(bookId, chapter, "", true)
             }
         }
     }
@@ -591,7 +622,16 @@ class HomeViewModel(
                 ?: "Thy word is a lamp unto my feet, and a light unto my path.\n— Psalm 119:105"
         }
     }
-    fun showNoteDialog() { if (selectedVerse.value == null) return; dialogState.update { it.copy(showNote = true) } }
+    // FIX: Load note BEFORE showing dialog. Old: showNoteDialog() set
+    // showNote = true immediately, noteText landed async after, and
+    // HomeScreen's remember(verse)-only seed could show "" / stale text.
+    fun showNoteDialog() {
+        val verseNum = selectedVerse.value ?: return
+        viewModelScope.launch {
+            val note = runCatching { withContext(Dispatchers.IO) { dao.getNoteAtVerse(currentBookIdValue, currentChapterValue, verseNum) } }.getOrNull()
+            dialogState.update { it.copy(noteText = note?.text ?: "", showNote = true) }
+        }
+    }
     fun dismissNoteDialog() { dialogState.update { it.copy(showNote = false) } }
     fun openAiChat() { dialogState.update { it.copy(showChat = true) } }
     fun closeAiChat() { dialogState.update { it.copy(showChat = false) } }
