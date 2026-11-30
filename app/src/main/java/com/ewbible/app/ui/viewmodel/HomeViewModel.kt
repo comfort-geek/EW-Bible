@@ -69,7 +69,7 @@ data class HomeUiState(
 
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
 private data class SummaryState(val summary: SummaryEntity? = null, val loading: Boolean = false)
-private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "")
+private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "", val readingPlanId: String = "bible_1yr", val readingPlanDay: Int = 1, val readingPlanDone: Set<Int> = emptySet())
 private data class SearchState(val results: List<VerseSearchResult> = emptyList(), val filter: String = "All")
 private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
@@ -94,10 +94,6 @@ private data class UiAcc(
     val sync: SyncState = SyncState(),
     val pendScroll: Pair<Int, Int>? = null,
     val pendNonce: Int = 0,
-    // --- Reading Plan ---
-    val readingPlanId: String = "bible_1yr",
-    val readingPlanDay: Int = 1,
-    val readingPlanDone: Set<Int> = emptySet()
 )
 
 @OptIn(FlowPreview::class)
@@ -123,11 +119,6 @@ class HomeViewModel(
     private val syncState = MutableStateFlow(SyncState())
     private val pendingScroll = MutableStateFlow<Pair<Int, Int>?>(null)
     private val pendingScrollNonce = MutableStateFlow(0)
-
-    // --- Reading Plan state (in-memory, persisted in next step) ---
-    private val readingPlanIdFlow = MutableStateFlow("bible_1yr")
-    private val readingPlanDayFlow = MutableStateFlow(1)
-    private val readingPlanDoneFlow = MutableStateFlow<Set<Int>>(emptySet())
 
     private var commentaryJob: Job? = null
     private var summaryJob: Job? = null
@@ -189,6 +180,9 @@ class HomeViewModel(
         .combine(prefs.fontSize) { s, font -> s.copy(fontSize = font.coerceIn(12f, 20f)) }
         .combine(prefs.userName) { s, name -> s.copy(userName = name) }
         .combine(prefs.userEmail) { s, email -> s.copy(userEmail = email) }
+        .combine(prefs.readingPlanId) { s, id -> s.copy(readingPlanId = id) }
+        .combine(prefs.readingPlanDay) { s, day -> s.copy(readingPlanDay = day) }
+        .combine(prefs.readingPlanDone) { s, done -> s.copy(readingPlanDone = done) }
         .distinctUntilChanged()
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
@@ -212,9 +206,6 @@ class HomeViewModel(
         .combine(syncState) { acc, v -> acc.copy(sync = v) }
         .combine(pendingScroll) { acc, v -> acc.copy(pendScroll = v) }
         .combine(pendingScrollNonce) { acc, v -> acc.copy(pendNonce = v) }
-        .combine(readingPlanIdFlow) { acc, v -> acc.copy(readingPlanId = v) }
-        .combine(readingPlanDayFlow) { acc, v -> acc.copy(readingPlanDay = v) }
-        .combine(readingPlanDoneFlow) { acc, v -> acc.copy(readingPlanDone = v) }
 
     val uiState: StateFlow<HomeUiState> = uiAccFlow.map { acc ->
         val (bookId, chapter) = acc.bc
@@ -242,7 +233,7 @@ class HomeViewModel(
             isReadingRestored = acc.restored, lastSyncMillis = acc.sync.lastSync,
             isOnline = acc.sync.isOnline, hasUnsyncedChanges = acc.sync.hasUnsynced,
             pendingScroll = acc.pendScroll, pendingScrollNonce = acc.pendNonce,
-            readingPlanId = acc.readingPlanId, readingPlanDay = acc.readingPlanDay, readingPlanDone = acc.readingPlanDone
+            readingPlanId = acc.prefsS.readingPlanId, readingPlanDay = acc.prefsS.readingPlanDay, readingPlanDone = acc.prefsS.readingPlanDone
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -325,28 +316,29 @@ class HomeViewModel(
         commentaryState.value = next
     }
 
-    // --- Reading Plan functions ---
+    // --- Reading Plan functions (persisted) ---
     fun setReadingPlan(planId: String) {
-        readingPlanIdFlow.value = planId
-        readingPlanDayFlow.value = 1
-        readingPlanDoneFlow.value = emptySet()
+        viewModelScope.launch {
+            runCatching { prefs.saveReadingPlan(planId, 1, emptySet()) }
+        }
     }
 
     fun markReadingDayDone() {
-        val day = readingPlanDayFlow.value
-        if (readingPlanDoneFlow.value.contains(day)) return
-        readingPlanDoneFlow.value = readingPlanDoneFlow.value + day
-        readingPlanDayFlow.value = day + 1
+        val cur = uiState.value
+        if (cur.readingPlanDone.contains(cur.readingPlanDay)) return
+        val newDone = cur.readingPlanDone + cur.readingPlanDay
+        val nextDay = cur.readingPlanDay + 1
+        viewModelScope.launch {
+            runCatching { prefs.saveReadingPlan(cur.readingPlanId, nextDay, newDone) }
+        }
     }
 
     fun openReadingPlanDay() {
-        val planId = readingPlanIdFlow.value
-        val day = readingPlanDayFlow.value
-        val plan = getAllPlans().firstOrNull { it.id == planId } ?: getAllPlans().first()
-        val dayObj = plan.days.firstOrNull { it.day == day } ?: plan.days.firstOrNull() ?: return
+        val cur = uiState.value
+        val plan = getAllPlans().firstOrNull { it.id == cur.readingPlanId } ?: getAllPlans().first()
+        val dayObj = plan.days.firstOrNull { it.day == cur.readingPlanDay } ?: plan.days.firstOrNull() ?: return
         // day.title is like "Genesis 1-3" or "Matthew 1" — take first reference
         val firstRef = dayObj.title.split(",").firstOrNull()?.trim() ?: return
-        // Parse: last space separates book name and chapter part
         val lastSpace = firstRef.lastIndexOf(' ')
         if (lastSpace <= 0) return
         val bookName = firstRef.substring(0, lastSpace).trim()
