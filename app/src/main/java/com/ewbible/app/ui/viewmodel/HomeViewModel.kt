@@ -165,15 +165,9 @@ class HomeViewModel(
 
     private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
 
-    // --- Daily Verse pool: 10,000 from DB, cached in memory ---
-    // No hardcoded Triple list. Loaded once from dao.getDailyVersePoolSpread()
-    private var dailyVersePoolCache: List<VerseSearchResult>? = null
-    private suspend fun getDailyVersePool(): List<VerseSearchResult> {
-        dailyVersePoolCache?.let { if (it.isNotEmpty()) return it }
-        val pool = runCatching { withContext(Dispatchers.IO) { dao.getDailyVersePoolSpread() } }.getOrDefault(emptyList())
-        if (pool.isNotEmpty()) dailyVersePoolCache = pool
-        return pool
-    }
+    // FIXED: DELETED dailyVersePoolCache + getDailyVersePool()
+    // It called dao.getDailyVersePoolSpread() = 10,000 rows. That's gone from BibleDao now.
+    // Daily Verse is now 1 row via getVerseCount() + getVerseByOffset().
 
     private val versesFlow: Flow<List<VerseEntity>> = bookChapter
         .flatMapLatest { (bookId, chapter) ->
@@ -393,7 +387,7 @@ class HomeViewModel(
         openBook(dayObj.bookId, dayObj.chapter)
     }
 
-    // --- Daily Verse: 10,000 pool from DB ---
+    // --- Daily Verse: 1 row, deterministic ---
     fun loadDailyVerse() {
         val today = todayDateString()
         if (dailyVerseState.value.date == today && dailyVerseState.value.text.isNotBlank()) return
@@ -406,11 +400,16 @@ class HomeViewModel(
                     return@launch
                 }
             }
-            // 2. Local deterministic pick from 10,000 pool
-            val pool = getDailyVersePool()
-            if (pool.isNotEmpty()) {
-                val daysSinceEpoch = System.currentTimeMillis() / 86_400_000L
-                val item = pool[(daysSinceEpoch % pool.size).toInt()]
+            // 2. Local deterministic pick - 1 row only, no 10,000 pool
+            val item = runCatching {
+                withContext(Dispatchers.IO) {
+                    val total = dao.getVerseCount().coerceAtLeast(1)
+                    val daysSinceEpoch = System.currentTimeMillis() / 86_400_000L
+                    val offset = (daysSinceEpoch % total).toInt()
+                    dao.getVerseByOffset(offset)
+                }
+            }.getOrNull()
+            if (item != null) {
                 val ref = "${item.bookName} ${item.chapter}:${item.verse}"
                 dailyVerseState.value = DailyVerseState(today, item.bookId, item.chapter, item.verse, item.text, ref, false, false)
                 if (isLoggedInNow() && item.text.isNotBlank()) {
@@ -422,7 +421,7 @@ class HomeViewModel(
                 }
                 return@launch
             }
-            // 3. Fallback: random if pool empty (should never happen)
+            // 3. Fallback: random if offset fails (should never happen)
             val fallback = runCatching { withContext(Dispatchers.IO) { dao.getRandomVerse() } }.getOrNull()
             if (fallback != null) {
                 val ref = "${fallback.bookName} ${fallback.chapter}:${fallback.verse}"
