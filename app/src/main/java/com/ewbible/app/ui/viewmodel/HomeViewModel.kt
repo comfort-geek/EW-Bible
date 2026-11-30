@@ -58,6 +58,15 @@ data class HomeUiState(
     val hasUnsyncedChanges: Boolean = false
 )
 
+// FIX: One object per logical state = one emission, no intermediate glitch.
+private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
+private data class SummaryState(val summary: SummaryEntity? = null, val loading: Boolean = false)
+private data class PrefsState(val darkMode: Boolean? = null, val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "")
+private data class SearchState(val results: List<VerseSearchResult> = emptyList(), val filter: String = "All")
+private data class LinkedState(val text: String = "", val ref: String = "")
+private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
+private data class SyncState(val lastSync: Long? = null, val isOnline: Boolean = true, val hasUnsynced: Boolean = false)
+
 @OptIn(FlowPreview::class)
 class HomeViewModel(
     private val dao: BibleDao,
@@ -65,30 +74,23 @@ class HomeViewModel(
     private val syncManager: SyncManager? = null
 ) : ViewModel() {
 
-    private val selectedBookId = MutableStateFlow(1)
-    private val selectedChapter = MutableStateFlow(1)
+    // FIX: Single flow for book+chapter. Old: 2 flows -> openBook emitted
+    // (new book, old chapter) then (new book, new chapter) = wrong-chapter flash.
+    private val bookChapter = MutableStateFlow(1 to 1)
     private val selectedVerse = MutableStateFlow<Int?>(null)
     private val selectedTab = MutableStateFlow("Bible")
     private val searchQuery = MutableStateFlow("")
-    private val searchFilter = MutableStateFlow("All")
-    private val showNoteDialogState = MutableStateFlow(false)
-    private val showAiChatState = MutableStateFlow(false)
-    private val currentNoteText = MutableStateFlow("")
-    private val commentary = MutableStateFlow("")
-    private val commentaryBookIdFlow = MutableStateFlow(1)
-    private val commentaryChapterFlow = MutableStateFlow(1)
-    private val commentaryError = MutableStateFlow(false)
-    private val summaryState = MutableStateFlow<SummaryEntity?>(null)
-    private val summaryLoadingFlow = MutableStateFlow(false)
+    private val searchResultsFlowInternal = MutableStateFlow<List<VerseSearchResult>>(emptyList())
+    private val searchFilterFlowInternal = MutableStateFlow("All")
+    private val dialogState = MutableStateFlow(DialogState())
+    private val commentaryState = MutableStateFlow(CommentaryState())
+    private val summaryStateInternal = MutableStateFlow(SummaryState())
     private val isReadingRestored = MutableStateFlow(false)
     private val chapterCounts = MutableStateFlow(BookCatalog.all.associate { it.id to it.chapters })
-    private val searchResults = MutableStateFlow<List<VerseSearchResult>>(emptyList())
     private val dailyVerse = MutableStateFlow("")
     private val scrollRestoreKey = MutableStateFlow(0)
-    private val linkedVerseText = MutableStateFlow("")
-    private val linkedVerseRef = MutableStateFlow("")
-    private val syncState = MutableStateFlow<Triple<Long?, Boolean, Boolean>>(Triple(null, true, false))
-    // lastSync, isOnline, hasUnsynced
+    private val linkedState = MutableStateFlow(LinkedState())
+    private val syncState = MutableStateFlow(SyncState())
 
     private var commentaryJob: Job? = null
     private var summaryJob: Job? = null
@@ -103,13 +105,13 @@ class HomeViewModel(
     private val versesCache = LruCache<String, List<VerseEntity>>(30)
     private val commentaryHtmlCache = LruCache<String, String>(40)
 
-    private val prophecyBooks = setOf(23,24,26,27,28,29,30,31,32,33,34,35,36,37,38,39,66)
+    private val prophecyBooks = setOf(23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 66)
 
-    private val bookChapterKey = combine(selectedBookId, selectedChapter) { b, c -> b to c }
+    // FIX: Build once, not on every combine emission.
+    private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
+
+    private val versesFlow: Flow<List<VerseEntity>> = bookChapter
         .distinctUntilChanged()
-        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
-
-    private val versesFlow: Flow<List<VerseEntity>> = bookChapterKey
         .flatMapLatest { (bookId, chapter) ->
             val key = "$bookId-$chapter"
             val cached = synchronized(versesCache) { versesCache.get(key) }
@@ -126,7 +128,8 @@ class HomeViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    private val highlightsFlow: Flow<Map<Int, Color>> = bookChapterKey
+    private val highlightsFlow: Flow<Map<Int, Color>> = bookChapter
+        .distinctUntilChanged()
         .flatMapLatest { (bookId, chapter) ->
             dao.getHighlights(bookId, chapter)
                 .map { list -> list.associate { it.verse to Color(it.color) } }
@@ -140,75 +143,60 @@ class HomeViewModel(
         .catch { emit(emptyList()) }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    // FIX: ONE combine = ONE uiState emission per change, not 20.
-    // Old code: 20 collectors each _uiState.update -> 20 recomposes per chapter change.
+    private val prefsFlow: Flow<PrefsState> = combine(prefs.isDarkMode, prefs.fontSize, prefs.userName, prefs.userEmail) { dark, font, name, email ->
+        PrefsState(dark, font.coerceIn(12f, 20f), name, email)
+    }.distinctUntilChanged()
+
+    private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
+
+    // FIX: Typed combine, no args[0] as ... crash risk.
     val uiState: StateFlow<HomeUiState> = combine(
-        versesFlow, highlightsFlow, notesFlow, selectedBookId, selectedChapter,
-        selectedVerse, selectedTab, summaryState, summaryLoadingFlow,
-        chapterCounts, searchResults, searchFilter, dailyVerse, scrollRestoreKey,
-        linkedVerseText, linkedVerseRef, showNoteDialogState, showAiChatState,
-        currentNoteText, isReadingRestored, prefs.isDarkMode, prefs.fontSize,
-        prefs.userName, prefs.userEmail, commentary, commentaryBookIdFlow,
-        commentaryChapterFlow, commentaryError, syncState
-    ) { args ->
-        @Suppress("UNCHECKED_CAST")
-        val verses = args[0] as List<VerseEntity>
-        val highlights = args[1] as Map<Int, Color>
-        val notes = args[2] as List<NoteEntity>
-        val bookId = args[3] as Int
-        val chapter = args[4] as Int
-        val verse = args[5] as Int?
-        val tab = args[6] as String
-        val summary = args[7] as SummaryEntity?
-        val summaryLoading = args[8] as Boolean
-        val counts = args[9] as Map<Int, Int>
-        val results = args[10] as List<VerseSearchResult>
-        val filter = args[11] as String
-        val daily = args[12] as String
-        val scrollKey = args[13] as Int
-        val linkedText = args[14] as String
-        val linkedRef = args[15] as String
-        val showNote = args[16] as Boolean
-        val showChat = args[17] as Boolean
-        val noteText = args[18] as String
-        val restored = args[19] as Boolean
-        val dark = args[20] as Boolean?
-        val font = (args[21] as Float).coerceIn(12f, 20f)
-        val user = args[22] as String
-        val email = args[23] as String
-        val commHtml = args[24] as String
-        val commBook = args[25] as Int
-        val commChapter = args[26] as Int
-        val commError = args[27] as Boolean
-        val (lastSync, online, unsynced) = args[28] as Triple<Long?, Boolean, Boolean>
+        versesFlow, highlightsFlow, notesFlow, bookChapter, selectedVerse, selectedTab,
+        summaryStateInternal, chapterCounts, searchFlow, dailyVerse, scrollRestoreKey,
+        linkedState, dialogState, isReadingRestored, prefsFlow, commentaryState, syncState
+    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily, scrollKey, linked, dialog, restored, prefsS, comm, sync ->
+        val (bookId, chapter) = bc
         HomeUiState(
-            books = BookCatalog.all.map { BookCatalog.toEntity(it) },
+            books = allBooks,
             verses = verses, highlights = highlights, notes = notes,
-            summary = summary, summaryLoading = summaryLoading,
-            summaryText = summary?.summary ?: "", summaryWhatHappened = summary?.whatHappened ?: "",
-            summaryApplication = summary?.application ?: "",
-            commentaryHtml = commHtml, commentaryBookId = commBook, commentaryChapter = commChapter, commentaryError = commError,
-            linkedVerseText = linkedText, linkedVerseRef = linkedRef, chapterCounts = counts,
-            searchResults = results, searchFilter = filter, dailyVerse = daily,
+            summary = summary.summary, summaryLoading = summary.loading,
+            summaryText = summary.summary?.summary ?: "", summaryWhatHappened = summary.summary?.whatHappened ?: "",
+            summaryApplication = summary.summary?.application ?: "",
+            commentaryHtml = comm.html, commentaryBookId = comm.bookId, commentaryChapter = comm.chapter, commentaryError = comm.error,
+            linkedVerseText = linked.text, linkedVerseRef = linked.ref, chapterCounts = counts,
+            searchResults = search.results, searchFilter = search.filter, dailyVerse = daily,
             currentBookId = bookId, currentBook = BookCatalog.name(bookId), selectedBook = BookCatalog.name(bookId),
             selectedChapter = chapter, selectedVerse = verse, selectedTab = tab,
-            darkMode = dark, fontSize = font, isLoggedIn = user != "Guest" && email.isNotBlank(),
-            userName = user, userEmail = email, scrollRestoreKey = scrollKey,
-            showNoteDialog = showNote, showAiChat = showChat, currentNoteText = noteText,
-            isReadingRestored = restored, lastSyncMillis = lastSync, isOnline = online, hasUnsyncedChanges = unsynced
+            darkMode = prefsS.darkMode, fontSize = prefsS.fontSize,
+            isLoggedIn = prefsS.userName != "Guest" && prefsS.userEmail.isNotBlank(),
+            userName = prefsS.userName, userEmail = prefsS.userEmail, scrollRestoreKey = scrollKey,
+            showNoteDialog = dialog.showNote, showAiChat = dialog.showChat, currentNoteText = dialog.noteText,
+            isReadingRestored = restored, lastSyncMillis = sync.lastSync, isOnline = sync.isOnline, hasUnsyncedChanges = sync.hasUnsynced
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
-    // Back-compat for code that used these flows
-    val books: Flow<List<BookEntity>> = flowOf(BookCatalog.all.map { BookCatalog.toEntity(it) })
-    val currentBookId: StateFlow<Int> = selectedBookId.asStateFlow()
+    val books: Flow<List<BookEntity>> = flowOf(allBooks)
+    val currentBookId: StateFlow<Int> = bookChapter.map { it.first }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
     val verses: Flow<List<VerseEntity>> = versesFlow
     val highlights: Flow<Map<Int, Color>> = highlightsFlow
     val notes: Flow<List<NoteEntity>> = notesFlow
-    val summaryLoading: StateFlow<Boolean> = summaryLoadingFlow.asStateFlow()
+    val summaryLoading: StateFlow<Boolean> = summaryStateInternal.map { it.loading }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val searchResultsFlow: StateFlow<List<VerseSearchResult>> = searchResultsFlowInternal.asStateFlow()
+    val searchFilterFlow: StateFlow<String> = searchFilterFlowInternal.asStateFlow()
 
-    private fun updateSync(lastSync: Long? = syncState.value.first, online: Boolean = syncState.value.second, unsynced: Boolean = syncState.value.third) {
-        syncState.value = Triple(lastSync, online, unsynced)
+    private val currentBookIdValue: Int get() = bookChapter.value.first
+    private val currentChapterValue: Int get() = bookChapter.value.second
+
+    // FIX: Don't read isLoggedIn from uiState.value (initial false before UI collects).
+    // Read prefs directly.
+    private suspend fun isLoggedInNow(): Boolean {
+        val name = prefs.userName.first()
+        val email = prefs.userEmail.first()
+        return name != "Guest" && email.isNotBlank()
+    }
+
+    private fun updateSync(lastSync: Long? = syncState.value.lastSync, online: Boolean = syncState.value.isOnline, unsynced: Boolean = syncState.value.hasUnsynced) {
+        syncState.value = SyncState(lastSync, online, unsynced)
     }
     private fun markSynced() {
         synchronized(pendingLock) { if (pendingUploads > 0) return }
@@ -216,7 +204,7 @@ class HomeViewModel(
     }
     private fun markUnsynced() {
         synchronized(pendingLock) { pendingUploads++ }
-        if (!syncState.value.third) updateSync(unsynced = true)
+        if (!syncState.value.hasUnsynced) updateSync(unsynced = true)
     }
     private fun markOneUploadDone(success: Boolean) {
         synchronized(pendingLock) {
@@ -224,11 +212,11 @@ class HomeViewModel(
             if (pendingUploads > 0) return
         }
         if (success) updateSync(lastSync = System.currentTimeMillis(), unsynced = false)
-        else if (!syncState.value.third) updateSync(unsynced = true)
+        else if (!syncState.value.hasUnsynced) updateSync(unsynced = true)
     }
 
     fun setOnline(isOnline: Boolean) {
-        val wasOnline = syncState.value.second
+        val wasOnline = syncState.value.isOnline
         if (wasOnline != isOnline) updateSync(online = isOnline)
         if (isOnline && !wasOnline) {
             cloudSyncDone = false
@@ -237,20 +225,21 @@ class HomeViewModel(
     }
 
     private fun setCommentary(bookId: Int, chapter: Int, html: String, error: Boolean = false) {
-        // FIX: Set all 4 in one go, no separate uiState updates.
-        // Old code set 3 flows + uiState = 4 emissions.
-        if (commentary.value == html && commentaryBookIdFlow.value == bookId && commentaryChapterFlow.value == chapter && commentaryError.value == error) return
-        commentary.value = html
-        commentaryBookIdFlow.value = bookId
-        commentaryChapterFlow.value = chapter
-        commentaryError.value = error
+        val next = CommentaryState(html, bookId, chapter, error)
+        if (commentaryState.value == next) return
+        commentaryState.value = next // FIX: One assignment = one emission.
     }
 
     init {
-        viewModelScope.launch { restoreSavedReading() }
+        // FIX: Sync waits for restore. Old: both launched in parallel, sync could
+        // finish before restoreDone and drop cloud progress forever.
+        viewModelScope.launch {
+            restoreSavedReading()
+            syncFromCloud()
+        }
 
         viewModelScope.launch {
-            combine(bookChapterKey, selectedTab) { bc, tab -> bc to tab }
+            combine(bookChapter, selectedTab) { bc, tab -> bc to tab }
                 .distinctUntilChanged()
                 .collectLatest { (bc, tab) ->
                     val (bookId, chapter) = bc
@@ -275,13 +264,13 @@ class HomeViewModel(
         }
 
         viewModelScope.launch {
-            combine(searchQuery.debounce(250L).distinctUntilChanged(), searchFilter) { q, f -> q to f }
+            combine(searchQuery.debounce(250L).distinctUntilChanged(), searchFilterFlowInternal) { q, f -> q to f }
                 .distinctUntilChanged()
                 .collectLatest { (query, filter) ->
-                    if (query.isBlank()) { searchResults.value = emptyList(); return@collectLatest }
+                    if (query.isBlank()) { searchResultsFlowInternal.value = emptyList(); return@collectLatest }
                     val escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     val raw = runCatching { withContext(Dispatchers.IO) { dao.searchVerses(escaped) } }.getOrDefault(emptyList())
-                    searchResults.value = when (filter) {
+                    searchResultsFlowInternal.value = when (filter) {
                         "Old Testament", "OT" -> raw.filter { it.bookId <= 39 }
                         "New Testament", "NT" -> raw.filter { it.bookId >= 40 }
                         "Gospel" -> raw.filter { it.bookId in 40..43 }
@@ -291,7 +280,6 @@ class HomeViewModel(
                 }
         }
         loadDailyVerse()
-        viewModelScope.launch { syncFromCloud() }
     }
 
     private suspend fun syncFromCloud() {
@@ -322,12 +310,11 @@ class HomeViewModel(
                 val localBook = runCatching { prefs.getLastBookId() }.getOrDefault(1)
                 val localChapter = runCatching { prefs.getLastChapter() }.getOrDefault(1)
                 val isLocalDefault = localBook == 1 && localChapter == 1
-                // FIX: Don't overwrite restored reading. Only apply cloud if local is default AND restore already ran.
+                // restoreDone is now guaranteed true (init awaits restore first)
                 if (isLocalDefault && restoreDone) {
                     val bookId = BookCatalog.id(cloudProgress.book)
                     if (bookId in 1..66) {
-                        selectedBookId.value = bookId
-                        selectedChapter.value = cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
+                        bookChapter.value = bookId to cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
                         selectedVerse.value = cloudProgress.verse
                         scrollRestoreKey.value += 1
                         prefs.saveReadingPosition(bookId = bookId, chapter = cloudProgress.chapter, verse = cloudProgress.verse, scrollIndex = cloudProgress.scrollIndex, scrollOffset = cloudProgress.scrollOffset)
@@ -339,65 +326,58 @@ class HomeViewModel(
         } catch (e: Exception) { cloudSyncDone = false; markUnsynced() }
     }
 
-    fun selectBook(bookId: Int) {
-        selectedBookId.value = bookId.coerceIn(1, 66)
-        selectedChapter.value = 1
+    private fun setBookChapter(bookId: Int, chapter: Int) {
+        val safeId = bookId.coerceIn(1, 66)
+        val safeChapter = chapter.coerceIn(1, BookCatalog.chapters(safeId))
+        val next = safeId to safeChapter
+        if (bookChapter.value != next) bookChapter.value = next
         selectedVerse.value = null
         scrollRestoreKey.value += 1
+    }
+
+    fun selectBook(bookId: Int) {
+        setBookChapter(bookId, 1)
         saveReadingProgress(resetScroll = true)
     }
     fun selectBook(bookName: String) = selectBook(BookCatalog.id(bookName))
     fun selectChapter(chapter: Int) {
-        val max = BookCatalog.chapters(selectedBookId.value)
-        selectedChapter.value = chapter.coerceIn(1, max)
-        selectedVerse.value = null
-        scrollRestoreKey.value += 1
+        setBookChapter(currentBookIdValue, chapter)
         saveReadingProgress(resetScroll = true)
     }
     fun previousChapter() {
-        if (selectedChapter.value > 1) { selectChapter(selectedChapter.value - 1); return }
-        val prev = selectedBookId.value - 1
+        if (currentChapterValue > 1) { selectChapter(currentChapterValue - 1); return }
+        val prev = currentBookIdValue - 1
         if (prev < 1) return
-        selectedBookId.value = prev
-        selectedChapter.value = BookCatalog.chapters(prev)
-        selectedVerse.value = null
-        scrollRestoreKey.value += 1
+        setBookChapter(prev, BookCatalog.chapters(prev))
         saveReadingProgress(resetScroll = true)
     }
     fun nextChapter() {
-        val max = BookCatalog.chapters(selectedBookId.value)
-        if (selectedChapter.value < max) { selectChapter(selectedChapter.value + 1); return }
-        val next = selectedBookId.value + 1
+        val max = BookCatalog.chapters(currentBookIdValue)
+        if (currentChapterValue < max) { selectChapter(currentChapterValue + 1); return }
+        val next = currentBookIdValue + 1
         if (next > 66) return
-        selectedBookId.value = next
-        selectedChapter.value = 1
-        selectedVerse.value = null
-        scrollRestoreKey.value += 1
+        setBookChapter(next, 1)
         saveReadingProgress(resetScroll = true)
     }
     fun selectVerse(verse: Int?) {
         selectedVerse.value = verse
         if (verse != null) {
             viewModelScope.launch {
-                val note = runCatching { withContext(Dispatchers.IO) { dao.getNoteAtVerse(selectedBookId.value, selectedChapter.value, verse) } }.getOrNull()
-                currentNoteText.value = note?.text ?: ""
+                val note = runCatching { withContext(Dispatchers.IO) { dao.getNoteAtVerse(currentBookIdValue, currentChapterValue, verse) } }.getOrNull()
+                dialogState.update { it.copy(noteText = note?.text ?: "") }
             }
         }
     }
     fun clearSelection() { selectedVerse.value = null }
     fun openBook(bookId: Int, chapter: Int) {
-        val safeId = bookId.coerceIn(1, 66)
-        selectedBookId.value = safeId
-        selectedChapter.value = chapter.coerceIn(1, BookCatalog.chapters(safeId))
-        selectedVerse.value = null
-        scrollRestoreKey.value += 1
+        setBookChapter(bookId, chapter)
         saveReadingProgress(resetScroll = true)
     }
     fun openBook(bookName: String, chapter: Int) = openBook(BookCatalog.id(bookName), chapter)
     fun selectTab(tab: String) { selectedTab.value = tab }
     fun searchVerses(query: String) { searchQuery.value = query }
     fun setSearchQuery(query: String) { searchQuery.value = query }
-    fun setSearchFilter(filter: String) { searchFilter.value = filter }
+    fun setSearchFilter(filter: String) { searchFilterFlowInternal.value = filter }
     fun setDarkMode(enabled: Boolean) { viewModelScope.launch { runCatching { prefs.setDarkMode(enabled) } } }
     fun setFontSize(size: Float) { viewModelScope.launch { runCatching { prefs.setFontSize(size.coerceIn(12f, 20f)) } } }
     fun onUserSignedIn(name: String, email: String) {
@@ -415,13 +395,10 @@ class HomeViewModel(
         }
     }
 
-    // FIX: Don't wipe scroll on every chapter change.
-    // Old: saveReadingProgress() always wrote scrollIndex=0, offset=0,
-    // racing HomeScreen's snapshotFlow save. New: only reset when explicitly asked.
     fun saveReadingProgress(verse: VerseEntity? = null, scrollIndex: Int? = null, scrollOffset: Int? = null, resetScroll: Boolean = false) {
         viewModelScope.launch {
-            val bookId = selectedBookId.value
-            val chapter = selectedChapter.value
+            val bookId = currentBookIdValue
+            val chapter = currentChapterValue
             val verseNum = verse?.verse ?: (selectedVerse.value ?: 1)
             runCatching {
                 prefs.saveReadingPosition(
@@ -430,7 +407,7 @@ class HomeViewModel(
                     scrollOffset = if (resetScroll) 0 else scrollOffset
                 )
             }
-            if (uiState.value.isLoggedIn) {
+            if (isLoggedInNow()) {
                 markUnsynced()
                 runCatching {
                     val result = syncManager?.uploadProgress(mode = "New King James Version", book = BookCatalog.name(bookId), chapter = chapter, verse = verseNum, scrollIndex = scrollIndex ?: 0, scrollOffset = scrollOffset ?: 0)
@@ -446,39 +423,37 @@ class HomeViewModel(
             val lastBookId = runCatching { prefs.getLastBookId() }.getOrDefault(1)
             val lastChapter = runCatching { prefs.getLastChapter() }.getOrDefault(1)
             if (lastBookId in 1..66) {
-                selectedBookId.value = lastBookId
-                selectedChapter.value = lastChapter.coerceIn(1, BookCatalog.chapters(lastBookId))
+                bookChapter.value = lastBookId to lastChapter.coerceIn(1, BookCatalog.chapters(lastBookId))
             }
         } catch (e: Exception) {
-            selectedBookId.value = 1; selectedChapter.value = 1
+            bookChapter.value = 1 to 1
         } finally {
             restoreDone = true; isReadingRestored.value = true
         }
     }
 
-    fun loadSummary(bookId: Int = selectedBookId.value, chapter: Int = selectedChapter.value) {
+    fun loadSummary(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
-            if (bookId == selectedBookId.value && chapter == selectedChapter.value) {
-                summaryState.value = cached
-                summaryLoadingFlow.value = false
+            if (bookId == currentBookIdValue && chapter == currentChapterValue) {
+                summaryStateInternal.value = SummaryState(cached, false)
             }
             return
         }
         summaryJob?.cancel()
-        if (bookId == selectedBookId.value && chapter == selectedChapter.value) summaryLoadingFlow.value = true
+        if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.update { it.copy(loading = true) }
         summaryJob = viewModelScope.launch {
             try {
                 val s = runCatching { withContext(Dispatchers.IO) { dao.getSummary(bookId, chapter) } }.getOrNull()
-                val isCurrentNow = bookId == selectedBookId.value && chapter == selectedChapter.value
+                val isCurrentNow = bookId == currentBookIdValue && chapter == currentChapterValue
                 if (s != null) {
                     synchronized(summaryCache) { summaryCache.put(key, s) }
-                    if (isCurrentNow) summaryState.value = s
-                } else if (isCurrentNow) summaryState.value = null
+                    if (isCurrentNow) summaryStateInternal.value = SummaryState(s, false)
+                } else if (isCurrentNow) summaryStateInternal.value = SummaryState(null, false)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { }
             finally {
-                if (bookId == selectedBookId.value && chapter == selectedChapter.value) summaryLoadingFlow.value = false
+                if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.update { it.copy(loading = false) }
             }
         }
     }
@@ -508,17 +483,19 @@ class HomeViewModel(
         viewModelScope.launch {
             val bookId = runCatching { BookCatalog.id(bookName) }.getOrDefault(1)
             val end = maxOf(verse, endVerse)
-            linkedVerseRef.value = if (end > verse) "${BookCatalog.name(bookId)} $chapter:$verse-$end" else "${BookCatalog.name(bookId)} $chapter:$verse"
-            linkedVerseText.value = "Loading..."
+            linkedState.value = LinkedState(
+                ref = if (end > verse) "${BookCatalog.name(bookId)} $chapter:$verse-$end" else "${BookCatalog.name(bookId)} $chapter:$verse",
+                text = "Loading..."
+            )
             val range = runCatching { withContext(Dispatchers.IO) { dao.getVerseRange(bookId, chapter, verse, end) } }.getOrDefault(emptyList())
-            linkedVerseText.value = if (range.isEmpty()) "Verse not found." else range.joinToString("\n\n") { "${it.verse}. ${it.text}" }
+            linkedState.update { it.copy(text = if (range.isEmpty()) "Verse not found." else range.joinToString("\n\n") { "${it.verse}. ${it.text}" }) }
         }
     }
 
-    fun loadCommentary(bookId: Int = selectedBookId.value, chapter: Int = selectedChapter.value) {
+    fun loadCommentary(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
         val key = "$bookId-$chapter"
         synchronized(commentaryHtmlCache) { commentaryHtmlCache.get(key) }?.let { cached ->
-            if (commentary.value != cached || commentaryChapterFlow.value != chapter || commentaryBookIdFlow.value != bookId) {
+            if (commentaryState.value.html != cached || commentaryState.value.chapter != chapter || commentaryState.value.bookId != bookId) {
                 setCommentary(bookId, chapter, cached, false)
                 lastCommentaryKey = key
             }
@@ -526,7 +503,7 @@ class HomeViewModel(
             preloadNextCommentary(bookId, chapter)
             return
         }
-        if (key == lastCommentaryKey && commentary.value.isNotBlank() && commentaryChapterFlow.value == chapter && commentaryBookIdFlow.value == bookId) {
+        if (key == lastCommentaryKey && commentaryState.value.html.isNotBlank() && commentaryState.value.chapter == chapter && commentaryState.value.bookId == bookId) {
             preloadNextCommentary(bookId, chapter)
             return
         }
@@ -540,7 +517,7 @@ class HomeViewModel(
                 }
                 val finalHtml = if (html.isNullOrBlank()) "<html><body><p><i>Commentary for ${BookCatalog.name(bookId)} $chapter is not available yet.</i></p></body></html>" else html
                 synchronized(commentaryHtmlCache) { commentaryHtmlCache.put(key, finalHtml) }
-                if (bookId == selectedBookId.value && chapter == selectedChapter.value) {
+                if (bookId == currentBookIdValue && chapter == currentChapterValue) {
                     lastCommentaryKey = key
                     setCommentary(bookId, chapter, finalHtml, false)
                     withContext(Dispatchers.Default) { runCatching { prewarmOpenEWCache(BookCatalog.name(bookId), chapter, finalHtml) } }
@@ -548,7 +525,7 @@ class HomeViewModel(
                 preloadNextCommentary(bookId, chapter)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                if (bookId == selectedBookId.value && chapter == selectedChapter.value) setCommentary(bookId, chapter, "<html><body><p>Commentary error: ${e.message}</p></body></html>", true)
+                if (bookId == currentBookIdValue && chapter == currentChapterValue) setCommentary(bookId, chapter, "<html><body><p>Commentary error: ${e.message}</p></body></html>", true)
             }
         }
     }
@@ -580,7 +557,7 @@ class HomeViewModel(
     private fun preloadNextCommentary(bookId: Int, chapter: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             delay(500)
-            if (bookId != selectedBookId.value || chapter != selectedChapter.value) return@launch
+            if (bookId != currentBookIdValue || chapter != currentChapterValue) return@launch
             if (selectedTab.value != "Open EW") return@launch
             runCatching {
                 val max = BookCatalog.chapters(bookId)
@@ -614,15 +591,15 @@ class HomeViewModel(
                 ?: "Thy word is a lamp unto my feet, and a light unto my path.\n— Psalm 119:105"
         }
     }
-    fun showNoteDialog() { if (selectedVerse.value == null) return; showNoteDialogState.value = true }
-    fun dismissNoteDialog() { showNoteDialogState.value = false }
-    fun openAiChat() { showAiChatState.value = true }
-    fun closeAiChat() { showAiChatState.value = false }
+    fun showNoteDialog() { if (selectedVerse.value == null) return; dialogState.update { it.copy(showNote = true) } }
+    fun dismissNoteDialog() { dialogState.update { it.copy(showNote = false) } }
+    fun openAiChat() { dialogState.update { it.copy(showChat = true) } }
+    fun closeAiChat() { dialogState.update { it.copy(showChat = false) } }
     fun saveNote(noteText: String) {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = selectedBookId.value
-            val chapter = selectedChapter.value
+            val bookId = currentBookIdValue
+            val chapter = currentChapterValue
             val timestamp = System.currentTimeMillis()
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -630,9 +607,9 @@ class HomeViewModel(
                     if (existing != null) dao.updateNote(existing.copy(text = noteText, timestamp = timestamp))
                     else dao.saveNote(NoteEntity(bookId = bookId, chapter = chapter, verse = verseNum, text = noteText, timestamp = timestamp))
                 }
-                currentNoteText.value = noteText
+                dialogState.update { it.copy(noteText = noteText) }
             }
-            if (!uiState.value.isLoggedIn) return@launch
+            if (!isLoggedInNow()) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.uploadNote(bookId, chapter, verseNum, noteText); markOneUploadDone(result?.isSuccess == true) }
         }
@@ -640,11 +617,11 @@ class HomeViewModel(
     fun saveHighlight(color: Color) {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = selectedBookId.value
-            val chapter = selectedChapter.value
+            val bookId = currentBookIdValue
+            val chapter = currentChapterValue
             val colorInt = color.toArgb()
             runCatching { withContext(Dispatchers.IO) { dao.saveHighlight(HighlightEntity(bookId = bookId, chapter = chapter, verse = verseNum, color = colorInt)) } }
-            if (!uiState.value.isLoggedIn) return@launch
+            if (!isLoggedInNow()) return@launch
             markUnsynced()
             val hex = "#%08X".format(colorInt)
             runCatching { val result = syncManager?.uploadHighlight(bookId, chapter, verseNum, hex); markOneUploadDone(result?.isSuccess == true) }
@@ -653,10 +630,10 @@ class HomeViewModel(
     fun removeHighlight() {
         val verseNum = selectedVerse.value ?: return
         viewModelScope.launch {
-            val bookId = selectedBookId.value
-            val chapter = selectedChapter.value
+            val bookId = currentBookIdValue
+            val chapter = currentChapterValue
             runCatching { withContext(Dispatchers.IO) { dao.deleteHighlight(bookId, chapter, verseNum) } }
-            if (!uiState.value.isLoggedIn) return@launch
+            if (!isLoggedInNow()) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.deleteHighlight(bookId, chapter, verseNum); markOneUploadDone(result?.isSuccess == true) }
         }
