@@ -14,12 +14,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ewbible_settings")
 
 class AppPreferences(context: Context) {
     private val appContext = context.applicationContext
+
+    // FIX: Serialize all writes. DataStore.edit is atomic per-call,
+    // but 2 concurrent calls (ViewModel saveReading + HomeScreen saveScroll)
+    // interleave and last-write-wins drops keys. Mutex = no lost scroll.
+    private val writeMutex = Mutex()
 
     companion object {
         val LAST_MODE = stringPreferencesKey("last_mode")
@@ -63,23 +70,36 @@ class AppPreferences(context: Context) {
         if (bookId != null && chapter != null && verse != null) DailyVerseReference(bookId, chapter, verse) else null
     }
 
-    suspend fun saveReading(mode: String, book: String, chapter: Int, verse: Int) {
-        appContext.dataStore.edit { prefs ->
-            prefs[LAST_MODE] = mode
-            prefs[LAST_BOOK] = book
-            prefs[LAST_CHAPTER] = chapter
-            prefs[LAST_VERSE] = verse
+    // FIX: One canonical writer for reading position. Everything else delegates to it,
+    // so no two methods fight over LAST_CHAPTER / LAST_VERSE.
+    suspend fun saveReadingPosition(
+        bookId: Int? = null,
+        book: String? = null,
+        chapter: Int? = null,
+        verse: Int? = null,
+        mode: String? = null,
+        scrollIndex: Int? = null,
+        scrollOffset: Int? = null,
+    ) {
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                if (mode != null) prefs[LAST_MODE] = mode
+                if (bookId != null) prefs[LAST_BOOK_ID] = bookId
+                if (book != null) prefs[LAST_BOOK] = book
+                if (chapter != null) prefs[LAST_CHAPTER] = chapter
+                if (verse != null) prefs[LAST_VERSE] = verse
+                if (scrollIndex != null) prefs[LAST_SCROLL_INDEX] = scrollIndex.coerceAtLeast(0)
+                if (scrollOffset != null) prefs[LAST_SCROLL_OFFSET] = scrollOffset.coerceAtLeast(0)
+            }
         }
     }
 
+    suspend fun saveReading(mode: String, book: String, chapter: Int, verse: Int) {
+        saveReadingPosition(mode = mode, book = book, chapter = chapter, verse = verse)
+    }
+
     suspend fun saveLastReading(bookId: Int, chapter: Int, verse: Int, scrollIndex: Int, scrollOffset: Int) {
-        appContext.dataStore.edit { prefs ->
-            prefs[LAST_BOOK_ID] = bookId
-            prefs[LAST_CHAPTER] = chapter
-            prefs[LAST_VERSE] = verse
-            prefs[LAST_SCROLL_INDEX] = scrollIndex.coerceAtLeast(0)
-            prefs[LAST_SCROLL_OFFSET] = scrollOffset.coerceAtLeast(0)
-        }
+        saveReadingPosition(bookId = bookId, chapter = chapter, verse = verse, scrollIndex = scrollIndex, scrollOffset = scrollOffset)
     }
 
     suspend fun getLastBookId(): Int {
@@ -90,52 +110,64 @@ class AppPreferences(context: Context) {
         return data.map { it[LAST_CHAPTER] ?: 1 }.first()
     }
 
+    suspend fun getLastScroll(): Pair<Int, Int> {
+        return data.map { (it[LAST_SCROLL_INDEX] ?: 0) to (it[LAST_SCROLL_OFFSET] ?: 0) }.first()
+    }
+
     suspend fun setDarkMode(enabled: Boolean) {
-        appContext.dataStore.edit { prefs ->
-            prefs[IS_DARK_MODE] = enabled
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs -> prefs[IS_DARK_MODE] = enabled }
         }
     }
 
     suspend fun setFontSize(size: Float) {
-        appContext.dataStore.edit { prefs ->
-            prefs[FONT_SIZE] = size.coerceIn(12f, 28f)
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs -> prefs[FONT_SIZE] = size.coerceIn(12f, 28f) }
         }
     }
 
     suspend fun saveSettings(darkMode: Boolean, fontSize: Float) {
-        appContext.dataStore.edit { prefs ->
-            prefs[IS_DARK_MODE] = darkMode
-            prefs[FONT_SIZE] = fontSize.coerceIn(12f, 28f)
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[IS_DARK_MODE] = darkMode
+                prefs[FONT_SIZE] = fontSize.coerceIn(12f, 28f)
+            }
         }
     }
 
     suspend fun saveUser(name: String, email: String) {
-        appContext.dataStore.edit { prefs ->
-            prefs[USER_NAME] = name
-            prefs[USER_EMAIL] = email
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[USER_NAME] = name
+                prefs[USER_EMAIL] = email
+            }
         }
     }
 
     suspend fun saveScroll(index: Int, offset: Int) {
-        appContext.dataStore.edit { prefs ->
-            prefs[LAST_SCROLL_INDEX] = index.coerceAtLeast(0)
-            prefs[LAST_SCROLL_OFFSET] = offset.coerceAtLeast(0)
-        }
+        saveReadingPosition(scrollIndex = index, scrollOffset = offset)
     }
 
+    // FIX: Alias for HomeScreen. Old HomeScreen called this, it didn't exist.
+    suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
+
     suspend fun saveDailyVerse(date: String, reference: DailyVerseReference) {
-        appContext.dataStore.edit { prefs ->
-            prefs[DAILY_VERSE_DATE] = date
-            prefs[DAILY_VERSE_BOOK_ID] = reference.bookId
-            prefs[DAILY_VERSE_CHAPTER] = reference.chapter
-            prefs[DAILY_VERSE_NUMBER] = reference.verse
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[DAILY_VERSE_DATE] = date
+                prefs[DAILY_VERSE_BOOK_ID] = reference.bookId
+                prefs[DAILY_VERSE_CHAPTER] = reference.chapter
+                prefs[DAILY_VERSE_NUMBER] = reference.verse
+            }
         }
     }
 
     suspend fun clearUser() {
-        appContext.dataStore.edit { prefs ->
-            prefs[USER_NAME] = "Guest"
-            prefs[USER_EMAIL] = ""
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[USER_NAME] = "Guest"
+                prefs[USER_EMAIL] = ""
+            }
         }
     }
 }
