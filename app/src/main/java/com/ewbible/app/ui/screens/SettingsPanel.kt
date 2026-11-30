@@ -74,57 +74,104 @@ import com.ewbible.app.data.reminder.ReminderManager
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
+// FIX: Was 40 params in one @Composable -> VerifyError on Android 9 (TECNO)
+// Now: 2 plain data classes, no value-class mangling, no giant method
+data class SettingsPanelState(
+    val visible: Boolean,
+    val isLoggedIn: Boolean,
+    val userName: String,
+    val userEmail: String = "",
+    val lastSyncMillis: Long? = null,
+    val isOnline: Boolean = true,
+    val hasUnsyncedChanges: Boolean = false,
+    val fontSize: Float,
+    val appTheme: String,
+    val notesCount: Int,
+    val background: Color,
+    val panel: Color,
+    val textColor: Color,
+    val gold: Color,
+    val readingPlanId: String = "bible_1yr",
+    val readingPlanDay: Int = 1,
+    val readingPlanDone: Set<Int> = emptySet(),
+    val dailyVerseText: String = "",
+    val dailyVerseRef: String = "",
+    val dailyVerseIsRead: Boolean = false,
+    val dailyVerseIsFavorite: Boolean = false,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 7,
+    val reminderMinute: Int = 0,
+)
+
+data class SettingsPanelActions(
+    val onSetReadingPlan: (String) -> Unit = {},
+    val onMarkReadingDayDone: () -> Unit = {},
+    val onOpenReadingPlanDay: () -> Unit = {},
+    val onDailyVerseRead: () -> Unit = {},
+    val onDailyVerseFavorite: () -> Unit = {},
+    val onOpenDailyVerse: () -> Unit = {},
+    val onReminderChanged: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
+    val onClose: () -> Unit,
+    val onFontSizeChange: (Float) -> Unit,
+    val onAppThemeChange: (String) -> Unit,
+    val onShowNotes: () -> Unit,
+    val onGoogleSignIn: () -> Unit,
+    val onSignOut: () -> Unit,
+    val onOpenAiChat: () -> Unit = {},
+)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPanel(
-    visible: Boolean,
-    isLoggedIn: Boolean,
-    userName: String,
-    userEmail: String = "",
-    lastSyncMillis: Long? = null,
-    isOnline: Boolean = true,
-    hasUnsyncedChanges: Boolean = false,
-    fontSize: Float,
-    appTheme: String,
-    notesCount: Int,
-    background: Color,
-    panel: Color,
-    textColor: Color,
-    gold: Color,
-    // --- Reading Plan ---
-    readingPlanId: String = "bible_1yr",
-    readingPlanDay: Int = 1,
-    readingPlanDone: Set<Int> = emptySet(),
-    onSetReadingPlan: (String) -> Unit = {},
-    onMarkReadingDayDone: () -> Unit = {},
-    onOpenReadingPlanDay: () -> Unit = {},
-    // --- Daily Verse (synced) ---
-    dailyVerseText: String = "",
-    dailyVerseRef: String = "",
-    dailyVerseIsRead: Boolean = false,
-    dailyVerseIsFavorite: Boolean = false,
-    onDailyVerseRead: () -> Unit = {},
-    onDailyVerseFavorite: () -> Unit = {},
-    onOpenDailyVerse: () -> Unit = {},
-    // --- Reminder (synced) ---
-    reminderEnabled: Boolean = false,
-    reminderHour: Int = 7,
-    reminderMinute: Int = 0,
-    onReminderChanged: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
-    onClose: () -> Unit,
-    onFontSizeChange: (Float) -> Unit,
-    onAppThemeChange: (String) -> Unit,
-    onShowNotes: () -> Unit,
-    onGoogleSignIn: () -> Unit,
-    onSignOut: () -> Unit,
-    onOpenAiChat: () -> Unit = {},
+    state: SettingsPanelState,
+    actions: SettingsPanelActions,
 ) {
+    // Unpack once - body below is unchanged, just uses state./actions.
+    val visible = state.visible
+    val isLoggedIn = state.isLoggedIn
+    val userName = state.userName
+    val userEmail = state.userEmail
+    val lastSyncMillis = state.lastSyncMillis
+    val isOnline = state.isOnline
+    val hasUnsyncedChanges = state.hasUnsyncedChanges
+    val fontSize = state.fontSize
+    val appTheme = state.appTheme
+    val notesCount = state.notesCount
+    val background = state.background
+    val panel = state.panel
+    val textColor = state.textColor
+    val gold = state.gold
+    val readingPlanId = state.readingPlanId
+    val readingPlanDay = state.readingPlanDay
+    val readingPlanDone = state.readingPlanDone
+    val dailyVerseText = state.dailyVerseText
+    val dailyVerseRef = state.dailyVerseRef
+    val dailyVerseIsRead = state.dailyVerseIsRead
+    val dailyVerseIsFavorite = state.dailyVerseIsFavorite
+    val reminderEnabled = state.reminderEnabled
+    val reminderHour = state.reminderHour
+    val reminderMinute = state.reminderMinute
+
+    val onSetReadingPlan = actions.onSetReadingPlan
+    val onMarkReadingDayDone = actions.onMarkReadingDayDone
+    val onOpenReadingPlanDay = actions.onOpenReadingPlanDay
+    val onDailyVerseRead = actions.onDailyVerseRead
+    val onDailyVerseFavorite = actions.onDailyVerseFavorite
+    val onOpenDailyVerse = actions.onOpenDailyVerse
+    val onReminderChanged = actions.onReminderChanged
+    val onClose = actions.onClose
+    val onFontSizeChange = actions.onFontSizeChange
+    val onAppThemeChange = actions.onAppThemeChange
+    val onShowNotes = actions.onShowNotes
+    val onGoogleSignIn = actions.onGoogleSignIn
+    val onSignOut = actions.onSignOut
+    val onOpenAiChat = actions.onOpenAiChat
+
     var sliderValue by remember(fontSize) { mutableFloatStateOf(fontSize.coerceIn(12f, 20f)) }
     var showLogs by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    // Keep local text in sync with cloud / ViewModel value
     var reminderText by remember { mutableStateOf(ReminderManager.getReminderText(context)) }
     LaunchedEffect(reminderEnabled, reminderHour, reminderMinute, visible) {
         if (reminderEnabled) {
@@ -132,7 +179,6 @@ fun SettingsPanel(
             val ampm = if (reminderHour < 12) "AM" else "PM"
             reminderText = String.format("%d:%02d %s", h, reminderMinute, ampm)
         } else {
-            // Fall back to local if cloud says disabled but local still has one
             val local = ReminderManager.getReminder(context)
             reminderText = if (local == null) ReminderManager.getReminderText(context) else ReminderManager.getReminderText(context)
         }
@@ -165,7 +211,6 @@ fun SettingsPanel(
         ReminderManager.requestExactAlarmPermission(context)
         ReminderManager.setReminder(context, hour, minute)
         reminderText = ReminderManager.getReminderText(context)
-        // --- SYNC TO CLOUD ---
         onReminderChanged(true, hour, minute)
         Toast.makeText(context, "Reminder set for $reminderText daily", Toast.LENGTH_SHORT).show()
     }
@@ -173,7 +218,6 @@ fun SettingsPanel(
     fun cancelReminder() {
         ReminderManager.cancelReminder(context)
         reminderText = ReminderManager.getReminderText(context)
-        // --- SYNC TO CLOUD ---
         onReminderChanged(false, reminderHour, reminderMinute)
         Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
     }
@@ -356,7 +400,6 @@ fun SettingsPanel(
 
             HorizontalDivider()
 
-            // --- DAILY VERSE (synced) ---
             if (dailyVerseText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text("Daily Verse", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
@@ -405,7 +448,6 @@ fun SettingsPanel(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            // --- APP THEME ---
             Text("App Theme", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -445,7 +487,6 @@ fun SettingsPanel(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(10.dp))
 
-            // --- READING PLAN (Option A - Always Visible) ---
             Text("Reading Plan", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
             Spacer(modifier = Modifier.height(6.dp))
 
