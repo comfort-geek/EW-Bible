@@ -1,8 +1,8 @@
 package com.ewbible.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -84,18 +84,31 @@ private fun VerseRow(
     val isHighlighted = highlight != Color.Transparent
     val clickState by rememberUpdatedState(onVerseClick)
     val longClickState by rememberUpdatedState(onVerseLongClick)
+
     androidx.compose.foundation.layout.Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .then(if (isHighlighted) Modifier.clip(RoundedCornerShape(8.dp)).background(highlight, RoundedCornerShape(8.dp)) else Modifier)
-            .combinedClickable(
-                onClick = { clickState(verse.verse) },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    longClickState(verse.verse)
-                },
-            )
+            // FIX: Real hold-only long press.
+            // combinedClickable fired on scroll / slow tap on low-end phones.
+            // detectTapGestures: onLongPress only fires if finger STAYS down
+            // without moving. Any scroll / swipe cancels it automatically.
+            // onTap and onLongPress are mutually exclusive - tap can never
+            // open the Highlights | Note | Done menu.
+            .pointerInput(verse.verse) {
+                detectTapGestures(
+                    onTap = { clickState(verse.verse) },
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longClickState(verse.verse)
+                    },
+                    // onPress: if user lifts or moves, long-press is cancelled
+                    onPress = {
+                        tryAwaitRelease()
+                    }
+                )
+            }
             .padding(vertical = 8.dp, horizontal = 8.dp),
     ) {
         Text(
