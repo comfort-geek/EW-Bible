@@ -29,13 +29,24 @@ class BibleReminderReceiver : BroadcastReceiver() {
         if (saved == null) return
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "bible_reminder"
+
+        // FIX: New channel ID.
+        // Android will NOT downgrade an old channel from HIGH to DEFAULT
+        // if you reuse the same ID. Old "bible_reminder" was HIGH.
+        // Delete it once, use new ID so DEFAULT actually applies.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { manager.deleteNotificationChannel("bible_reminder") } catch (e: Exception) { }
+        }
+        val channelId = "bible_reminder_v2"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
                 "Bible Reminder",
-                NotificationManager.IMPORTANCE_HIGH
+                // FIX: DEFAULT, NOT HIGH.
+                // HIGH = horizontal heads-up bar at top of screen.
+                // DEFAULT = only in shade / lock screen, like your screenshot.
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Daily Bible reading reminder"
                 enableVibration(true)
@@ -53,17 +64,21 @@ class BibleReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher) // ✅ FIX: was android.R.drawable.ic_dialog_info
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("📖 Time to read the Bible")
             .setContentText("Your daily Bible reading time is now. Open EW Bible.")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // FIX: DEFAULT, NOT HIGH. HIGH = horizontal bar.
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
+            .setOngoing(false) // FIX: no persistent / vertical bar, swipeable
             .setShowWhen(true)
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setVibrate(longArrayOf(0, 500, 200, 500))
             .setContentIntent(pending)
-            .setFullScreenIntent(pending, true) // ✅ FIX: forces it to show even if phone is locked / Doze
+            // FIX: REMOVED setFullScreenIntent(pending, true)
+            // That was forcing the horizontal full-screen / heads-up bar.
+            // Without it, it still shows on lock screen as a normal notification.
             .build()
 
         try {
