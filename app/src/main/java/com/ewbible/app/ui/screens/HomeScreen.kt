@@ -173,7 +173,6 @@ fun HomeScreen(
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
-
         val (verseIndex, offset) = target
         val listIndex = (verseIndex + if (hasSummary) 1 else 0)
             .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
@@ -394,50 +393,63 @@ fun HomeScreen(
         }
     }
 
+    // FIXED: Was 40-param SettingsPanel(...) -> VerifyError on Android 9
+    // Now 2 params: state + actions. Must match new SettingsPanel.kt
     SettingsPanel(
-        visible = settingsOpen, isLoggedIn = state.isLoggedIn, userName = state.userName, userEmail = state.userEmail,
-        lastSyncMillis = state.lastSyncMillis,
-        isOnline = state.isOnline,
-        hasUnsyncedChanges = state.hasUnsyncedChanges,
-        fontSize = state.fontSize, appTheme = state.appTheme, notesCount = state.notes.size,
-        background = background, panel = panel, textColor = textColor, gold = gold,
-        // --- Reading Plan (synced) ---
-        readingPlanId = state.readingPlanId,
-        readingPlanDay = state.readingPlanDay,
-        readingPlanDone = state.readingPlanDone,
-        onSetReadingPlan = { viewModel.setReadingPlan(it) },
-        onMarkReadingDayDone = { viewModel.markReadingDayDone() },
-        onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
-        // --- Daily Verse (synced) --- FIXED: was dailyVerseIsRead / dailyVerseIsFavorite
-        dailyVerseText = state.dailyVerseText,
-        dailyVerseRef = state.dailyVerseRef,
-        dailyVerseIsRead = state.dailyVerseRead,
-        dailyVerseIsFavorite = state.dailyVerseFavorite,
-        onDailyVerseRead = { viewModel.markDailyVerseRead() },
-        onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
-        onOpenDailyVerse = { settingsOpen = false; viewModel.openDailyVerse() },
-        // --- Reminder (synced) ---
-        reminderEnabled = state.reminderEnabled,
-        reminderHour = state.reminderHour,
-        reminderMinute = state.reminderMinute,
-        onReminderChanged = { enabled, hour, minute -> viewModel.setReminder(enabled, hour, minute) },
-        onClose = { settingsOpen = false }, onFontSizeChange = { viewModel.setFontSize(it) }, onAppThemeChange = { viewModel.setAppTheme(it) },
-        onShowNotes = { settingsOpen = false; showAllNotes = true },
-        onOpenAiChat = { settingsOpen = false; viewModel.openAiChat() },
-        onGoogleSignIn = {
-            scope.launch {
-                val result = googleAuth.signInWithGoogle(activity)
-                result.onSuccess { nameAndEmail ->
-                    val parts = nameAndEmail.split("|", limit = 2)
-                    viewModel.onUserSignedIn(parts.getOrNull(0) ?: "User", parts.getOrNull(1) ?: "")
-                }.onFailure { e ->
-                    if (e !is GoogleAuth.UserCancelledException) {
-                        Toast.makeText(context, e.message ?: "Sign-in failed", Toast.LENGTH_SHORT).show()
+        state = SettingsPanelState(
+            visible = settingsOpen,
+            isLoggedIn = state.isLoggedIn,
+            userName = state.userName,
+            userEmail = state.userEmail,
+            lastSyncMillis = state.lastSyncMillis,
+            isOnline = state.isOnline,
+            hasUnsyncedChanges = state.hasUnsyncedChanges,
+            fontSize = state.fontSize,
+            appTheme = state.appTheme,
+            notesCount = state.notes.size,
+            background = background,
+            panel = panel,
+            textColor = textColor,
+            gold = gold,
+            readingPlanId = state.readingPlanId,
+            readingPlanDay = state.readingPlanDay,
+            readingPlanDone = state.readingPlanDone,
+            dailyVerseText = state.dailyVerseText,
+            dailyVerseRef = state.dailyVerseRef,
+            dailyVerseIsRead = state.dailyVerseRead,
+            dailyVerseIsFavorite = state.dailyVerseFavorite,
+            reminderEnabled = state.reminderEnabled,
+            reminderHour = state.reminderHour,
+            reminderMinute = state.reminderMinute,
+        ),
+        actions = SettingsPanelActions(
+            onSetReadingPlan = { viewModel.setReadingPlan(it) },
+            onMarkReadingDayDone = { viewModel.markReadingDayDone() },
+            onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
+            onDailyVerseRead = { viewModel.markDailyVerseRead() },
+            onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
+            onOpenDailyVerse = { settingsOpen = false; viewModel.openDailyVerse() },
+            onReminderChanged = { enabled, hour, minute -> viewModel.setReminder(enabled, hour, minute) },
+            onClose = { settingsOpen = false },
+            onFontSizeChange = { viewModel.setFontSize(it) },
+            onAppThemeChange = { viewModel.setAppTheme(it) },
+            onShowNotes = { settingsOpen = false; showAllNotes = true },
+            onOpenAiChat = { settingsOpen = false; viewModel.openAiChat() },
+            onGoogleSignIn = {
+                scope.launch {
+                    val result = googleAuth.signInWithGoogle(activity)
+                    result.onSuccess { nameAndEmail ->
+                        val parts = nameAndEmail.split("|", limit = 2)
+                        viewModel.onUserSignedIn(parts.getOrNull(0) ?: "User", parts.getOrNull(1) ?: "")
+                    }.onFailure { e ->
+                        if (e !is GoogleAuth.UserCancelledException) {
+                            Toast.makeText(context, e.message ?: "Sign-in failed", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
-            }
-        },
-        onSignOut = { googleAuth.signOut(); viewModel.onUserSignedOut() },
+            },
+            onSignOut = { googleAuth.signOut(); viewModel.onUserSignedOut() },
+        )
     )
 
     if (showAllNotes) {
