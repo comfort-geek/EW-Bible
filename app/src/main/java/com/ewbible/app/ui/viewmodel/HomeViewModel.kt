@@ -70,6 +70,8 @@ data class HomeUiState(
     val readingPlanId: String = "bible_1yr",
     val readingPlanDay: Int = 1,
     val readingPlanDone: Set<Int> = emptySet(),
+    // NEW: Start -> Continue
+    val readingPlanStarted: Boolean = false,
     val dailyVerseDate: String = "",
     val dailyVerseBookId: Int = 1,
     val dailyVerseChapter: Int = 1,
@@ -85,7 +87,8 @@ data class HomeUiState(
 
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
 private data class SummaryState(val summary: SummaryEntity? = null, val loading: Boolean = false)
-private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "", val readingPlanId: String = "bible_1yr", val readingPlanDay: Int = 1, val readingPlanDone: Set<Int> = emptySet())
+// NEW: added readingPlanStarted
+private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "", val readingPlanId: String = "bible_1yr", val readingPlanDay: Int = 1, val readingPlanDone: Set<Int> = emptySet(), val readingPlanStarted: Boolean = false)
 private data class SearchState(val results: List<VerseSearchResult> = emptyList(), val filter: String = "All")
 private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
@@ -165,10 +168,6 @@ class HomeViewModel(
 
     private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
 
-    // FIXED: DELETED dailyVersePoolCache + getDailyVersePool()
-    // It called dao.getDailyVersePoolSpread() = 10,000 rows. That's gone from BibleDao now.
-    // Daily Verse is now 1 row via getVerseCount() + getVerseByOffset().
-
     private val versesFlow: Flow<List<VerseEntity>> = bookChapter
         .flatMapLatest { (bookId, chapter) ->
             val key = "$bookId-$chapter"
@@ -209,6 +208,8 @@ class HomeViewModel(
         .combine(prefs.readingPlanId) { s, id -> s.copy(readingPlanId = id) }
         .combine(prefs.readingPlanDay) { s, day -> s.copy(readingPlanDay = day) }
         .combine(prefs.readingPlanDone) { s, done -> s.copy(readingPlanDone = done) }
+        // NEW: collect started flag
+        .combine(prefs.readingPlanStarted) { s, started -> s.copy(readingPlanStarted = started) }
         .distinctUntilChanged()
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
@@ -262,6 +263,8 @@ class HomeViewModel(
             isOnline = acc.sync.isOnline, hasUnsyncedChanges = acc.sync.hasUnsynced,
             pendingScroll = acc.pendScroll, pendingScrollNonce = acc.pendNonce,
             readingPlanId = acc.prefsS.readingPlanId, readingPlanDay = acc.prefsS.readingPlanDay, readingPlanDone = acc.prefsS.readingPlanDone,
+            // NEW
+            readingPlanStarted = acc.prefsS.readingPlanStarted,
             dailyVerseDate = acc.dailyVerse.date, dailyVerseBookId = acc.dailyVerse.bookId,
             dailyVerseChapter = acc.dailyVerse.chapter, dailyVerseVerse = acc.dailyVerse.verse,
             dailyVerseText = acc.dailyVerse.text, dailyVerseRef = acc.dailyVerse.ref,
@@ -379,6 +382,14 @@ class HomeViewModel(
         }
     }
 
+    // NEW: Called when Start is tapped first time -> button becomes Continue
+    fun markReadingPlanStarted() {
+        if (uiState.value.readingPlanStarted) return
+        viewModelScope.launch {
+            runCatching { prefs.saveReadingPlanStarted(true) }
+        }
+    }
+
     fun openReadingPlanDay() {
         val cur = uiState.value
         val plan = getAllPlans().firstOrNull { it.id == cur.readingPlanId } ?: getAllPlans().first()
@@ -392,7 +403,6 @@ class HomeViewModel(
         val today = todayDateString()
         if (dailyVerseState.value.date == today && dailyVerseState.value.text.isNotBlank()) return
         viewModelScope.launch {
-            // 1. Try cloud first if logged in
             if (isLoggedInNow()) {
                 val cloud = runCatching { syncManager?.getDailyVerse(today) }.getOrNull()?.getOrNull()
                 if (cloud != null && cloud.text.isNotBlank()) {
@@ -400,7 +410,6 @@ class HomeViewModel(
                     return@launch
                 }
             }
-            // 2. Local deterministic pick - 1 row only, no 10,000 pool
             val item = runCatching {
                 withContext(Dispatchers.IO) {
                     val total = dao.getVerseCount().coerceAtLeast(1)
@@ -421,7 +430,6 @@ class HomeViewModel(
                 }
                 return@launch
             }
-            // 3. Fallback: random if offset fails (should never happen)
             val fallback = runCatching { withContext(Dispatchers.IO) { dao.getRandomVerse() } }.getOrNull()
             if (fallback != null) {
                 val ref = "${fallback.bookName} ${fallback.chapter}:${fallback.verse}"
