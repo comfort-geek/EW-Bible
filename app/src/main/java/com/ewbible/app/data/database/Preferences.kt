@@ -25,10 +25,6 @@ class AppPreferences(context: Context) {
     private val appContext = context.applicationContext
 
     companion object {
-        // FIX 1: Mutex in companion = shared across ALL instances.
-        // Old: private val in class = one Mutex per instance.
-        // HomeScreen creates one AppPreferences, ViewModel gets another,
-        // so they never actually locked each other out.
         private val writeMutex = Mutex()
 
         val LAST_MODE = stringPreferencesKey("last_mode")
@@ -42,13 +38,7 @@ class AppPreferences(context: Context) {
         val USER_EMAIL = stringPreferencesKey("user_email")
         val LAST_SCROLL_INDEX = intPreferencesKey("last_scroll_index")
         val LAST_SCROLL_OFFSET = intPreferencesKey("last_scroll_offset")
-        val DAILY_VERSE_DATE = stringPreferencesKey("daily_verse_date")
-        val DAILY_VERSE_BOOK_ID = intPreferencesKey("daily_verse_book_id")
-        val DAILY_VERSE_CHAPTER = intPreferencesKey("daily_verse_chapter")
-        val DAILY_VERSE_NUMBER = intPreferencesKey("daily_verse_number")
 
-        // FIX: One font range everywhere. Old: prefs used 12..28, UI used 12..20,
-        // so 24 stored -> UI clamped to 20 -> next launch still 24.
         const val MIN_FONT_SIZE = 12f
         const val MAX_FONT_SIZE = 20f
         const val DEFAULT_FONT_SIZE = 16f
@@ -64,9 +54,6 @@ class AppPreferences(context: Context) {
     val lastChapter: Flow<Int> = data.map { it[LAST_CHAPTER] ?: 1 }
     val lastVerse: Flow<Int> = data.map { it[LAST_VERSE] ?: 1 }
     val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
-    // FIX: Coerce on READ, not just on write. Old installs already have
-    // 24 / 28 stored, so the Flow must clamp them or consumers that
-    // don't re-coerce get 24.
     val fontSize: Flow<Float> = data.map {
         (it[FONT_SIZE] ?: DEFAULT_FONT_SIZE).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
@@ -74,16 +61,7 @@ class AppPreferences(context: Context) {
     val userEmail: Flow<String> = data.map { it[USER_EMAIL] ?: "" }
     val lastScrollIndex: Flow<Int> = data.map { it[LAST_SCROLL_INDEX] ?: 0 }
     val lastScrollOffset: Flow<Int> = data.map { it[LAST_SCROLL_OFFSET] ?: 0 }
-    val dailyVerseDate: Flow<String> = data.map { it[DAILY_VERSE_DATE] ?: "" }
 
-    val dailyVerseReference: Flow<DailyVerseReference?> = data.map { preferences ->
-        val bookId = preferences[DAILY_VERSE_BOOK_ID]
-        val chapter = preferences[DAILY_VERSE_CHAPTER]
-        val verse = preferences[DAILY_VERSE_NUMBER]
-        if (bookId != null && chapter != null && verse != null) DailyVerseReference(bookId, chapter, verse) else null
-    }
-
-    // One canonical writer. Everything else delegates to it.
     suspend fun saveReadingPosition(
         bookId: Int? = null,
         book: String? = null,
@@ -96,13 +74,6 @@ class AppPreferences(context: Context) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 if (mode != null) prefs[LAST_MODE] = mode
-                // FIX 2: Keep LAST_BOOK_ID and LAST_BOOK in sync.
-                // Old: bookId-only writes left LAST_BOOK stale, book-only
-                // writes left LAST_BOOK_ID stale -> restore opened wrong book.
-                // Now: pass either one, both keys are updated.
-                // FIX: If BOTH are passed and disagree, bookId wins as the
-                // canonical key and the name is derived from it, so a
-                // mismatched pair can never be written again.
                 val resolvedId = bookId
                     ?: book?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
                 val resolvedBook = resolvedId?.let { runCatching { BookCatalog.name(it) }.getOrNull() }
@@ -138,7 +109,6 @@ class AppPreferences(context: Context) {
         return reading.scrollIndex to reading.scrollOffset
     }
 
-    // Single read for restore, so book/chapter/scroll can't straddle a write.
     suspend fun getLastReading(): LastReading {
         val prefs = data.first()
         val storedId = prefs[LAST_BOOK_ID]
@@ -147,11 +117,6 @@ class AppPreferences(context: Context) {
             ?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
             ?.takeIf { it in 1..66 }
 
-        // FIX: Legacy reconciliation. Old builds left LAST_BOOK and
-        // LAST_BOOK_ID out of sync (e.g. LAST_BOOK = "Exodus" but
-        // LAST_BOOK_ID = 1). Trust LAST_BOOK, it was what the UI
-        // actually displayed, and rewrite LAST_BOOK_ID so the next
-        // restore is already correct.
         var bookId = storedId?.takeIf { it in 1..66 } ?: bookIdFromName ?: 1
         if (storedId != null && bookIdFromName != null && storedId != bookIdFromName) {
             bookId = bookIdFromName
@@ -166,9 +131,6 @@ class AppPreferences(context: Context) {
             }
         }
 
-        // FIX: Validate chapter on read. If the stored book changed but the
-        // stored chapter didn't (e.g. book = Jude, chapter = 50), clamp it
-        // instead of restoring a chapter that doesn't exist.
         val maxChapter = runCatching { BookCatalog.chapters(bookId) }.getOrDefault(1).coerceAtLeast(1)
         val chapter = (prefs[LAST_CHAPTER] ?: 1).coerceIn(1, maxChapter)
 
@@ -215,19 +177,7 @@ class AppPreferences(context: Context) {
         saveReadingPosition(scrollIndex = index, scrollOffset = offset)
     }
 
-    // Alias for HomeScreen
     suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
-
-    suspend fun saveDailyVerse(date: String, reference: DailyVerseReference) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[DAILY_VERSE_DATE] = date
-                prefs[DAILY_VERSE_BOOK_ID] = reference.bookId
-                prefs[DAILY_VERSE_CHAPTER] = reference.chapter
-                prefs[DAILY_VERSE_NUMBER] = reference.verse
-            }
-        }
-    }
 
     suspend fun clearUser() {
         writeMutex.withLock {
@@ -238,8 +188,6 @@ class AppPreferences(context: Context) {
         }
     }
 }
-
-data class DailyVerseReference(val bookId: Int, val chapter: Int, val verse: Int)
 
 data class LastReading(
     val bookId: Int,
