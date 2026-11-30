@@ -102,11 +102,14 @@ class HomeViewModel(
     private var lastCommentaryKey = ""
     private var restoreCompletedAt = 0L
 
-    // FIX: One sync at a time. Old: init + setOnline() + onUserSignedIn()
-    // could each launch syncFromCloud(), two concurrent syncs writing
-    // the same notes/highlights. Mutex serialises them, Job dedupes launches.
+    // One sync at a time. Mutex serialises, Job dedupes launches.
     private val syncMutex = Mutex()
     private var syncJob: Job? = null
+    // FIX: launchSync() used to return early if a sync was active, so a
+    // sign-in / reconnect during the init sync was silently dropped.
+    // Now it sets a flag, and the running job loops once more after finishing.
+    private var syncPending = false
+    private val syncPendingLock = Any()
 
     private var pendingUploads = 0
     private val pendingLock = Any()
@@ -197,7 +200,7 @@ class HomeViewModel(
     private val currentBookIdValue: Int get() = bookChapter.value.first
     private val currentChapterValue: Int get() = bookChapter.value.second
 
-    // FIX: Single entry point for ALL scroll targets. HomeScreen only scrolls
+    // Single entry point for ALL scroll targets. HomeScreen only scrolls
     // when pendingScrollNonce changes, so local restore, cloud progress, and
     // navigation must ALL go through here. Nothing sets pendingScroll directly.
     private fun requestScroll(index: Int, offset: Int) {
@@ -238,8 +241,21 @@ class HomeViewModel(
     }
 
     private fun launchSync() {
-        if (syncJob?.isActive == true) return
-        syncJob = viewModelScope.launch { syncFromCloud() }
+        synchronized(syncPendingLock) {
+            if (syncJob?.isActive == true) {
+                syncPending = true
+                return
+            }
+        }
+        syncJob = viewModelScope.launch {
+            do {
+                synchronized(syncPendingLock) { syncPending = false }
+                syncFromCloud()
+                // Loop only if a second sync was requested while this one ran.
+                // syncFromCloud() itself is still Mutex-guarded, so two callers
+                // can never run concurrently — the second just waits its turn.
+            } while (synchronized(syncPendingLock) { syncPending })
+        }
     }
 
     fun setOnline(isOnline: Boolean) {
@@ -307,11 +323,9 @@ class HomeViewModel(
 
     private suspend fun syncFromCloud() {
         val sm = syncManager ?: return
-        // Mutex: if setOnline() / onUserSignedIn() fires while init sync is
-        // still in flight, the second caller waits instead of running concurrently.
         syncMutex.withLock {
             if (cloudSyncDone) return
-            // FIX: Measure freshness at SYNC START, not after network returns.
+            // Measure freshness at SYNC START, not after network returns.
             // Old: checked after getNotes/getProgress returned, so a 6s network
             // made isFreshLaunch false and dropped cloud progress on a real
             // fresh launch. Now: if sync started before restore finished,
@@ -369,7 +383,7 @@ class HomeViewModel(
         if (bookChapter.value != next) {
             bookChapter.value = next
             scrollRestoreKey.value += 1
-            // FIX: Navigation scrolls to top via pendingScroll. HomeScreen
+            // Navigation scrolls to top via pendingScroll. HomeScreen
             // deleted its scrollToItem(0) race, so this is the ONLY path.
             // Must be inside the changed-check, or same-chapter taps
             // would yank the user back to top for no reason.
@@ -403,7 +417,7 @@ class HomeViewModel(
         saveReadingProgress(resetScroll = true)
     }
     fun selectVerse(verse: Int?) {
-        // FIX: No note load here. Old: selectVerse() and showNoteDialog()
+        // No note load here. Old: selectVerse() and showNoteDialog()
         // both wrote dialogState.noteText async, last-writer-wins race.
         // showNoteDialog() is now the sole owner of noteText.
         selectedVerse.value = verse
@@ -463,7 +477,7 @@ class HomeViewModel(
             val last = runCatching { prefs.getLastReading() }.getOrNull()
             if (last != null && last.bookId in 1..66) {
                 bookChapter.value = last.bookId to last.chapter.coerceIn(1, BookCatalog.chapters(last.bookId))
-                // FIX: Local restore MUST publish pendingScroll. HomeScreen
+                // Local restore MUST publish pendingScroll. HomeScreen
                 // no longer reads prefs itself, so without this the user
                 // always lands at top on every launch. Must be BEFORE
                 // isReadingRestored = true, or the HomeScreen effect can
