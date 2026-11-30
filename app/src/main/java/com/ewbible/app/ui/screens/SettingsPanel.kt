@@ -43,7 +43,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -81,7 +80,7 @@ fun SettingsPanel(
     isOnline: Boolean = true,
     hasUnsyncedChanges: Boolean = false,
     fontSize: Float,
-    darkMode: Boolean,
+    appTheme: String,
     notesCount: Int,
     background: Color,
     panel: Color,
@@ -89,7 +88,7 @@ fun SettingsPanel(
     gold: Color,
     onClose: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
-    onDarkModeChange: (Boolean) -> Unit,
+    onAppThemeChange: (String) -> Unit,
     onShowNotes: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -323,15 +322,42 @@ fun SettingsPanel(
                     .fillMaxWidth()
                     .height(24.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
+            // --- APP THEME ---
+            Text("App Theme", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
+            Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Dark Mode", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
-                Switch(checked = darkMode, onCheckedChange = onDarkModeChange)
+                listOf(
+                    "light" to "Light",
+                    "sepia" to "Sepia",
+                    "dark" to "Dark",
+                    "midnight" to "Midnight"
+                ).forEach { (value, label) ->
+                    val selected = appTheme == value
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .background(
+                                if (selected) gold else panel,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable { onAppThemeChange(value) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) Color.White else textColor,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
