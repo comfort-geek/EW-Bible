@@ -44,38 +44,11 @@ interface BibleDao {
     """)
     suspend fun getRandomVerse(): VerseSearchResult?
 
-    // --- DAILY VERSE POOL: 10000 ---
-    // 10,000 verses straight from DB - no hardcoded Triple list, no invalid verse
-    // ORDER BY book_id, chapter, verse = Genesis -> Revelation
-
-    @Query("""
-        SELECT v.book_id AS bookId,
-               b.name AS bookName,
-               v.chapter,
-               v.verse,
-               v.text
-        FROM verses v
-        INNER JOIN books b ON b.id = v.book_id
-        ORDER BY v.book_id, v.chapter, v.verse
-        LIMIT 10000
-    """)
-    suspend fun getDailyVersePool(): List<VerseSearchResult>
-
-    // Spread 10,000 across whole Bible (31,102 verses) - better for Daily Verse
-    // Picks every ~3rd verse: Gen 1:1, Gen 1:4, Gen 1:7... so you get OT + NT
-    @Query("""
-        SELECT v.book_id AS bookId,
-               b.name AS bookName,
-               v.chapter,
-               v.verse,
-               v.text
-        FROM verses v
-        INNER JOIN books b ON b.id = v.book_id
-        WHERE (v.rowid % 3) = 0
-        ORDER BY v.book_id, v.chapter, v.verse
-        LIMIT 10000
-    """)
-    suspend fun getDailyVersePoolSpread(): List<VerseSearchResult>
+    // --- DAILY VERSE: 1 ROW ONLY ---
+    // DELETED: getDailyVersePool() + getDailyVersePoolSpread()
+    // They loaded 10,000 rows to pick 1 verse = 4s jank on TECNO Android 9.
+    // Now: getVerseCount() + getVerseByOffset() = 1 row, same result.
+    // daysSinceEpoch % total = different verse every day, no repeat for 85 years.
 
     @Query("SELECT COUNT(*) FROM verses")
     suspend fun getVerseCount(): Int
