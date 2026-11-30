@@ -141,6 +141,11 @@ fun HomeScreen(
     var linkedVerseChapter by remember { mutableStateOf(1) }
     var linkedVerseNum by remember { mutableStateOf(1) }
     var linkedVerseEnd by remember { mutableStateOf(1) }
+    // FIX 3: Verse-specific navigation target (Search / Notes / "Open in Bible").
+    // Old: openBook() always scrolled to top, selectVerse() only highlighted.
+    // This holds the verse until the new chapter's verses arrive AND the
+    // ViewModel's pendingScroll (0 to 0) has been consumed, then scrolls to it.
+    var pendingVerseScroll by remember { mutableStateOf<Int?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
 
@@ -164,6 +169,9 @@ fun HomeScreen(
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
     val hasSummaryState by rememberUpdatedState(state.summary != null)
+    // FIX 2: Snapshot the summary flag as a plain value so it can be an effect key.
+    // Old: effect keys missed summary arrival, so scroll landed off by one.
+    val hasSummary = state.summary != null
 
     // FIX: One scroll effect for ALL scroll targets: local restore, cloud
     // progress, and explicit navigation (pendingScroll = 0 to 0).
@@ -174,7 +182,10 @@ fun HomeScreen(
     // verses for THAT chapter have arrived, then scrolls once, then consumes.
     // Keys include verses.size so a nonce that fires before verses load
     // re-runs when verses arrive, instead of scrolling an empty/wrong list.
-    LaunchedEffect(state.pendingScrollNonce, state.verses.size, state.isReadingRestored) {
+    // FIX 2: Keys also include hasSummary, so if the summary arrives after
+    // the verses, the effect re-runs with the correct +1 offset instead of
+    // scrolling off by one and consuming the scroll.
+    LaunchedEffect(state.pendingScrollNonce, state.verses.size, state.isReadingRestored, hasSummary) {
         val target = state.pendingScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
@@ -182,11 +193,27 @@ fun HomeScreen(
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
         val (verseIndex, offset) = target
-        val hasSummary = hasSummaryState
         val listIndex = (verseIndex + if (hasSummary) 1 else 0)
             .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
         runCatching { listState.scrollToItem(listIndex, offset) }
         viewModel.consumePendingScroll()
+    }
+
+    // FIX 3: Verse-specific scroll. Waits for the ViewModel's top-scroll to
+    // be consumed first, so the verse scroll wins instead of racing it.
+    // The pendingVerseScroll value is the 1-based verse number.
+    LaunchedEffect(pendingVerseScroll, state.verses.size, state.pendingScroll, state.isReadingRestored, hasSummary) {
+        val verseNum = pendingVerseScroll ?: return@LaunchedEffect
+        if (!state.isReadingRestored) return@LaunchedEffect
+        if (state.pendingScroll != null) return@LaunchedEffect
+        if (state.verses.isEmpty()) return@LaunchedEffect
+        val first = state.verses.first()
+        if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
+        val verseIndex = state.verses.indexOfFirst { it.verse == verseNum }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        val listIndex = (verseIndex + if (hasSummary) 1 else 0)
+            .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
+        runCatching { listState.scrollToItem(listIndex, 0) }
+        pendingVerseScroll = null
     }
 
     // Scroll persistence: track latest BEFORE debounce, flush on exit.
@@ -231,8 +258,15 @@ fun HomeScreen(
             scope.launch { drawerStateRef.close() }
         }
     }
-    fun openBook(bookId: Int, chapter: Int) = openBookStable(bookId, chapter)
-    fun openBook(bookName: String, chapter: Int) { openBook(BookCatalog.id(bookName), chapter) }
+    // FIX 3: scrollToVerse = null means "top of chapter" (drawer / chapter nav).
+    // scrollToVerse = N means "land on verse N" (Search / Notes / linked verse).
+    fun openBook(bookId: Int, chapter: Int, scrollToVerse: Int? = null) {
+        pendingVerseScroll = scrollToVerse
+        openBookStable(bookId, chapter)
+    }
+    fun openBook(bookName: String, chapter: Int, scrollToVerse: Int? = null) {
+        openBook(BookCatalog.id(bookName), chapter, scrollToVerse)
+    }
 
     if (!state.isReadingRestored) {
         Box(modifier = Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
@@ -313,7 +347,8 @@ fun HomeScreen(
                             textColor = textColor, gold = gold, fontSize = state.fontSize,
                             onQueryChange = { searchQuery = it; viewModel.searchVerses(it) },
                             onFilterChange = { viewModel.setSearchFilter(it) },
-                            onOpenVerse = { book, chapter, verse -> openBook(book, chapter); viewModel.selectTab("Bible"); viewModel.selectVerse(verse) }
+                            // FIX 3: Pass the verse so we land on it, not the top.
+                            onOpenVerse = { book, chapter, verse -> openBook(book, chapter, scrollToVerse = verse); viewModel.selectTab("Bible"); viewModel.selectVerse(verse) }
                         )
                     }
                 }
@@ -321,7 +356,7 @@ fun HomeScreen(
             if (state.selectedVerse != null && state.selectedTab == "Bible") {
                 Row(modifier = Modifier.fillMaxWidth().background(panel).padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { showHighlightPicker = true }) { Text("Highlight", color = gold) }
-                    TextButton(onClick = { viewModel.showNoteDialog() }) { Text("Note", color = gold) }
+                    TextButton(onClick = { viewModel.showNoteDialog() }) { Text("Note", color = textColor) }
                     TextButton(onClick = { viewModel.clearSelection() }) { Text("Done", color = textColor) }
                 }
             }
@@ -357,7 +392,8 @@ fun HomeScreen(
                     Text(text = state.linkedVerseText.ifBlank { "Loading..." }, color = textColor, fontSize = effectiveFontSize.sp, lineHeight = (effectiveFontSize + 8).sp)
                 }
                 Button(
-                    onClick = { showLinkedVerseSheet = false; openBook(linkedVerseBook, linkedVerseChapter); viewModel.selectTab("Bible"); viewModel.selectVerse(linkedVerseNum) },
+                    // FIX 3: Land on the linked verse, not the top.
+                    onClick = { showLinkedVerseSheet = false; openBook(linkedVerseBook, linkedVerseChapter, scrollToVerse = linkedVerseNum); viewModel.selectTab("Bible"); viewModel.selectVerse(linkedVerseNum) },
                     colors = ButtonDefaults.buttonColors(containerColor = gold),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) {
@@ -412,7 +448,8 @@ fun HomeScreen(
                                 note = note,
                                 gold = gold,
                                 textColor = textColor,
-                                onClick = { showAllNotes = false; openBook(it.bookId, it.chapter); viewModel.selectVerse(it.verse) }
+                                // FIX 3: Land on the noted verse, not the top.
+                                onClick = { showAllNotes = false; openBook(it.bookId, it.chapter, scrollToVerse = it.verse); viewModel.selectVerse(it.verse) }
                             )
                         }
                     }
@@ -423,9 +460,10 @@ fun HomeScreen(
     }
 
     if (state.showNoteDialog) {
-        // Seed noteText ONCE per verse. Key on verse only, so later DAO
-        // updates don't wipe what the user typed.
-        var noteText by remember(state.selectedVerse) { mutableStateOf(state.currentNoteText) }
+        // FIX 1: Seed noteText ONCE per full ref. Key on book + chapter + verse.
+        // Old: key on verse only, so Genesis 1:1's text seeded John 1:1.
+        // Later DAO updates still don't wipe what the user typed.
+        var noteText by remember(currentBookId to state.selectedChapter to state.selectedVerse) { mutableStateOf(state.currentNoteText) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissNoteDialog() }, containerColor = background,
             title = { Text("Note", color = textColor) },
