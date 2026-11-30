@@ -90,12 +90,6 @@ private fun VerseRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .then(if (isHighlighted) Modifier.clip(RoundedCornerShape(8.dp)).background(highlight, RoundedCornerShape(8.dp)) else Modifier)
-            // FIX: Real hold-only long press.
-            // combinedClickable fired on scroll / slow tap on low-end phones.
-            // detectTapGestures: onLongPress only fires if finger STAYS down
-            // without moving. Any scroll / swipe cancels it automatically.
-            // onTap and onLongPress are mutually exclusive - tap can never
-            // open the Highlights | Note | Done menu.
             .pointerInput(verse.verse) {
                 detectTapGestures(
                     onTap = { clickState(verse.verse) },
@@ -103,7 +97,6 @@ private fun VerseRow(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         longClickState(verse.verse)
                     },
-                    // onPress: if user lifts or moves, long-press is cancelled
                     onPress = {
                         tryAwaitRelease()
                     }
@@ -193,28 +186,27 @@ fun BibleContent(
     val maxChapter = remember(safeBookId) { BookCatalog.chapters(safeBookId) }
     val safeChapter = selectedChapter.coerceIn(1, maxChapter)
 
-    // FIX: No last* buffering. Show exactly what ViewModel gives us.
-    // ViewModel now guards with == check + distinctUntilChanged,
-    // so we don't get a fake empty / old list on every recompose.
     val firstVerse = versesList.firstOrNull()
     val versesAreForThisChapter = firstVerse != null &&
         firstVerse.bookId == safeBookId && firstVerse.chapter == safeChapter
 
-    // If verses are for wrong chapter (during switch), show empty - don't show stale chapter.
-    // This is 1 frame max, because ViewModel emits new verses + book/chapter together.
+    // FIX: Don't show empty list during switch - that is the flash.
+    // Show skeletons instead, so LazyColumn height / scroll stays stable.
     val versesToShow = if (versesAreForThisChapter) versesList else emptyList()
+    val isVersesLoading = versesToShow.isEmpty()
+
     val summaryToShow = if (summary != null && summary.bookId == safeBookId && summary.chapter == safeChapter) summary else null
-    // Keep summary visible even while summaryLoading=true for next chapter,
-    // otherwise card pops in/out and LazyColumn height jumps = flash.
-    // summaryToShow is already null if it's for old chapter, so this is safe.
+
+    // FIX: Summary + Bible are ONE list, so summary must reserve space.
+    // If summary is loading, show a skeleton card in the EXACT same slot.
+    // When real summary arrives, it replaces skeleton at same position = no push-down, no jump.
     val showSummary = summaryToShow != null
+    val showSummarySkeleton = !showSummary && summaryLoading
 
     val displayBookName = remember(safeBookId) {
         runCatching { BookCatalog.allDisplayNames()[safeBookId - 1] }.getOrDefault("Book $safeBookId")
     }
 
-    // FIX: No BoxWithConstraints - it re-measured on every scroll/frame.
-    // Fixed padding, no re-measure = no scroll flicker.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -243,41 +235,65 @@ fun BibleContent(
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = 720.dp)
             ) {
-                // FIX: Use passed listState. HomeScreen owns scrollToItem.
-                // No LaunchedEffect scroll here, no fresh state, no double jump.
-                // key() on LazyColumn forces item identity reset on chapter change,
-                // but keeps the SAME listState object so HomeScreen restore still works.
-                androidx.compose.runtime.key(safeBookId, safeChapter) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
-                    ) {
-                        // Summary is INSIDE LazyColumn on purpose:
-                        // Summary on top, Bible below it, scroll past summary to verses.
-                        // Do NOT move it outside - it would stay pinned and Bible
-                        // would only be a tiny sliver at the bottom.
-                        if (showSummary) {
-                            item(key = "summary-$safeBookId-$safeChapter", contentType = "summary") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = panel),
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
-                                    }
+                // FIX: NO key(safeBookId, safeChapter) wrapper.
+                // That was destroying LazyColumn on every chapter change
+                // while HomeScreen was also calling scrollToItem() = double jump.
+                // Item keys below already handle chapter change correctly.
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
+                ) {
+                    // --- Summary slot: ALWAYS same position, never pops in ---
+                    if (showSummary) {
+                        item(key = "summary-$safeBookId-$safeChapter", contentType = "summary") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                colors = CardDefaults.cardColors(containerColor = panel),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text("Application", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(summaryToShow.application ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
                                 }
                             }
                         }
+                    } else if (showSummarySkeleton) {
+                        // Same slot, same card, fixed height = verses below don't move
+                        item(key = "summary-skeleton-$safeBookId-$safeChapter", contentType = "summary") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().height(210.dp).padding(bottom = 12.dp),
+                                colors = CardDefaults.cardColors(containerColor = panel),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Box(modifier = Modifier.width(80.dp).height(14.dp).background(textColor.copy(alpha = 0.15f), RoundedCornerShape(4.dp)))
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Box(modifier = Modifier.fillMaxWidth().height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Box(modifier = Modifier.fillMaxWidth(0.85f).height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Box(modifier = Modifier.fillMaxWidth(0.7f).height(14.dp).background(textColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp)))
+                                }
+                            }
+                        }
+                    }
+                    // If summaryLoading == false and summary == null, no summary item at all.
+                    // That is final state - no later insertion, so no jump.
 
+                    if (isVersesLoading) {
+                        // Verse skeletons: keep list tall, no empty -> pop flash
+                        items(count = 8, key = { "verse-skeleton-$safeBookId-$safeChapter-$it" }, contentType = { "verse" }) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                Box(modifier = Modifier.fillMaxWidth().height(44.dp).background(textColor.copy(alpha = 0.08f), RoundedCornerShape(8.dp)))
+                            }
+                        }
+                    } else {
                         items(
                             items = versesToShow,
                             key = { "$safeBookId-$safeChapter-${it.verse}" },
