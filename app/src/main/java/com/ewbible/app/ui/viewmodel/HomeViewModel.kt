@@ -70,6 +70,24 @@ private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
 private data class SyncState(val lastSync: Long? = null, val isOnline: Boolean = true, val hasUnsynced: Boolean = false)
 
+// FIX: Split the 19-way combine. The 19-way combine() doesn't resolve in
+// this coroutines version — compiler falls back to combine(vararg) which
+// takes a single Array<Any?> lambda, so every lambda param becomes
+// "Cannot infer type" and the whole block cascades. Two 10-way combines
+// resolve cleanly.
+private data class UiPart1(
+    val verses: List<VerseEntity>,
+    val highlights: Map<Int, Color>,
+    val notes: List<NoteEntity>,
+    val bc: Pair<Int, Int>,
+    val verse: Int?,
+    val tab: String,
+    val summary: SummaryState,
+    val counts: Map<Int, Int>,
+    val search: SearchState,
+    val daily: String,
+)
+
 @OptIn(FlowPreview::class)
 class HomeViewModel(
     private val dao: BibleDao,
@@ -161,24 +179,29 @@ class HomeViewModel(
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
 
-    val uiState: StateFlow<HomeUiState> = combine(
+    private val uiPart1Flow: Flow<UiPart1> = combine(
         versesFlow, highlightsFlow, notesFlow, bookChapter, selectedVerse, selectedTab,
-        summaryStateInternal, chapterCounts, searchFlow, dailyVerse, scrollRestoreKey,
-        linkedState, dialogState, isReadingRestored, prefsFlow, commentaryState, syncState,
-        pendingScroll, pendingScrollNonce
-    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily, scrollKey, linked, dialog, restored, prefsS, comm, sync, pendScroll, pendNonce ->
-        val (bookId, chapter) = bc
+        summaryStateInternal, chapterCounts, searchFlow, dailyVerse
+    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily ->
+        UiPart1(verses, highlights, notes, bc, verse, tab, summary, counts, search, daily)
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        uiPart1Flow, scrollRestoreKey, linkedState, dialogState, isReadingRestored,
+        prefsFlow, commentaryState, syncState, pendingScroll, pendingScrollNonce
+    ) { part1, scrollKey, linked, dialog, restored, prefsS, comm, sync, pendScroll, pendNonce ->
+        val (bookId, chapter) = part1.bc
         HomeUiState(
             books = allBooks,
-            verses = verses, highlights = highlights, notes = notes,
-            summary = summary.summary, summaryLoading = summary.loading,
-            summaryText = summary.summary?.summary ?: "", summaryWhatHappened = summary.summary?.whatHappened ?: "",
-            summaryApplication = summary.summary?.application ?: "",
+            verses = part1.verses, highlights = part1.highlights, notes = part1.notes,
+            summary = part1.summary.summary, summaryLoading = part1.summary.loading,
+            summaryText = part1.summary.summary?.summary ?: "", summaryWhatHappened = part1.summary.summary?.whatHappened ?: "",
+            summaryApplication = part1.summary.summary?.application ?: "",
             commentaryHtml = comm.html, commentaryBookId = comm.bookId, commentaryChapter = comm.chapter, commentaryError = comm.error,
-            linkedVerseText = linked.text, linkedVerseRef = linked.ref, chapterCounts = counts,
-            searchResults = search.results, searchFilter = search.filter, dailyVerse = daily,
+            linkedVerseText = linked.text, linkedVerseRef = linked.ref, chapterCounts = part1.counts,
+            searchResults = part1.search.results, searchFilter = part1.search.filter, dailyVerse = part1.daily,
             currentBookId = bookId, currentBook = BookCatalog.name(bookId), selectedBook = BookCatalog.name(bookId),
-            selectedChapter = chapter, selectedVerse = verse, selectedTab = tab,
+            selectedChapter = chapter, selectedVerse = part1.verse, selectedTab = part1.tab,
             darkMode = prefsS.darkMode, fontSize = prefsS.fontSize,
             isLoggedIn = prefsS.userName != "Guest" && prefsS.userEmail.isNotBlank(),
             userName = prefsS.userName, userEmail = prefsS.userEmail, scrollRestoreKey = scrollKey,
