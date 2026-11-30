@@ -77,8 +77,6 @@ import com.ewbible.app.data.reminder.ReminderManager
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
-// FIX: Was 40 params in one @Composable -> VerifyError on Android 9 (TECNO)
-// Now: 2 plain data classes, no value-class mangling, no giant method
 data class SettingsPanelState(
     val visible: Boolean,
     val isLoggedIn: Boolean,
@@ -97,6 +95,8 @@ data class SettingsPanelState(
     val readingPlanId: String = "bible_1yr",
     val readingPlanDay: Int = 1,
     val readingPlanDone: Set<Int> = emptySet(),
+    // NEW: true after first tap on Start, survives app restart
+    val readingPlanStarted: Boolean = false,
     val dailyVerseText: String = "",
     val dailyVerseRef: String = "",
     val dailyVerseIsRead: Boolean = false,
@@ -110,6 +110,8 @@ data class SettingsPanelActions(
     val onSetReadingPlan: (String) -> Unit = {},
     val onMarkReadingDayDone: () -> Unit = {},
     val onOpenReadingPlanDay: () -> Unit = {},
+    // NEW: called when Start is tapped first time, to save "started"
+    val onReadingPlanStarted: () -> Unit = {},
     val onDailyVerseRead: () -> Unit = {},
     val onDailyVerseFavorite: () -> Unit = {},
     val onOpenDailyVerse: () -> Unit = {},
@@ -146,6 +148,7 @@ fun SettingsPanel(
     val readingPlanId = state.readingPlanId
     val readingPlanDay = state.readingPlanDay
     val readingPlanDone = state.readingPlanDone
+    val readingPlanStarted = state.readingPlanStarted
     val dailyVerseText = state.dailyVerseText
     val dailyVerseRef = state.dailyVerseRef
     val dailyVerseIsRead = state.dailyVerseIsRead
@@ -157,6 +160,7 @@ fun SettingsPanel(
     val onSetReadingPlan = actions.onSetReadingPlan
     val onMarkReadingDayDone = actions.onMarkReadingDayDone
     val onOpenReadingPlanDay = actions.onOpenReadingPlanDay
+    val onReadingPlanStarted = actions.onReadingPlanStarted
     val onDailyVerseRead = actions.onDailyVerseRead
     val onDailyVerseFavorite = actions.onDailyVerseFavorite
     val onOpenDailyVerse = actions.onOpenDailyVerse
@@ -168,6 +172,8 @@ fun SettingsPanel(
     val onGoogleSignIn = actions.onGoogleSignIn
     val onSignOut = actions.onSignOut
     val onOpenAiChat = actions.onOpenAiChat
+
+    val progressBlue = Color(0xFF6750A4)
 
     var sliderValue by remember(fontSize) { mutableFloatStateOf(fontSize.coerceIn(12f, 20f)) }
     var showLogs by remember { mutableStateOf(false) }
@@ -265,9 +271,7 @@ fun SettingsPanel(
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
             title = { Text("Set Bible Reading Reminder", color = textColor) },
-            text = {
-                TimePicker(state = timePickerState)
-            },
+            text = { TimePicker(state = timePickerState) },
             confirmButton = {
                 TextButton(onClick = {
                     val hour = timePickerState.hour
@@ -317,8 +321,6 @@ fun SettingsPanel(
                     indication = null
                 ) {}
                 .verticalScroll(scrollState)
-                // FIX: Panel was touching top / status bar, Close button cut off
-                // statusBarsPadding + extra top padding + bottom padding
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)
@@ -405,7 +407,6 @@ fun SettingsPanel(
 
             HorizontalDivider()
 
-            // --- Daily Verse - COLLAPSIBLE, collapsed by default ---
             if (dailyVerseText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -471,6 +472,82 @@ fun SettingsPanel(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+            Text("Reading Plan", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val plans = remember { getAllPlans() }
+            val plan = plans.firstOrNull { it.id == readingPlanId } ?: plans.first()
+            val today = plan.days.firstOrNull { it.day == readingPlanDay } ?: plan.days.last()
+            val progress = if (plan.totalDays > 0) readingPlanDone.size.toFloat() / plan.totalDays else 0f
+            val isDoneToday = readingPlanDone.contains(readingPlanDay)
+            val isFinished = readingPlanDay > plan.totalDays
+            var showPlanPicker by remember { mutableStateOf(false) }
+
+            // Start vs Continue: started flag OR any progress OR past Day 1
+            val hasStarted = readingPlanStarted || readingPlanDay > 1 || readingPlanDone.isNotEmpty()
+
+            Column(
+                modifier = Modifier.fillMaxWidth().background(panel, RoundedCornerShape(10.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text(plan.title, color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Change",
+                        color = gold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { showPlanPicker = !showPlanPicker }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
+                    )
+                }
+                Text(plan.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
+                if (showPlanPicker) {
+                    plans.forEach { p ->
+                        Row(Modifier.fillMaxWidth().clickable { onSetReadingPlan(p.id); showPlanPicker = false }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RadioButton(selected = p.id == readingPlanId, onClick = { onSetReadingPlan(p.id); showPlanPicker = false })
+                            Column {
+                                Text(p.title, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(p.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                if (isFinished) {
+                    Text("🎉 You finished ${plan.title}!", color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Pick another plan above to start again.", color = textColor.copy(alpha = 0.6f), fontSize = 12.sp)
+                } else {
+                    Text("Day $readingPlanDay of ${plan.totalDays} — ${today.title}", color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Box(Modifier.fillMaxWidth().height(8.dp).background(background, RoundedCornerShape(4.dp))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(progressBlue, RoundedCornerShape(4.dp)))
+                    }
+                    Text("${readingPlanDone.size} days done • ${(progress * 100).toInt()}%", color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (!hasStarted) onReadingPlanStarted()
+                                onOpenReadingPlanDay()
+                                onClose()
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = gold)
+                        ) {
+                            Text(if (hasStarted) "Continue" else "Start", color = Color.White, fontSize = 13.sp)
+                        }
+                        OutlinedButton(onClick = onMarkReadingDayDone, modifier = Modifier.weight(1f), enabled = !isDoneToday) {
+                            Text(if (isDoneToday) "Done ✓" else "Mark", fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                    if (isDoneToday) {
+                        Text("Done for today. Tomorrow: Day ${readingPlanDay + 1}.", color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(10.dp))
+
             Text("Font Size", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
             Slider(
                 value = sliderValue,
@@ -489,7 +566,6 @@ fun SettingsPanel(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // FIX: Removed Midnight - only 3 themes now, so no clipping on right
                 listOf(
                     "light" to "Light",
                     "sepia" to "Sepia",
@@ -514,68 +590,6 @@ fun SettingsPanel(
                             color = if (selected) Color.White else textColor,
                             maxLines = 1
                         )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text("Reading Plan", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
-            Spacer(modifier = Modifier.height(6.dp))
-
-            val plans = remember { getAllPlans() }
-            val plan = plans.firstOrNull { it.id == readingPlanId } ?: plans.first()
-            val today = plan.days.firstOrNull { it.day == readingPlanDay } ?: plan.days.last()
-            val progress = if (plan.totalDays > 0) readingPlanDone.size.toFloat() / plan.totalDays else 0f
-            val isDoneToday = readingPlanDone.contains(readingPlanDay)
-            val isFinished = readingPlanDay > plan.totalDays
-            var showPlanPicker by remember { mutableStateOf(false) }
-
-            Column(
-                modifier = Modifier.fillMaxWidth().background(panel, RoundedCornerShape(10.dp)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(plan.title, color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(plan.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
-                    }
-                    Text("Change", color = gold, fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                        modifier = Modifier.clickable { showPlanPicker = !showPlanPicker }.padding(4.dp))
-                }
-                if (showPlanPicker) {
-                    plans.forEach { p ->
-                        Row(Modifier.fillMaxWidth().clickable { onSetReadingPlan(p.id); showPlanPicker = false }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RadioButton(selected = p.id == readingPlanId, onClick = { onSetReadingPlan(p.id); showPlanPicker = false })
-                            Column {
-                                Text(p.title, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(p.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-                if (isFinished) {
-                    Text("🎉 You finished ${plan.title}!", color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("Pick another plan above to start again.", color = textColor.copy(alpha = 0.6f), fontSize = 12.sp)
-                } else {
-                    Text("Day $readingPlanDay of ${plan.totalDays} — ${today.title}", color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Box(Modifier.fillMaxWidth().height(8.dp).background(background, RoundedCornerShape(4.dp))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(gold, RoundedCornerShape(4.dp)))
-                    }
-                    Text("${readingPlanDone.size} days done • ${(progress * 100).toInt()}%", color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onOpenReadingPlanDay(); onClose() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = gold)) {
-                            Text("Open Reading", color = Color.White, fontSize = 13.sp)
-                        }
-                        OutlinedButton(onClick = onMarkReadingDayDone, modifier = Modifier.weight(1f), enabled = !isDoneToday) {
-                            Text(if (isDoneToday) "Done ✓" else "Mark Done", fontSize = 13.sp, maxLines = 1)
-                        }
-                    }
-                    if (isDoneToday) {
-                        Text("Done for today. Tomorrow: Day ${readingPlanDay + 1}.", color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
                     }
                 }
             }
