@@ -45,6 +45,7 @@ data class HomeUiState(
     val selectedVerse: Int? = null,
     val selectedTab: String = "Bible",
     val darkMode: Boolean? = null,
+    val appTheme: String = "light",
     val fontSize: Float = 18f,
     val isLoggedIn: Boolean = false,
     val userName: String = "Guest",
@@ -63,7 +64,7 @@ data class HomeUiState(
 
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
 private data class SummaryState(val summary: SummaryEntity? = null, val loading: Boolean = false)
-private data class PrefsState(val darkMode: Boolean? = null, val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "")
+private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "")
 private data class SearchState(val results: List<VerseSearchResult> = emptyList(), val filter: String = "All")
 private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
@@ -170,6 +171,7 @@ class HomeViewModel(
 
     private val prefsFlow: Flow<PrefsState> = prefs.isDarkMode
         .map { PrefsState(darkMode = it) }
+        .combine(prefs.appTheme) { s, theme -> s.copy(appTheme = theme) }
         .combine(prefs.fontSize) { s, font -> s.copy(fontSize = font.coerceIn(12f, 20f)) }
         .combine(prefs.userName) { s, name -> s.copy(userName = name) }
         .combine(prefs.userEmail) { s, email -> s.copy(userEmail = email) }
@@ -214,7 +216,7 @@ class HomeViewModel(
             currentBookId = bookId, currentBook = BookCatalog.name(bookId),
             selectedBook = BookCatalog.name(bookId),
             selectedChapter = chapter, selectedVerse = acc.verse, selectedTab = acc.tab,
-            darkMode = acc.prefsS.darkMode, fontSize = acc.prefsS.fontSize,
+            darkMode = acc.prefsS.darkMode, appTheme = acc.prefsS.appTheme, fontSize = acc.prefsS.fontSize,
             isLoggedIn = acc.prefsS.userName != "Guest" && acc.prefsS.userEmail.isNotBlank(),
             userName = acc.prefsS.userName, userEmail = acc.prefsS.userEmail,
             scrollRestoreKey = acc.scrollKey,
@@ -454,6 +456,7 @@ class HomeViewModel(
     fun setSearchQuery(query: String) { searchQuery.value = query }
     fun setSearchFilter(filter: String) { searchFilterFlowInternal.value = filter }
     fun setDarkMode(enabled: Boolean) { viewModelScope.launch { runCatching { prefs.setDarkMode(enabled) } } }
+    fun setAppTheme(theme: String) { viewModelScope.launch { runCatching { prefs.setAppTheme(theme) } } }
     fun setFontSize(size: Float) { viewModelScope.launch { runCatching { prefs.setFontSize(size.coerceIn(12f, 20f)) } } }
     fun onUserSignedIn(name: String, email: String) {
         viewModelScope.launch {
