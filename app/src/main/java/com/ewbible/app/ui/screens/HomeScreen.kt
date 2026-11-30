@@ -401,6 +401,13 @@ fun HomeScreen(
         hasUnsyncedChanges = state.hasUnsyncedChanges,
         fontSize = state.fontSize, appTheme = state.appTheme, notesCount = state.notes.size,
         background = background, panel = panel, textColor = textColor, gold = gold,
+        // Reading Plan
+        readingPlanId = state.readingPlanId,
+        readingPlanDay = state.readingPlanDay,
+        readingPlanDone = state.readingPlanDone,
+        onSetReadingPlan = { viewModel.setReadingPlan(it) },
+        onMarkReadingDayDone = { viewModel.markReadingDayDone() },
+        onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
         onClose = { settingsOpen = false }, onFontSizeChange = { viewModel.setFontSize(it) }, onAppThemeChange = { viewModel.setAppTheme(it) },
         onShowNotes = { settingsOpen = false; showAllNotes = true },
         onOpenAiChat = { settingsOpen = false; viewModel.openAiChat() },
