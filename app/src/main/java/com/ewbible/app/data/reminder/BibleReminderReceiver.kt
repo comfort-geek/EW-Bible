@@ -15,12 +15,13 @@ import com.ewbible.app.R
 
 class BibleReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val saved = ReminderManager.getReminder(context)
+        val appContext = context.applicationContext
+        val saved = ReminderManager.getReminder(appContext)
 
         // 1. ALWAYS reschedule first, even for BOOT
         if (saved != null) {
             try {
-                ReminderManager.schedule(context, saved.first, saved.second)
+                ReminderManager.schedule(appContext, saved.first, saved.second)
             } catch (e: Exception) { }
         }
 
@@ -28,7 +29,11 @@ class BibleReminderReceiver : BroadcastReceiver() {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) return
         if (saved == null) return
 
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // 3. NEW: Show Daily Verse notification too
+        // Uses ID 1002 so it does NOT overwrite the reminder below (1001)
+        DailyVerseNotifier.showDailyVerse(appContext)
+
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         // FIX: New channel ID.
         // Android will NOT downgrade an old channel from HIGH to DEFAULT
@@ -55,15 +60,15 @@ class BibleReminderReceiver : BroadcastReceiver() {
             manager.createNotificationChannel(channel)
         }
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
         val pending = PendingIntent.getActivity(
-            context, 0, openIntent,
+            appContext, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val notification = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("📖 Time to read the Bible")
             .setContentText("Your daily Bible reading time is now. Open EW Bible.")
@@ -82,7 +87,7 @@ class BibleReminderReceiver : BroadcastReceiver() {
             .build()
 
         try {
-            NotificationManagerCompat.from(context).notify(1001, notification)
+            NotificationManagerCompat.from(appContext).notify(1001, notification)
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS denied - user turned it off in settings
         } catch (e: Exception) { }
