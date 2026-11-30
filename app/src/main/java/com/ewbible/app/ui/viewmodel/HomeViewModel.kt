@@ -38,7 +38,6 @@ data class HomeUiState(
     val chapterCounts: Map<Int, Int> = BookCatalog.all.associate { it.id to it.chapters },
     val searchResults: List<VerseSearchResult> = emptyList(),
     val searchFilter: String = "All",
-    val dailyVerse: String = "",
     val currentBookId: Int = 1,
     val currentBook: String = "Genesis",
     val selectedBook: String = "Genesis",
@@ -70,10 +69,6 @@ private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
 private data class SyncState(val lastSync: Long? = null, val isOnline: Boolean = true, val hasUnsynced: Boolean = false)
 
-// FIX: multi-arg combine() does not resolve in this toolchain — the
-// compiler always picks combine(vararg flows) and every lambda param
-// becomes "cannot infer type". Chain only 2-arg combine() calls,
-// which resolve reliably, accumulating into one UiAcc object.
 private data class UiAcc(
     val verses: List<VerseEntity> = emptyList(),
     val highlights: Map<Int, Color> = emptyMap(),
@@ -84,7 +79,6 @@ private data class UiAcc(
     val summary: SummaryState = SummaryState(),
     val counts: Map<Int, Int> = emptyMap(),
     val search: SearchState = SearchState(),
-    val daily: String = "",
     val scrollKey: Int = 0,
     val linked: LinkedState = LinkedState(),
     val dialog: DialogState = DialogState(),
@@ -111,13 +105,9 @@ class HomeViewModel(
     private val searchFilterFlowInternal = MutableStateFlow("All")
     private val dialogState = MutableStateFlow(DialogState())
     private val commentaryState = MutableStateFlow(CommentaryState())
-    // FIX 1: Start as loading=true, not false.
-    // Old: initial SummaryState(null, false) meant HomeScreen could scroll
-    // with hasSummary=false before loadSummary() ever ran = race on first open.
     private val summaryStateInternal = MutableStateFlow(SummaryState(null, true))
     private val isReadingRestored = MutableStateFlow(false)
     private val chapterCounts = MutableStateFlow(BookCatalog.all.associate { it.id to it.chapters })
-    private val dailyVerse = MutableStateFlow("")
     private val scrollRestoreKey = MutableStateFlow(0)
     private val linkedState = MutableStateFlow(LinkedState())
     private val syncState = MutableStateFlow(SyncState())
@@ -197,7 +187,6 @@ class HomeViewModel(
         .combine(summaryStateInternal) { acc, v -> acc.copy(summary = v) }
         .combine(chapterCounts) { acc, v -> acc.copy(counts = v) }
         .combine(searchFlow) { acc, v -> acc.copy(search = v) }
-        .combine(dailyVerse) { acc, v -> acc.copy(daily = v) }
         .combine(scrollRestoreKey) { acc, v -> acc.copy(scrollKey = v) }
         .combine(linkedState) { acc, v -> acc.copy(linked = v) }
         .combine(dialogState) { acc, v -> acc.copy(dialog = v) }
@@ -222,7 +211,6 @@ class HomeViewModel(
             linkedVerseText = acc.linked.text, linkedVerseRef = acc.linked.ref,
             chapterCounts = acc.counts,
             searchResults = acc.search.results, searchFilter = acc.search.filter,
-            dailyVerse = acc.daily,
             currentBookId = bookId, currentBook = BookCatalog.name(bookId),
             selectedBook = BookCatalog.name(bookId),
             selectedChapter = chapter, selectedVerse = acc.verse, selectedTab = acc.tab,
@@ -362,7 +350,6 @@ class HomeViewModel(
                     }
                 }
         }
-        loadDailyVerse()
     }
 
     private suspend fun syncFromCloud() {
@@ -402,9 +389,6 @@ class HomeViewModel(
                         val bookId = BookCatalog.id(cloudProgress.book)
                         if (bookId in 1..66) {
                             val safeChapter = cloudProgress.chapter.coerceIn(1, BookCatalog.chapters(bookId))
-                            // FIX 2 also applies here: clear summary + loading=true
-                            // BEFORE changing bookChapter, so HomeScreen can't
-                            // scroll with stale hasSummary=false.
                             summaryStateInternal.value = SummaryState(null, true)
                             bookChapter.value = bookId to safeChapter
                             selectedVerse.value = cloudProgress.verse
@@ -419,10 +403,6 @@ class HomeViewModel(
         }
     }
 
-    // FIX 2: The core fix. Clear old summary + set loading=true
-    // BEFORE bookChapter changes. Old code changed bookChapter first,
-    // verses emitted instantly, HomeScreen scrolled, then loadSummary()
-    // set loading=true too late.
     private fun setBookChapter(bookId: Int, chapter: Int) {
         val safeId = bookId.coerceIn(1, 66)
         val safeChapter = chapter.coerceIn(1, BookCatalog.chapters(safeId))
@@ -517,7 +497,6 @@ class HomeViewModel(
         try {
             val last = runCatching { prefs.getLastReading() }.getOrNull()
             if (last != null && last.bookId in 1..66) {
-                // FIX 2 (restore path): same ordering — loading=true BEFORE bookChapter.
                 summaryStateInternal.value = SummaryState(null, true)
                 bookChapter.value = last.bookId to last.chapter.coerceIn(1, BookCatalog.chapters(last.bookId))
                 requestScroll(last.scrollIndex, last.scrollOffset)
@@ -531,9 +510,6 @@ class HomeViewModel(
         }
     }
 
-    // FIX 3: On error, always end loading. Old code had empty catch {}
-    // so if dao.getSummary() threw, loading could stay true forever
-    // and HomeScreen would never scroll.
     fun loadSummary(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
@@ -685,14 +661,6 @@ class HomeViewModel(
                     CommentaryHelper.preload(nb, nc, compressed)
                 }
             }
-        }
-    }
-
-    fun loadDailyVerse() {
-        viewModelScope.launch {
-            val verse = runCatching { withContext(Dispatchers.IO) { dao.getRandomVerse() } }.getOrNull()
-            dailyVerse.value = verse?.let { "${it.text}\n— ${BookCatalog.name(it.bookId)} ${it.chapter}:${it.verse}" }
-                ?: "Thy word is a lamp unto my feet, and a light unto my path.\n— Psalm 119:105"
         }
     }
 
