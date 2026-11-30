@@ -63,7 +63,14 @@ class AppPreferences(context: Context) {
     val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
     val appTheme: Flow<String> = data.map { prefs ->
         val saved = prefs[APP_THEME]
-        if (!saved.isNullOrBlank()) saved else {
+        if (!saved.isNullOrBlank()) {
+            // FIX: Midnight removed - migrate old users to Dark
+            when (saved) {
+                "midnight" -> "dark"
+                "light", "sepia", "dark" -> saved
+                else -> "light"
+            }
+        } else {
             // Migrate old Dark Mode users: dark -> "dark", light/null -> "light"
             if (prefs[IS_DARK_MODE] == true) "dark" else "light"
         }
@@ -171,15 +178,18 @@ class AppPreferences(context: Context) {
     }
 
     suspend fun setAppTheme(theme: String) {
+        // FIX: Midnight removed - only light / sepia / dark
+        // Old "midnight" calls are auto-converted to "dark"
         val safe = when (theme) {
-            "light", "sepia", "dark", "midnight" -> theme
+            "midnight" -> "dark"
+            "light", "sepia", "dark" -> theme
             else -> "light"
         }
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 prefs[APP_THEME] = safe
                 // Keep old key in sync so nothing else breaks
-                prefs[IS_DARK_MODE] = safe == "dark" || safe == "midnight"
+                prefs[IS_DARK_MODE] = safe == "dark"
             }
         }
     }
