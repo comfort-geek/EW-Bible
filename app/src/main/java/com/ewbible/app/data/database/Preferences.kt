@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ewbible.app.data.database.BookCatalog
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,11 @@ class AppPreferences(context: Context) {
         val LAST_SCROLL_INDEX = intPreferencesKey("last_scroll_index")
         val LAST_SCROLL_OFFSET = intPreferencesKey("last_scroll_offset")
 
+        // --- Reading Plan ---
+        val READING_PLAN_ID = stringPreferencesKey("reading_plan_id")
+        val READING_PLAN_DAY = intPreferencesKey("reading_plan_day")
+        val READING_PLAN_DONE = stringSetPreferencesKey("reading_plan_done")
+
         const val MIN_FONT_SIZE = 12f
         const val MAX_FONT_SIZE = 20f
         const val DEFAULT_FONT_SIZE = 16f
@@ -69,6 +75,13 @@ class AppPreferences(context: Context) {
     val userEmail: Flow<String> = data.map { it[USER_EMAIL] ?: "" }
     val lastScrollIndex: Flow<Int> = data.map { it[LAST_SCROLL_INDEX] ?: 0 }
     val lastScrollOffset: Flow<Int> = data.map { it[LAST_SCROLL_OFFSET] ?: 0 }
+
+    // --- Reading Plan Flows ---
+    val readingPlanId: Flow<String> = data.map { it[READING_PLAN_ID] ?: "bible_1yr" }
+    val readingPlanDay: Flow<Int> = data.map { (it[READING_PLAN_DAY] ?: 1).coerceAtLeast(1) }
+    val readingPlanDone: Flow<Set<Int>> = data.map { prefs ->
+        (prefs[READING_PLAN_DONE] ?: emptySet()).mapNotNull { it.toIntOrNull() }.toSet()
+    }
 
     suspend fun saveReadingPosition(
         bookId: Int? = null,
@@ -200,6 +213,29 @@ class AppPreferences(context: Context) {
     }
 
     suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
+
+    // --- Reading Plan Save ---
+    suspend fun saveReadingPlan(planId: String, day: Int = 1, done: Set<Int> = emptySet()) {
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[READING_PLAN_ID] = planId
+                prefs[READING_PLAN_DAY] = day.coerceAtLeast(1)
+                prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet()
+            }
+        }
+    }
+
+    suspend fun saveReadingPlanDay(day: Int) {
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_DAY] = day.coerceAtLeast(1) }
+        }
+    }
+
+    suspend fun saveReadingPlanDone(done: Set<Int>) {
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet() }
+        }
+    }
 
     suspend fun clearUser() {
         writeMutex.withLock {
