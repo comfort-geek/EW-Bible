@@ -70,22 +70,30 @@ private data class LinkedState(val text: String = "", val ref: String = "")
 private data class DialogState(val showNote: Boolean = false, val showChat: Boolean = false, val noteText: String = "")
 private data class SyncState(val lastSync: Long? = null, val isOnline: Boolean = true, val hasUnsynced: Boolean = false)
 
-// FIX: Split the 19-way combine. The 19-way combine() doesn't resolve in
-// this coroutines version — compiler falls back to combine(vararg) which
-// takes a single Array<Any?> lambda, so every lambda param becomes
-// "Cannot infer type" and the whole block cascades. Two 10-way combines
-// resolve cleanly.
-private data class UiPart1(
-    val verses: List<VerseEntity>,
-    val highlights: Map<Int, Color>,
-    val notes: List<NoteEntity>,
-    val bc: Pair<Int, Int>,
-    val verse: Int?,
-    val tab: String,
-    val summary: SummaryState,
-    val counts: Map<Int, Int>,
-    val search: SearchState,
-    val daily: String,
+// FIX: multi-arg combine() does not resolve in this toolchain — the
+// compiler always picks combine(vararg flows) and every lambda param
+// becomes "cannot infer type". Chain only 2-arg combine() calls,
+// which resolve reliably, accumulating into one UiAcc object.
+private data class UiAcc(
+    val verses: List<VerseEntity> = emptyList(),
+    val highlights: Map<Int, Color> = emptyMap(),
+    val notes: List<NoteEntity> = emptyList(),
+    val bc: Pair<Int, Int> = 1 to 1,
+    val verse: Int? = null,
+    val tab: String = "Bible",
+    val summary: SummaryState = SummaryState(),
+    val counts: Map<Int, Int> = emptyMap(),
+    val search: SearchState = SearchState(),
+    val daily: String = "",
+    val scrollKey: Int = 0,
+    val linked: LinkedState = LinkedState(),
+    val dialog: DialogState = DialogState(),
+    val restored: Boolean = false,
+    val prefsS: PrefsState = PrefsState(),
+    val comm: CommentaryState = CommentaryState(),
+    val sync: SyncState = SyncState(),
+    val pendScroll: Pair<Int, Int>? = null,
+    val pendNonce: Int = 0,
 )
 
 @OptIn(FlowPreview::class)
@@ -120,12 +128,8 @@ class HomeViewModel(
     private var lastCommentaryKey = ""
     private var restoreCompletedAt = 0L
 
-    // One sync at a time. Mutex serialises, Job dedupes launches.
     private val syncMutex = Mutex()
     private var syncJob: Job? = null
-    // FIX: launchSync() used to return early if a sync was active, so a
-    // sign-in / reconnect during the init sync was silently dropped.
-    // Now it sets a flag, and the running job loops once more after finishing.
     private var syncPending = false
     private val syncPendingLock = Any()
 
@@ -141,7 +145,6 @@ class HomeViewModel(
     private val allBooks: List<BookEntity> = BookCatalog.all.map { BookCatalog.toEntity(it) }
 
     private val versesFlow: Flow<List<VerseEntity>> = bookChapter
-        .distinctUntilChanged()
         .flatMapLatest { (bookId, chapter) ->
             val key = "$bookId-$chapter"
             val cached = synchronized(versesCache) { versesCache.get(key) }
@@ -159,7 +162,6 @@ class HomeViewModel(
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     private val highlightsFlow: Flow<Map<Int, Color>> = bookChapter
-        .distinctUntilChanged()
         .flatMapLatest { (bookId, chapter) ->
             dao.getHighlights(bookId, chapter)
                 .map { list -> list.associate { it.verse to Color(it.color) } }
@@ -173,41 +175,63 @@ class HomeViewModel(
         .catch { emit(emptyList()) }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    private val prefsFlow: Flow<PrefsState> = combine(prefs.isDarkMode, prefs.fontSize, prefs.userName, prefs.userEmail) { dark, font, name, email ->
-        PrefsState(dark, font.coerceIn(12f, 20f), name, email)
-    }.distinctUntilChanged()
+    private val prefsFlow: Flow<PrefsState> = prefs.isDarkMode
+        .map { PrefsState(darkMode = it) }
+        .combine(prefs.fontSize) { s, font -> s.copy(fontSize = font.coerceIn(12f, 20f)) }
+        .combine(prefs.userName) { s, name -> s.copy(userName = name) }
+        .combine(prefs.userEmail) { s, email -> s.copy(userEmail = email) }
+        .distinctUntilChanged()
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
 
-    private val uiPart1Flow: Flow<UiPart1> = combine(
-        versesFlow, highlightsFlow, notesFlow, bookChapter, selectedVerse, selectedTab,
-        summaryStateInternal, chapterCounts, searchFlow, dailyVerse
-    ) { verses, highlights, notes, bc, verse, tab, summary, counts, search, daily ->
-        UiPart1(verses, highlights, notes, bc, verse, tab, summary, counts, search, daily)
-    }
+    private val uiAccFlow: Flow<UiAcc> = flowOf(UiAcc())
+        .combine(versesFlow) { acc, v -> acc.copy(verses = v) }
+        .combine(highlightsFlow) { acc, v -> acc.copy(highlights = v) }
+        .combine(notesFlow) { acc, v -> acc.copy(notes = v) }
+        .combine(bookChapter) { acc, v -> acc.copy(bc = v) }
+        .combine(selectedVerse) { acc, v -> acc.copy(verse = v) }
+        .combine(selectedTab) { acc, v -> acc.copy(tab = v) }
+        .combine(summaryStateInternal) { acc, v -> acc.copy(summary = v) }
+        .combine(chapterCounts) { acc, v -> acc.copy(counts = v) }
+        .combine(searchFlow) { acc, v -> acc.copy(search = v) }
+        .combine(dailyVerse) { acc, v -> acc.copy(daily = v) }
+        .combine(scrollRestoreKey) { acc, v -> acc.copy(scrollKey = v) }
+        .combine(linkedState) { acc, v -> acc.copy(linked = v) }
+        .combine(dialogState) { acc, v -> acc.copy(dialog = v) }
+        .combine(isReadingRestored) { acc, v -> acc.copy(restored = v) }
+        .combine(prefsFlow) { acc, v -> acc.copy(prefsS = v) }
+        .combine(commentaryState) { acc, v -> acc.copy(comm = v) }
+        .combine(syncState) { acc, v -> acc.copy(sync = v) }
+        .combine(pendingScroll) { acc, v -> acc.copy(pendScroll = v) }
+        .combine(pendingScrollNonce) { acc, v -> acc.copy(pendNonce = v) }
 
-    val uiState: StateFlow<HomeUiState> = combine(
-        uiPart1Flow, scrollRestoreKey, linkedState, dialogState, isReadingRestored,
-        prefsFlow, commentaryState, syncState, pendingScroll, pendingScrollNonce
-    ) { part1, scrollKey, linked, dialog, restored, prefsS, comm, sync, pendScroll, pendNonce ->
-        val (bookId, chapter) = part1.bc
+    val uiState: StateFlow<HomeUiState> = uiAccFlow.map { acc ->
+        val (bookId, chapter) = acc.bc
         HomeUiState(
             books = allBooks,
-            verses = part1.verses, highlights = part1.highlights, notes = part1.notes,
-            summary = part1.summary.summary, summaryLoading = part1.summary.loading,
-            summaryText = part1.summary.summary?.summary ?: "", summaryWhatHappened = part1.summary.summary?.whatHappened ?: "",
-            summaryApplication = part1.summary.summary?.application ?: "",
-            commentaryHtml = comm.html, commentaryBookId = comm.bookId, commentaryChapter = comm.chapter, commentaryError = comm.error,
-            linkedVerseText = linked.text, linkedVerseRef = linked.ref, chapterCounts = part1.counts,
-            searchResults = part1.search.results, searchFilter = part1.search.filter, dailyVerse = part1.daily,
-            currentBookId = bookId, currentBook = BookCatalog.name(bookId), selectedBook = BookCatalog.name(bookId),
-            selectedChapter = chapter, selectedVerse = part1.verse, selectedTab = part1.tab,
-            darkMode = prefsS.darkMode, fontSize = prefsS.fontSize,
-            isLoggedIn = prefsS.userName != "Guest" && prefsS.userEmail.isNotBlank(),
-            userName = prefsS.userName, userEmail = prefsS.userEmail, scrollRestoreKey = scrollKey,
-            showNoteDialog = dialog.showNote, showAiChat = dialog.showChat, currentNoteText = dialog.noteText,
-            isReadingRestored = restored, lastSyncMillis = sync.lastSync, isOnline = sync.isOnline, hasUnsyncedChanges = sync.hasUnsynced,
-            pendingScroll = pendScroll, pendingScrollNonce = pendNonce
+            verses = acc.verses, highlights = acc.highlights, notes = acc.notes,
+            summary = acc.summary.summary, summaryLoading = acc.summary.loading,
+            summaryText = acc.summary.summary?.summary ?: "",
+            summaryWhatHappened = acc.summary.summary?.whatHappened ?: "",
+            summaryApplication = acc.summary.summary?.application ?: "",
+            commentaryHtml = acc.comm.html, commentaryBookId = acc.comm.bookId,
+            commentaryChapter = acc.comm.chapter, commentaryError = acc.comm.error,
+            linkedVerseText = acc.linked.text, linkedVerseRef = acc.linked.ref,
+            chapterCounts = acc.counts,
+            searchResults = acc.search.results, searchFilter = acc.search.filter,
+            dailyVerse = acc.daily,
+            currentBookId = bookId, currentBook = BookCatalog.name(bookId),
+            selectedBook = BookCatalog.name(bookId),
+            selectedChapter = chapter, selectedVerse = acc.verse, selectedTab = acc.tab,
+            darkMode = acc.prefsS.darkMode, fontSize = acc.prefsS.fontSize,
+            isLoggedIn = acc.prefsS.userName != "Guest" && acc.prefsS.userEmail.isNotBlank(),
+            userName = acc.prefsS.userName, userEmail = acc.prefsS.userEmail,
+            scrollRestoreKey = acc.scrollKey,
+            showNoteDialog = acc.dialog.showNote, showAiChat = acc.dialog.showChat,
+            currentNoteText = acc.dialog.noteText,
+            isReadingRestored = acc.restored, lastSyncMillis = acc.sync.lastSync,
+            isOnline = acc.sync.isOnline, hasUnsyncedChanges = acc.sync.hasUnsynced,
+            pendingScroll = acc.pendScroll, pendingScrollNonce = acc.pendNonce
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -223,9 +247,6 @@ class HomeViewModel(
     private val currentBookIdValue: Int get() = bookChapter.value.first
     private val currentChapterValue: Int get() = bookChapter.value.second
 
-    // Single entry point for ALL scroll targets. HomeScreen only scrolls
-    // when pendingScrollNonce changes, so local restore, cloud progress, and
-    // navigation must ALL go through here. Nothing sets pendingScroll directly.
     private fun requestScroll(index: Int, offset: Int) {
         pendingScroll.value = index to offset
         pendingScrollNonce.value += 1
@@ -274,9 +295,6 @@ class HomeViewModel(
             do {
                 synchronized(syncPendingLock) { syncPending = false }
                 syncFromCloud()
-                // Loop only if a second sync was requested while this one ran.
-                // syncFromCloud() itself is still Mutex-guarded, so two callers
-                // can never run concurrently — the second just waits its turn.
             } while (synchronized(syncPendingLock) { syncPending })
         }
     }
@@ -348,11 +366,6 @@ class HomeViewModel(
         val sm = syncManager ?: return
         syncMutex.withLock {
             if (cloudSyncDone) return
-            // Measure freshness at SYNC START, not after network returns.
-            // Old: checked after getNotes/getProgress returned, so a 6s network
-            // made isFreshLaunch false and dropped cloud progress on a real
-            // fresh launch. Now: if sync started before restore finished,
-            // or within 5s of restore, it's a fresh launch.
             val syncStartedAt = System.currentTimeMillis()
             val startedBeforeRestore = !restoreDone
             val bookAtSyncStart = bookChapter.value
@@ -406,10 +419,6 @@ class HomeViewModel(
         if (bookChapter.value != next) {
             bookChapter.value = next
             scrollRestoreKey.value += 1
-            // Navigation scrolls to top via pendingScroll. HomeScreen
-            // deleted its scrollToItem(0) race, so this is the ONLY path.
-            // Must be inside the changed-check, or same-chapter taps
-            // would yank the user back to top for no reason.
             requestScroll(0, 0)
         }
         selectedVerse.value = null
@@ -440,9 +449,6 @@ class HomeViewModel(
         saveReadingProgress(resetScroll = true)
     }
     fun selectVerse(verse: Int?) {
-        // No note load here. Old: selectVerse() and showNoteDialog()
-        // both wrote dialogState.noteText async, last-writer-wins race.
-        // showNoteDialog() is now the sole owner of noteText.
         selectedVerse.value = verse
     }
     fun clearSelection() { selectedVerse.value = null }
@@ -500,11 +506,6 @@ class HomeViewModel(
             val last = runCatching { prefs.getLastReading() }.getOrNull()
             if (last != null && last.bookId in 1..66) {
                 bookChapter.value = last.bookId to last.chapter.coerceIn(1, BookCatalog.chapters(last.bookId))
-                // Local restore MUST publish pendingScroll. HomeScreen
-                // no longer reads prefs itself, so without this the user
-                // always lands at top on every launch. Must be BEFORE
-                // isReadingRestored = true, or the HomeScreen effect can
-                // fire with pendingScroll == null and consume nothing.
                 requestScroll(last.scrollIndex, last.scrollOffset)
             }
         } catch (e: Exception) {
