@@ -115,7 +115,8 @@ fun HomeScreen(
     val activity = context as Activity
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val isDark = state.appTheme == "dark" || state.appTheme == "midnight"
+    // FIX: Midnight removed - only light / sepia / dark
+    val isDark = state.appTheme == "dark"
     val googleAuth = remember { GoogleAuth(context) }
 
     var settingsOpen by remember { mutableStateOf(false) }
@@ -145,7 +146,6 @@ fun HomeScreen(
     val (background, panel, textColor) = when (state.appTheme) {
         "sepia" -> Triple(Color(0xFFF4EAD5), Color(0xFFEADFC6), Color(0xFF3B2F1E))
         "dark" -> Triple(Color(0xFF1E1E22), Color(0xFF2A2A30), Color(0xFFF5F0E6))
-        "midnight" -> Triple(Color(0xFF000000), Color(0xFF121214), Color(0xFFE8E8E8))
         else -> Triple(Color(0xFFFDF8EF), Color(0xFFF0EAD9), Color(0xFF1E1E22))
     }
     val secondaryText = remember(textColor) { textColor.copy(alpha = 0.6f) }
