@@ -82,18 +82,29 @@ object ReminderManager {
             }
         }
 
-        val showIntent = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, com.ewbible.app.MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        // FIX: Removed setAlarmClock() + AlarmClockInfo.
+        // setAlarmClock() = Android shows a persistent alarm icon/bar
+        // in the status bar + shade (like the Clock app).
+        // We want NO bar, only the normal notification at fire time.
+        // setExactAndAllowWhileIdle() still fires on time in Doze,
+        // but shows NO alarm bar beforehand.
         try {
-            // ✅ setAlarmClock = CANNOT be delayed by Doze / Battery Saver
-            // This is what the Clock app uses - it always fires
-            val info = AlarmManager.AlarmClockInfo(calendar.timeInMillis, showIntent)
-            alarmManager.setAlarmClock(info, pendingIntent(context))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    calendar.timeInMillis,
+                    pendingIntent(context)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                alarmManager.setExact(
+                    AlarmManager.RTC_WAKEUP,
+                    calendar.timeInMillis,
+                    pendingIntent(context)
+                )
+            }
         } catch (e: SecurityException) {
+            // No exact-alarm permission - fall back to inexact, still no bar
             try {
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent(context)
