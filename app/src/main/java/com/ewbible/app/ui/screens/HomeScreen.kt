@@ -121,7 +121,6 @@ fun HomeScreen(
 
     var settingsOpen by remember { mutableStateOf(false) }
     var showAllNotes by remember { mutableStateOf(false) }
-    var dailyVerseDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedBook by remember { mutableStateOf<Int?>(null) }
     var showHighlightPicker by remember { mutableStateOf(false) }
@@ -134,15 +133,11 @@ fun HomeScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
 
-    // FIX: Bar shows ONLY on true long-press.
-    // selectedVerse alone must NEVER show the bar, because tap also sets it.
     var longPressedVerse by remember { mutableStateOf<Int?>(null) }
 
-    // If ViewModel clears selection (Done / elsewhere), hide bar too.
     LaunchedEffect(state.selectedVerse) {
         if (state.selectedVerse == null) longPressedVerse = null
     }
-    // If user switches tab / book / chapter, hide bar. Hold is only for current verse.
     LaunchedEffect(state.selectedTab, state.currentBookId, state.selectedChapter) {
         longPressedVerse = null
     }
@@ -169,11 +164,6 @@ fun HomeScreen(
     val hasSummaryState by rememberUpdatedState(state.summary != null)
     val hasSummary = state.summary != null
 
-    // FIX 1: Added state.summaryLoading to keys + guard.
-    // Old: scrolled with hasSummary=false (+0), then summary arrived
-    // and pushed list down by 1 = jump on first open.
-    // New: wait until summaryLoading=false, so we scroll ONCE with
-    // the correct hasSummary (+0 or +1).
     LaunchedEffect(state.pendingScrollNonce, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.isReadingRestored, hasSummary, state.summaryLoading) {
         val target = state.pendingScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
@@ -189,7 +179,6 @@ fun HomeScreen(
         viewModel.consumePendingScroll()
     }
 
-    // FIX 2: Same guard for verse-specific scroll (Search / Notes / Open EW -> Bible).
     LaunchedEffect(pendingVerseScroll, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.pendingScroll, state.isReadingRestored, hasSummary, state.summaryLoading) {
         val verseNum = pendingVerseScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
@@ -205,9 +194,6 @@ fun HomeScreen(
         pendingVerseScroll = null
     }
 
-    // FIX 3: Don't save scroll position while summary is still loading.
-    // Old: saved position with hasSummary=false, then on next open
-    // restored with hasSummary=true = off by 1.
     LaunchedEffect(listState, state.selectedTab, state.isReadingRestored) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
@@ -298,7 +284,6 @@ fun HomeScreen(
                             selectedBookId = currentBookId, selectedChapter = state.selectedChapter, summary = state.summary,
                             versesList = state.verses, currentHighlightMap = state.highlights, fontSize = state.fontSize,
                             gold = gold, panel = panel, textColor = textColor, listState = listState,
-                            // FIX: Tap = hide bar, do NOT select. Hold = show bar.
                             onVerseClick = {
                                 longPressedVerse = null
                                 viewModel.clearSelection()
@@ -341,7 +326,6 @@ fun HomeScreen(
                             textColor = textColor, gold = gold, fontSize = state.fontSize,
                             onQueryChange = { searchQuery = it; viewModel.searchVerses(it) },
                             onFilterChange = { viewModel.setSearchFilter(it) },
-                            // FIX: Opening from Search is a tap, NOT a hold. No bar.
                             onOpenVerse = { book, chapter, verse ->
                                 longPressedVerse = null
                                 viewModel.clearSelection()
@@ -351,7 +335,6 @@ fun HomeScreen(
                     }
                 }
             }
-            // FIX: Bar shows ONLY if longPressedVerse != null, NOT if selectedVerse != null
             if (longPressedVerse != null && state.selectedTab == "Bible") {
                 Row(modifier = Modifier.fillMaxWidth().background(panel).padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { showHighlightPicker = true }) { Text("Highlight", color = gold) }
@@ -417,7 +400,6 @@ fun HomeScreen(
         fontSize = state.fontSize, darkMode = isDark, notesCount = state.notes.size,
         background = background, panel = panel, textColor = textColor, gold = gold,
         onClose = { settingsOpen = false }, onFontSizeChange = { viewModel.setFontSize(it) }, onDarkModeChange = { viewModel.setDarkMode(it) },
-        onDailyVerse = { settingsOpen = false; viewModel.loadDailyVerse(); dailyVerseDialog = true },
         onShowNotes = { settingsOpen = false; showAllNotes = true },
         onOpenAiChat = { settingsOpen = false; viewModel.openAiChat() },
         onGoogleSignIn = {
@@ -436,10 +418,6 @@ fun HomeScreen(
         onSignOut = { googleAuth.signOut(); viewModel.onUserSignedOut() },
     )
 
-    if (dailyVerseDialog) {
-        DailyVerseDialog(dailyVerseText = state.dailyVerse, gold = gold, textColor = textColor, background = background, fontSize = state.fontSize, onDismiss = { dailyVerseDialog = false })
-    }
-
     if (showAllNotes) {
         AlertDialog(
             onDismissRequest = { showAllNotes = false }, containerColor = background,
@@ -454,7 +432,6 @@ fun HomeScreen(
                                 note = note,
                                 gold = gold,
                                 textColor = textColor,
-                                // FIX: Tapping a note is a tap, NOT a hold. No bar.
                                 onClick = {
                                     showAllNotes = false
                                     longPressedVerse = null
