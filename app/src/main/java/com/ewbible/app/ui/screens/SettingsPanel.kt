@@ -420,7 +420,7 @@ fun SettingsPanel(
                     }
                     Text("${readingPlanDone.size} days done • ${(progress * 100).toInt()}%", color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenReadingPlanDay, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = gold)) {
+                        Button(onClick = { onOpenReadingPlanDay(); onClose() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = gold)) {
                             Text("Open Reading", color = Color.White, fontSize = 13.sp)
                         }
                         OutlinedButton(onClick = onMarkReadingDayDone, modifier = Modifier.weight(1f), enabled = !isDoneToday) {
