@@ -33,6 +33,7 @@ class AppPreferences(context: Context) {
         val LAST_CHAPTER = intPreferencesKey("last_chapter")
         val LAST_VERSE = intPreferencesKey("last_verse")
         val IS_DARK_MODE = booleanPreferencesKey("is_dark_mode")
+        val APP_THEME = stringPreferencesKey("app_theme")
         val FONT_SIZE = floatPreferencesKey("font_size")
         val USER_NAME = stringPreferencesKey("user_name")
         val USER_EMAIL = stringPreferencesKey("user_email")
@@ -54,6 +55,13 @@ class AppPreferences(context: Context) {
     val lastChapter: Flow<Int> = data.map { it[LAST_CHAPTER] ?: 1 }
     val lastVerse: Flow<Int> = data.map { it[LAST_VERSE] ?: 1 }
     val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
+    val appTheme: Flow<String> = data.map { prefs ->
+        val saved = prefs[APP_THEME]
+        if (!saved.isNullOrBlank()) saved else {
+            // Migrate old Dark Mode users: dark -> "dark", light/null -> "light"
+            if (prefs[IS_DARK_MODE] == true) "dark" else "light"
+        }
+    }
     val fontSize: Flow<Float> = data.map {
         (it[FONT_SIZE] ?: DEFAULT_FONT_SIZE).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
@@ -146,6 +154,20 @@ class AppPreferences(context: Context) {
     suspend fun setDarkMode(enabled: Boolean) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs -> prefs[IS_DARK_MODE] = enabled }
+        }
+    }
+
+    suspend fun setAppTheme(theme: String) {
+        val safe = when (theme) {
+            "light", "sepia", "dark", "midnight" -> theme
+            else -> "light"
+        }
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[APP_THEME] = safe
+                // Keep old key in sync so nothing else breaks
+                prefs[IS_DARK_MODE] = safe == "dark" || safe == "midnight"
+            }
         }
     }
 
