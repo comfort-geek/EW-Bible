@@ -45,6 +45,8 @@ class AppPreferences(context: Context) {
         val READING_PLAN_ID = stringPreferencesKey("reading_plan_id")
         val READING_PLAN_DAY = intPreferencesKey("reading_plan_day")
         val READING_PLAN_DONE = stringSetPreferencesKey("reading_plan_done")
+        // NEW: true after first tap on Start, for Start -> Continue
+        val READING_PLAN_STARTED = booleanPreferencesKey("reading_plan_started")
 
         const val MIN_FONT_SIZE = 12f
         const val MAX_FONT_SIZE = 20f
@@ -89,6 +91,8 @@ class AppPreferences(context: Context) {
     val readingPlanDone: Flow<Set<Int>> = data.map { prefs ->
         (prefs[READING_PLAN_DONE] ?: emptySet()).mapNotNull { it.toIntOrNull() }.toSet()
     }
+    // NEW: false = never started this plan, true = Start was tapped once
+    val readingPlanStarted: Flow<Boolean> = data.map { it[READING_PLAN_STARTED] ?: false }
 
     suspend fun saveReadingPosition(
         bookId: Int? = null,
@@ -231,6 +235,13 @@ class AppPreferences(context: Context) {
                 prefs[READING_PLAN_ID] = planId
                 prefs[READING_PLAN_DAY] = day.coerceAtLeast(1)
                 prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet()
+                // NEW: Fresh plan (Day 1, nothing done) = not started yet -> button goes back to Start
+                // If day > 1 or something done, keep started = true
+                if (day <= 1 && done.isEmpty()) {
+                    prefs[READING_PLAN_STARTED] = false
+                } else {
+                    prefs[READING_PLAN_STARTED] = true
+                }
             }
         }
     }
@@ -244,6 +255,13 @@ class AppPreferences(context: Context) {
     suspend fun saveReadingPlanDone(done: Set<Int>) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs -> prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet() }
+        }
+    }
+
+    // NEW: Called when Start is tapped first time
+    suspend fun saveReadingPlanStarted(started: Boolean = true) {
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_STARTED] = started }
         }
     }
 
