@@ -72,10 +72,16 @@ class MainActivity : ComponentActivity() {
 
         CrashReporter.breadcrumb(this, "MainActivity.onCreate")
 
+        // FIX: ONLY fatal crashes popup. Non-fatal stays in Settings only.
+        // Do NOT check getLastNonFatal() here - that was the loop.
         val savedCrash = CrashReporter.getLastCrash(this)
-            ?: CrashReporter.getLastNonFatal(this)
         if (savedCrash != null) {
-            CrashReporter.breadcrumb(this, "App restarted after crash")
+            CrashReporter.breadcrumb(this, "App restarted after FATAL crash")
+        } else {
+            // Just log that a non-fatal exists for Settings, don't show it
+            if (CrashReporter.getLastNonFatal(this) != null) {
+                CrashReporter.breadcrumb(this, "Non-fatal report available in Settings, no popup")
+            }
         }
 
         val preferences = AppPreferences(applicationContext)
@@ -185,7 +191,9 @@ class MainActivity : ComponentActivity() {
                             crashText = crashText,
                             onCopy = { },
                             onClear = {
-                                CrashReporter.clear(this@MainActivity)
+                                // FIX: consumeFatal clears last_crash.txt only.
+                                // Non-fatal stays for Settings until you Clear in Settings.
+                                CrashReporter.consumeFatal(this@MainActivity)
                                 crashText = ""
                                 showCrashDialog = false
                             },
