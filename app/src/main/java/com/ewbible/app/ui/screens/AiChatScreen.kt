@@ -457,7 +457,11 @@ fun AiChatScreen(
             }
         }
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background).imePadding()) {
+        // FIX 1: Removed .imePadding() from here.
+        // Old: whole Column got imePadding -> messages + input both pushed up,
+        // message area looked small / squeezed like in your screenshot.
+        // New: only the input Row gets imePadding, messages just use weight(1f).
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
@@ -495,7 +499,12 @@ fun AiChatScreen(
                     TextButton(onClick = { selectedImage = null }) { Text("Remove") }
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth().background(background).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // FIX 2: .navigationBarsPadding() -> .imePadding()
+            // Old: navigationBarsPadding added a gap even when keyboard was up,
+            // so input floated above keyboard.
+            // New: imePadding = 0 when keyboard closed, = keyboard height when open,
+            // so input sits exactly on top of keyboard, no gap.
+            Row(modifier = Modifier.fillMaxWidth().background(background).imePadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Image, null, tint = gold) }
                 OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1) }, modifier = Modifier.weight(1f), maxLines = 4, enabled = true)
                 IconButton(
