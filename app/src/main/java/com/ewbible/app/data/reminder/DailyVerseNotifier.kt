@@ -26,7 +26,17 @@ object DailyVerseNotifier {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val dao = AppDatabase.getInstance(appContext).bibleDao()
-                val verse = dao.getRandomVerse() ?: return@launch
+
+                // FIX: Don't use getRandomVerse() - it changes every time
+                // Use same 10,000 spread pool as HomeViewModel, same day index
+                // So Notification == Home Screen, on all devices, same day
+                val pool = dao.getDailyVersePoolSpread()
+                val verse = if (pool.isNotEmpty()) {
+                    val daysSinceEpoch = System.currentTimeMillis() / 86_400_000L
+                    pool[(daysSinceEpoch % pool.size).toInt()]
+                } else {
+                    dao.getRandomVerse() ?: return@launch
+                }
 
                 // Same cleaning as your old dialog: collapse \n to flowing paragraph
                 val cleanedText = verse.text
