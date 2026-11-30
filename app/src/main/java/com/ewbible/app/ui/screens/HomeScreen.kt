@@ -38,7 +38,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.database.BookCatalog
 import com.ewbible.app.data.database.NoteEntity
@@ -61,7 +61,7 @@ import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 @Composable
@@ -116,7 +116,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val activity = context as Activity
     val scope = rememberCoroutineScope()
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val isDark = state.darkMode ?: isSystemInDarkTheme()
     val prefs = remember { AppPreferences(context) }
     val googleAuth = remember { GoogleAuth(context) }
@@ -125,9 +125,6 @@ fun HomeScreen(
     var showAllNotes by remember { mutableStateOf(false) }
     var dailyVerseDialog by remember { mutableStateOf(false) }
     var hasRestoredScroll by remember { mutableStateOf(false) }
-    // FIX 1: Remember which chapter we are restoring FOR. Never restore onto a
-    // different chapter the user navigated to before verses loaded.
-    var restoreTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedBook by remember { mutableStateOf<Int?>(null) }
     var showHighlightPicker by remember { mutableStateOf(false) }
@@ -155,16 +152,20 @@ fun HomeScreen(
 
     val isCommentaryForCurrent = state.commentaryBookId == state.currentBookId &&
         state.commentaryChapter == state.selectedChapter
-    val effectiveCommentaryHtml = state.commentaryHtml // keep last, never blank to ""
+    // FIX 1: Pass HTML ONLY when it matches current chapter, else "".
+    // Old: "keep last, never blank" passed Genesis 1 HTML to Genesis 2,
+    // and OpenEWContent parsed + cached it as Genesis 2. Wrong content.
+    // "" is the correct stale signal -> OpenEWContent shows Loading.
+    // Going BACK to Genesis 1 still shows instantly via its per-chapter parsedCache.
+    val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
-    // FIX 2: Always read LATEST summary via rememberUpdatedState, not the
-    // stale `state` captured when LaunchedEffect started.
     val hasSummaryState by rememberUpdatedState(state.summary != null)
 
-    // FIX 1 (restore): Lock target on first run. If user navigates away before
-    // verses arrive, we skip restore for the new chapter instead of applying
-    // old scroll to it.
+    // FIX 2: Restore ONLY onto the saved chapter, not whatever chapter is
+    // current on first verses arrival. Old code set restoreTarget = current,
+    // so navigating before verses loaded restored old scroll onto new chapter.
+    // Now: single getLastReading() read, compare to current, use its scroll.
     LaunchedEffect(state.isReadingRestored, currentBookId, state.selectedChapter, state.verses.size) {
         if (!state.isReadingRestored) return@LaunchedEffect
         if (hasRestoredScroll) return@LaunchedEffect
@@ -172,27 +173,22 @@ fun HomeScreen(
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
-        if (restoreTarget == null) restoreTarget = currentBookId to state.selectedChapter
-        // User navigated before restore finished -> don't restore onto new chapter
-        if (restoreTarget != currentBookId to state.selectedChapter) {
-            hasRestoredScroll = true
-            return@LaunchedEffect
-        }
-
         hasRestoredScroll = true
-        val savedScrollIndex = runCatching { prefs.lastScrollIndex.first() }.getOrDefault(0)
-        val savedScrollOffset = runCatching { prefs.lastScrollOffset.first() }.getOrDefault(0)
-        if (savedScrollIndex > 0 || savedScrollOffset > 0) {
+        val saved = runCatching { prefs.getLastReading() }.getOrNull() ?: return@LaunchedEffect
+        // User navigated to a different chapter before restore -> skip, don't
+        // apply saved scroll to the new chapter.
+        if (saved.bookId != currentBookId || saved.chapter != state.selectedChapter) return@LaunchedEffect
+        if (saved.scrollIndex > 0 || saved.scrollOffset > 0) {
             val hasSummary = hasSummaryState
-            val target = (savedScrollIndex + if (hasSummary) 1 else 0)
+            val target = (saved.scrollIndex + if (hasSummary) 1 else 0)
                 .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
-            runCatching { listState.scrollToItem(target, savedScrollOffset) }
+            runCatching { listState.scrollToItem(target, saved.scrollOffset) }
         }
     }
 
-    // FIX 2+3: SAVE scroll. Uses hasSummaryState (fresh), and try/finally
-    // flushes the latest position when effect cancels (tab switch / chapter change),
-    // so debounce doesn't eat the last scroll.
+    // FIX 3: Track latest BEFORE debounce. Old: latestIndex only set after
+    // debounce emitted, so scroll -> immediate tab switch lost the scroll
+    // because finally saw latestIndex == -1. Now onEach captures it instantly.
     LaunchedEffect(listState, state.selectedTab, hasRestoredScroll) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!hasRestoredScroll) return@LaunchedEffect
@@ -200,17 +196,15 @@ fun HomeScreen(
         var latestOffset = 0
         try {
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .onEach { (index, offset) -> latestIndex = index; latestOffset = offset }
                 .debounce(500)
                 .collect { (index, offset) ->
-                    latestIndex = index
-                    latestOffset = offset
                     val hasSummary = hasSummaryState
                     val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
                     if (verseIndex == 0 && offset == 0) return@collect
                     runCatching { prefs.saveScrollPosition(verseIndex, offset) }
                 }
         } finally {
-            // Flush on cancel: tab switch / chapter change / dispose
             if (latestIndex >= 0) {
                 val hasSummary = hasSummaryState
                 val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
@@ -226,7 +220,7 @@ fun HomeScreen(
     val listStateRef by rememberUpdatedState(listState)
     val openBookStable: (Int, Int) -> Unit = remember {
         { bookId: Int, chapter: Int ->
-            hasRestoredScroll = true // don't re-restore after explicit open
+            hasRestoredScroll = true
             expandedBook = null
             viewModelState.openBook(bookId, chapter)
             scope.launch {
@@ -427,7 +421,11 @@ fun HomeScreen(
     }
 
     if (state.showNoteDialog) {
-        var noteText by remember(state.selectedVerse, state.currentNoteText) { mutableStateOf(state.currentNoteText) }
+        // FIX 4: Seed noteText ONCE per verse. Old: remember(verse, currentNoteText)
+        // reset when DAO load landed, wiping what user had typed.
+        // Now: key on verse only. currentNoteText is the initial value on first
+        // composition for that verse; later DAO updates don't reset typing.
+        var noteText by remember(state.selectedVerse) { mutableStateOf(state.currentNoteText) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissNoteDialog() }, containerColor = background,
             title = { Text("Note", color = textColor) },
