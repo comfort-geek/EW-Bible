@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.database.*
 import com.ewbible.app.data.preferences.AppPreferences
+import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.ui.screens.prewarmOpenEWCache
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,11 @@ data class HomeUiState(
     val isOnline: Boolean = true,
     val hasUnsyncedChanges: Boolean = false,
     val pendingScroll: Pair<Int, Int>? = null,
-    val pendingScrollNonce: Int = 0
+    val pendingScrollNonce: Int = 0,
+    // --- Reading Plan ---
+    val readingPlanId: String = "bible_1yr",
+    val readingPlanDay: Int = 1,
+    val readingPlanDone: Set<Int> = emptySet()
 )
 
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
@@ -89,6 +94,10 @@ private data class UiAcc(
     val sync: SyncState = SyncState(),
     val pendScroll: Pair<Int, Int>? = null,
     val pendNonce: Int = 0,
+    // --- Reading Plan ---
+    val readingPlanId: String = "bible_1yr",
+    val readingPlanDay: Int = 1,
+    val readingPlanDone: Set<Int> = emptySet()
 )
 
 @OptIn(FlowPreview::class)
@@ -114,6 +123,11 @@ class HomeViewModel(
     private val syncState = MutableStateFlow(SyncState())
     private val pendingScroll = MutableStateFlow<Pair<Int, Int>?>(null)
     private val pendingScrollNonce = MutableStateFlow(0)
+
+    // --- Reading Plan state (in-memory, persisted in next step) ---
+    private val readingPlanIdFlow = MutableStateFlow("bible_1yr")
+    private val readingPlanDayFlow = MutableStateFlow(1)
+    private val readingPlanDoneFlow = MutableStateFlow<Set<Int>>(emptySet())
 
     private var commentaryJob: Job? = null
     private var summaryJob: Job? = null
@@ -198,6 +212,9 @@ class HomeViewModel(
         .combine(syncState) { acc, v -> acc.copy(sync = v) }
         .combine(pendingScroll) { acc, v -> acc.copy(pendScroll = v) }
         .combine(pendingScrollNonce) { acc, v -> acc.copy(pendNonce = v) }
+        .combine(readingPlanIdFlow) { acc, v -> acc.copy(readingPlanId = v) }
+        .combine(readingPlanDayFlow) { acc, v -> acc.copy(readingPlanDay = v) }
+        .combine(readingPlanDoneFlow) { acc, v -> acc.copy(readingPlanDone = v) }
 
     val uiState: StateFlow<HomeUiState> = uiAccFlow.map { acc ->
         val (bookId, chapter) = acc.bc
@@ -224,7 +241,8 @@ class HomeViewModel(
             currentNoteText = acc.dialog.noteText,
             isReadingRestored = acc.restored, lastSyncMillis = acc.sync.lastSync,
             isOnline = acc.sync.isOnline, hasUnsyncedChanges = acc.sync.hasUnsynced,
-            pendingScroll = acc.pendScroll, pendingScrollNonce = acc.pendNonce
+            pendingScroll = acc.pendScroll, pendingScrollNonce = acc.pendNonce,
+            readingPlanId = acc.readingPlanId, readingPlanDay = acc.readingPlanDay, readingPlanDone = acc.readingPlanDone
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -305,6 +323,39 @@ class HomeViewModel(
         val next = CommentaryState(html, bookId, chapter, error)
         if (commentaryState.value == next) return
         commentaryState.value = next
+    }
+
+    // --- Reading Plan functions ---
+    fun setReadingPlan(planId: String) {
+        readingPlanIdFlow.value = planId
+        readingPlanDayFlow.value = 1
+        readingPlanDoneFlow.value = emptySet()
+    }
+
+    fun markReadingDayDone() {
+        val day = readingPlanDayFlow.value
+        if (readingPlanDoneFlow.value.contains(day)) return
+        readingPlanDoneFlow.value = readingPlanDoneFlow.value + day
+        readingPlanDayFlow.value = day + 1
+    }
+
+    fun openReadingPlanDay() {
+        val planId = readingPlanIdFlow.value
+        val day = readingPlanDayFlow.value
+        val plan = getAllPlans().firstOrNull { it.id == planId } ?: getAllPlans().first()
+        val dayObj = plan.days.firstOrNull { it.day == day } ?: plan.days.firstOrNull() ?: return
+        // day.title is like "Genesis 1-3" or "Matthew 1" — take first reference
+        val firstRef = dayObj.title.split(",").firstOrNull()?.trim() ?: return
+        // Parse: last space separates book name and chapter part
+        val lastSpace = firstRef.lastIndexOf(' ')
+        if (lastSpace <= 0) return
+        val bookName = firstRef.substring(0, lastSpace).trim()
+        val chapterPart = firstRef.substring(lastSpace + 1).trim()
+        val chapterStr = chapterPart.split("-").firstOrNull()?.trim() ?: "1"
+        val chapter = chapterStr.toIntOrNull() ?: 1
+        val bookId = runCatching { BookCatalog.id(bookName) }.getOrDefault(1)
+        selectedTab.value = "Bible"
+        openBook(bookId, chapter)
     }
 
     init {
