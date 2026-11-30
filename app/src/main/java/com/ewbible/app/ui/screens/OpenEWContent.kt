@@ -238,10 +238,18 @@ fun OpenEWContent(
     // discarded the old state on chapter change, so going back lost scroll.
     // Cap at 10 to bound memory.
     val listStates = remember { LinkedHashMap<String, LazyListState>() }
-    val listState = listStates.getOrPut(cacheKey) { LazyListState() }
-    if (listStates.size > 10) {
-        val oldest = listStates.keys.firstOrNull { it != cacheKey }
-        if (oldest != null) listStates.remove(oldest)
+    // FIX: getOrPut runs once per chapter inside remember, not on every recomposition.
+    val listState = remember(cacheKey) {
+        listStates.getOrPut(cacheKey) { LazyListState() }
+    }
+    // FIX: Eviction is a side-effect, so it lives in an effect, not in composition.
+    // Old: removing from listStates during composition could drop state mid-frame
+    // on rapid chapter hopping.
+    LaunchedEffect(cacheKey) {
+        if (listStates.size > 10) {
+            val oldest = listStates.keys.firstOrNull { it != cacheKey }
+            if (oldest != null) listStates.remove(oldest)
+        }
     }
 
     var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
@@ -258,9 +266,6 @@ fun OpenEWContent(
         val parsed = withContext(Dispatchers.Default) {
             getParsedCached(cacheKey) ?: parseHtml(bookName, chapter, htmlForThisChapter)?.also { putParsedCached(cacheKey, it) }
         }
-        // Old stale-check `if (cacheKey == "$bookName-$chapter")` was a no-op
-        // (both sides captured from same composition). Cancellation of the old
-        // effect is what protects us — removed.
         paragraphs = parsed
     }
 
