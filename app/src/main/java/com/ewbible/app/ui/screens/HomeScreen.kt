@@ -134,6 +134,19 @@ fun HomeScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
 
+    // FIX: Bar shows ONLY on true long-press.
+    // selectedVerse alone must NEVER show the bar, because tap also sets it.
+    var longPressedVerse by remember { mutableStateOf<Int?>(null) }
+
+    // If ViewModel clears selection (Done / elsewhere), hide bar too.
+    LaunchedEffect(state.selectedVerse) {
+        if (state.selectedVerse == null) longPressedVerse = null
+    }
+    // If user switches tab / book / chapter, hide bar. Hold is only for current verse.
+    LaunchedEffect(state.selectedTab, state.currentBookId, state.selectedChapter) {
+        longPressedVerse = null
+    }
+
     val gold = remember { Color(0xFFC9A227) }
     val background = remember(isDark) { if (isDark) Color(0xFF1E1E22) else Color(0xFFFDF8EF) }
     val panel = remember(isDark) { if (isDark) Color(0xFF2A2A30) else Color(0xFFF0EAD9) }
@@ -285,7 +298,15 @@ fun HomeScreen(
                             selectedBookId = currentBookId, selectedChapter = state.selectedChapter, summary = state.summary,
                             versesList = state.verses, currentHighlightMap = state.highlights, fontSize = state.fontSize,
                             gold = gold, panel = panel, textColor = textColor, listState = listState,
-                            onVerseClick = { viewModel.selectVerse(it) }, onVerseLongClick = { viewModel.selectVerse(it) },
+                            // FIX: Tap = hide bar, do NOT select. Hold = show bar.
+                            onVerseClick = {
+                                longPressedVerse = null
+                                viewModel.clearSelection()
+                            },
+                            onVerseLongClick = { verse ->
+                                longPressedVerse = verse
+                                viewModel.selectVerse(verse)
+                            },
                             onNextChapter = { viewModel.nextChapter() },
                             onPreviousChapter = { viewModel.previousChapter() },
                             summaryLoading = state.summaryLoading
@@ -320,16 +341,25 @@ fun HomeScreen(
                             textColor = textColor, gold = gold, fontSize = state.fontSize,
                             onQueryChange = { searchQuery = it; viewModel.searchVerses(it) },
                             onFilterChange = { viewModel.setSearchFilter(it) },
-                            onOpenVerse = { book, chapter, verse -> openBook(book, chapter, scrollToVerse = verse); viewModel.selectTab("Bible"); viewModel.selectVerse(verse) }
+                            // FIX: Opening from Search is a tap, NOT a hold. No bar.
+                            onOpenVerse = { book, chapter, verse ->
+                                longPressedVerse = null
+                                viewModel.clearSelection()
+                                openBook(book, chapter, scrollToVerse = verse); viewModel.selectTab("Bible")
+                            }
                         )
                     }
                 }
             }
-            if (state.selectedVerse != null && state.selectedTab == "Bible") {
+            // FIX: Bar shows ONLY if longPressedVerse != null, NOT if selectedVerse != null
+            if (longPressedVerse != null && state.selectedTab == "Bible") {
                 Row(modifier = Modifier.fillMaxWidth().background(panel).padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { showHighlightPicker = true }) { Text("Highlight", color = gold) }
                     TextButton(onClick = { viewModel.showNoteDialog() }) { Text("Note", color = textColor) }
-                    TextButton(onClick = { viewModel.clearSelection() }) { Text("Done", color = textColor) }
+                    TextButton(onClick = {
+                        longPressedVerse = null
+                        viewModel.clearSelection()
+                    }) { Text("Done", color = textColor) }
                 }
             }
         }
@@ -364,7 +394,12 @@ fun HomeScreen(
                     Text(text = state.linkedVerseText.ifBlank { "Loading..." }, color = textColor, fontSize = effectiveFontSize.sp, lineHeight = (effectiveFontSize + 8).sp)
                 }
                 Button(
-                    onClick = { showLinkedVerseSheet = false; openBook(linkedVerseBook, linkedVerseChapter, scrollToVerse = linkedVerseNum); viewModel.selectTab("Bible"); viewModel.selectVerse(linkedVerseNum) },
+                    onClick = {
+                        showLinkedVerseSheet = false
+                        longPressedVerse = null
+                        viewModel.clearSelection()
+                        openBook(linkedVerseBook, linkedVerseChapter, scrollToVerse = linkedVerseNum); viewModel.selectTab("Bible")
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = gold),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) {
@@ -419,7 +454,13 @@ fun HomeScreen(
                                 note = note,
                                 gold = gold,
                                 textColor = textColor,
-                                onClick = { showAllNotes = false; openBook(it.bookId, it.chapter, scrollToVerse = it.verse); viewModel.selectVerse(it.verse) }
+                                // FIX: Tapping a note is a tap, NOT a hold. No bar.
+                                onClick = {
+                                    showAllNotes = false
+                                    longPressedVerse = null
+                                    viewModel.clearSelection()
+                                    openBook(it.bookId, it.chapter, scrollToVerse = it.verse)
+                                }
                             )
                         }
                     }
