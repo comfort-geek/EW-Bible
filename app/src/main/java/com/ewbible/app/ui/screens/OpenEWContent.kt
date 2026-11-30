@@ -27,8 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -232,12 +232,18 @@ fun OpenEWContent(
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
     val textColorArgb = textColor.toArgb()
-    val listState = rememberLazyListState()
+
+    // FIX 2: One listState PER CHAPTER. Old: one for lifetime + key() around
+    // LazyColumn didn't reset it, so new chapter opened halfway scrolled.
+    val listState = remember(cacheKey) { LazyListState() }
 
     var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
 
-    LaunchedEffect(cacheKey) {
-        if (getParsedCached(cacheKey) != null) { paragraphs = getParsedCached(cacheKey); return@LaunchedEffect }
+    // FIX 1: Key on commentaryHtml too. Old: only cacheKey, so when HTML
+    // arrived after Open EW opened, effect never re-ran and screen stayed blank.
+    LaunchedEffect(cacheKey, commentaryHtml) {
+        val cached = getParsedCached(cacheKey)
+        if (cached != null) { paragraphs = cached; return@LaunchedEffect }
         if (commentaryHtml.isBlank()) { paragraphs = null; return@LaunchedEffect }
         val htmlForThisChapter = commentaryHtml
         val parsed = withContext(Dispatchers.Default) {
@@ -269,7 +275,6 @@ fun OpenEWContent(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (chunked.isEmpty()) {
-                // FIX: Never blank white. Show loading / error / empty.
                 Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     when {
                         isLoading -> Text("Loading commentary...", color = textColor, fontSize = 16.sp)
@@ -281,60 +286,60 @@ fun OpenEWContent(
                     }
                 }
             } else {
-                androidx.compose.runtime.key(cacheKey) {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
-                        itemsIndexed(items = chunked, key = { index, _ -> "$cacheKey-chunk-$index" }, contentType = { _, _ -> "chunk" }) { _, chunkText ->
-                            AndroidView(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                factory = { ctx ->
-                                    TextView(ctx).apply {
-                                        setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                        setLineSpacing(0f, 1.45f)
-                                        setTextColor(textColorArgb)
-                                        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                                        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-                                        isVerticalScrollBarEnabled = false
-                                        movementMethod = object : LinkMovementMethod() {
-                                            override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
-                                                if (event.action == MotionEvent.ACTION_UP) {
-                                                    val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
-                                                    val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
-                                                    val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
-                                                    if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
-                                                    val line = layout.getLineForVertical(y)
-                                                    val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-                                                    val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
-                                                    if (link != null && link.url.startsWith("ew://verse")) {
-                                                        runCatching {
-                                                            val query = link.url.substringAfter("?", "")
-                                                            val params = query.split("&").associate {
-                                                                val parts = it.split("=", limit = 2)
-                                                                if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
-                                                            }
-                                                            val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
-                                                            val c = params["chapter"]?.toIntOrNull() ?: currentChapter
-                                                            val v = params["verse"]?.toIntOrNull() ?: 1
-                                                            val end = params["endVerse"]?.toIntOrNull() ?: v
-                                                            currentOnVerseClick(b, c, v, end)
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                    itemsIndexed(items = chunked, key = { index, _ -> "$cacheKey-chunk-$index" }, contentType = { _, _ -> "chunk" }) { _, chunkText ->
+                        AndroidView(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            factory = { ctx ->
+                                TextView(ctx).apply {
+                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                    setLineSpacing(0f, 1.45f)
+                                    setTextColor(textColorArgb)
+                                    breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                                    hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+                                    isVerticalScrollBarEnabled = false
+                                    movementMethod = object : LinkMovementMethod() {
+                                        override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
+                                            if (event.action == MotionEvent.ACTION_UP) {
+                                                val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
+                                                val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
+                                                val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
+                                                if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
+                                                val line = layout.getLineForVertical(y)
+                                                val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+                                                val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
+                                                if (link != null && link.url.startsWith("ew://verse")) {
+                                                    runCatching {
+                                                        val query = link.url.substringAfter("?", "")
+                                                        val params = query.split("&").associate {
+                                                            val parts = it.split("=", limit = 2)
+                                                            if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
                                                         }
-                                                        return true
+                                                        val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
+                                                        val c = params["chapter"]?.toIntOrNull() ?: currentChapter
+                                                        val v = params["verse"]?.toIntOrNull() ?: 1
+                                                        val end = params["endVerse"]?.toIntOrNull() ?: v
+                                                        currentOnVerseClick(b, c, v, end)
                                                     }
+                                                    return true
                                                 }
-                                                return super.onTouchEvent(widget, buffer, event)
                                             }
+                                            return super.onTouchEvent(widget, buffer, event)
                                         }
                                     }
-                                },
-                                update = { textView ->
-                                    if (textView.tag !== chunkText) {
-                                        textView.tag = chunkText
-                                        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                        textView.setTextColor(textColorArgb)
-                                        textView.text = chunkText
-                                    }
                                 }
-                            )
-                        }
+                            },
+                            // FIX 3: Always apply size/color. Old: only inside
+                            // tag check, so font-size change never applied.
+                            update = { textView ->
+                                textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                textView.setTextColor(textColorArgb)
+                                if (textView.tag !== chunkText) {
+                                    textView.tag = chunkText
+                                    textView.text = chunkText
+                                }
+                            }
+                        )
                     }
                 }
             }
