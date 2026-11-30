@@ -31,16 +31,42 @@ data class CloudProgress(
     val updatedAt: Long = 0
 )
 
+// --- READING PLAN ---
+data class CloudReadingPlan(
+    val planId: String = "bible_1yr",
+    val currentDay: Int = 1,
+    val doneDays: List<Int> = emptyList(),
+    val updatedAt: Long = 0
+)
+
+// --- DAILY VERSE ---
+data class CloudDailyVerse(
+    val date: String = "", // "2026-11-30" - yyyy-MM-dd
+    val bookId: Int = 1,
+    val chapter: Int = 1,
+    val verse: Int = 1,
+    val text: String = "",
+    val ref: String = "Genesis 1:1",
+    val isRead: Boolean = false,
+    val isFavorite: Boolean = false,
+    val updatedAt: Long = 0
+)
+
+// --- REMINDER ---
+data class CloudReminder(
+    val enabled: Boolean = false,
+    val hour: Int = 7,
+    val minute: Int = 0,
+    val updatedAt: Long = 0
+)
+
 // --- GENERAL AI CHAT - NOT Bible-only ---
 
 data class CloudChat(
     val chatId: String = "",
     val title: String = "",
-    // General: "general", "bible", "prayer", "study", "life", "devotional", etc.
     val type: String = "general",
-    // Generic context for this chat: e.g. "John 3:16", "Prayer for family", "Image question", "" if none
     val context: String = "",
-    // Kept for old Bible chats - optional now, use `context` for new chats
     val bibleRef: String = "",
     val translation: String = "",
     val createdAt: Long = 0,
@@ -50,13 +76,12 @@ data class CloudChat(
 data class CloudMessage(
     val messageId: String = "",
     val chatId: String = "",
-    val role: String = "user", // "user" or "ai"
-    val type: String = "text", // "text", "image"
+    val role: String = "user",
+    val type: String = "text",
     val text: String = "",
-    // Generic context for this message, not just Bible
     val context: String = "",
     val bibleRef: String = "",
-    val imageUrl: String = "", // optional, if user sent an image
+    val imageUrl: String = "",
     val timestamp: Long = 0
 )
 
@@ -73,6 +98,9 @@ class SyncManager {
     private fun chatsRef(uid: String) = db.collection("users").document(uid).collection("aiChats")
     private fun messagesRef(uid: String, chatId: String) =
         chatsRef(uid).document(chatId).collection("messages")
+    private fun readingPlanRef(uid: String) = db.collection("users").document(uid).collection("settings").document("readingPlan")
+    private fun dailyVerseRef(uid: String, date: String) = db.collection("users").document(uid).collection("dailyVerses").document(date)
+    private fun reminderRef(uid: String) = db.collection("users").document(uid).collection("settings").document("reminder")
 
     private fun docId(bookId: Int, chapter: Int, verse: Int) = "${bookId}_${chapter}_${verse}"
 
@@ -149,6 +177,68 @@ class SyncManager {
         return runCatching {
             progressRef(uid).document("lastReading").get().await().toObject(CloudProgress::class.java)
         }.onFailure { Log.e("SyncManager", "getProgress failed", it) }
+    }
+
+    // --- READING PLAN ---
+
+    suspend fun uploadReadingPlan(planId: String, currentDay: Int, doneDays: Set<Int>): Result<Unit> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            val data = CloudReadingPlan(planId, currentDay, doneDays.sorted(), System.currentTimeMillis())
+            readingPlanRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }.onFailure { Log.e("SyncManager", "uploadReadingPlan failed", it) }
+    }
+
+    suspend fun getReadingPlan(): Result<CloudReadingPlan?> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            readingPlanRef(uid).get().await().toObject(CloudReadingPlan::class.java)
+        }.onFailure { Log.e("SyncManager", "getReadingPlan failed", it) }
+    }
+
+    // --- DAILY VERSE ---
+
+    suspend fun uploadDailyVerse(date: String, bookId: Int, chapter: Int, verse: Int, text: String, ref: String, isRead: Boolean = false, isFavorite: Boolean = false): Result<Unit> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            val data = CloudDailyVerse(date, bookId, chapter, verse, text, ref, isRead, isFavorite, System.currentTimeMillis())
+            dailyVerseRef(uid, date).set(data, SetOptions.merge()).await()
+            Unit
+        }.onFailure { Log.e("SyncManager", "uploadDailyVerse failed", it) }
+    }
+
+    suspend fun getDailyVerse(date: String): Result<CloudDailyVerse?> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            dailyVerseRef(uid, date).get().await().toObject(CloudDailyVerse::class.java)
+        }.onFailure { Log.e("SyncManager", "getDailyVerse failed", it) }
+    }
+
+    suspend fun markDailyVerseRead(date: String, isRead: Boolean): Result<Unit> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            dailyVerseRef(uid, date).set(mapOf("isRead" to isRead, "updatedAt" to System.currentTimeMillis()), SetOptions.merge()).await()
+            Unit
+        }.onFailure { Log.e("SyncManager", "markDailyVerseRead failed", it) }
+    }
+
+    // --- REMINDER ---
+
+    suspend fun uploadReminder(enabled: Boolean, hour: Int, minute: Int): Result<Unit> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            val data = CloudReminder(enabled, hour, minute, System.currentTimeMillis())
+            reminderRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }.onFailure { Log.e("SyncManager", "uploadReminder failed", it) }
+    }
+
+    suspend fun getReminder(): Result<CloudReminder?> {
+        val uid = userId() ?: return Result.failure(NotLoggedInException())
+        return runCatching {
+            reminderRef(uid).get().await().toObject(CloudReminder::class.java)
+        }.onFailure { Log.e("SyncManager", "getReminder failed", it) }
     }
 
     // --- GENERAL AI CHAT / MESSAGES ---
