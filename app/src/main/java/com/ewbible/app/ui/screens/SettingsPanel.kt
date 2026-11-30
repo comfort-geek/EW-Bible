@@ -6,6 +6,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -35,6 +36,8 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -170,6 +173,7 @@ fun SettingsPanel(
     var sliderValue by remember(fontSize) { mutableFloatStateOf(fontSize.coerceIn(12f, 20f)) }
     var showLogs by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var dailyVerseExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     var reminderText by remember { mutableStateOf(ReminderManager.getReminderText(context)) }
@@ -400,34 +404,64 @@ fun SettingsPanel(
 
             HorizontalDivider()
 
+            // --- Daily Verse - COLLAPSIBLE, collapsed by default ---
             if (dailyVerseText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("Daily Verse", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(panel, RoundedCornerShape(10.dp)).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { dailyVerseExpanded = !dailyVerseExpanded }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("\"$dailyVerseText\"", color = textColor, fontSize = 13.sp)
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Text(dailyVerseRef, color = gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        IconButton(onClick = onDailyVerseFavorite, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                if (dailyVerseIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                tint = if (dailyVerseIsFavorite) Color.Red else textColor,
-                                modifier = Modifier.size(18.dp)
+                    Text("Daily Verse", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!dailyVerseExpanded) {
+                            Text(
+                                dailyVerseRef,
+                                fontSize = 11.sp,
+                                color = gold,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
+                        Icon(
+                            imageVector = if (dailyVerseExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (dailyVerseExpanded) "Collapse Daily Verse" else "Expand Daily Verse",
+                            tint = textColor.copy(alpha = 0.6f),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onOpenDailyVerse(); onClose() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = gold)
-                        ) { Text("Open", color = Color.White, fontSize = 13.sp) }
-                        OutlinedButton(onClick = onDailyVerseRead, modifier = Modifier.weight(1f), enabled = !dailyVerseIsRead) {
-                            Text(if (dailyVerseIsRead) "Read ✓" else "Mark Read", fontSize = 13.sp, maxLines = 1)
+                }
+                AnimatedVisibility(visible = dailyVerseExpanded) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().background(panel, RoundedCornerShape(10.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("\"$dailyVerseText\"", color = textColor, fontSize = 13.sp)
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text(dailyVerseRef, color = gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            IconButton(onClick = onDailyVerseFavorite, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    if (dailyVerseIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    tint = if (dailyVerseIsFavorite) Color.Red else textColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onOpenDailyVerse(); onClose() },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = gold)
+                            ) { Text("Open", color = Color.White, fontSize = 13.sp) }
+                            OutlinedButton(onClick = onDailyVerseRead, modifier = Modifier.weight(1f), enabled = !dailyVerseIsRead) {
+                                Text(if (dailyVerseIsRead) "Read ✓" else "Mark Read", fontSize = 13.sp, maxLines = 1)
+                            }
                         }
                     }
                 }
