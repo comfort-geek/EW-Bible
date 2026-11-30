@@ -408,11 +408,11 @@ fun HomeScreen(
         onSetReadingPlan = { viewModel.setReadingPlan(it) },
         onMarkReadingDayDone = { viewModel.markReadingDayDone() },
         onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
-        // --- Daily Verse (synced) ---
+        // --- Daily Verse (synced) --- FIXED: was dailyVerseIsRead / dailyVerseIsFavorite
         dailyVerseText = state.dailyVerseText,
         dailyVerseRef = state.dailyVerseRef,
-        dailyVerseIsRead = state.dailyVerseIsRead,
-        dailyVerseIsFavorite = state.dailyVerseIsFavorite,
+        dailyVerseIsRead = state.dailyVerseRead,
+        dailyVerseIsFavorite = state.dailyVerseFavorite,
         onDailyVerseRead = { viewModel.markDailyVerseRead() },
         onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
         onOpenDailyVerse = { settingsOpen = false; viewModel.openDailyVerse() },
