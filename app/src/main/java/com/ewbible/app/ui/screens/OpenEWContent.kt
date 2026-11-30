@@ -15,6 +15,7 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.widget.TextView
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,38 +56,23 @@ import java.net.URLEncoder
 import kotlin.math.abs
 
 private val DISPLAY_NAMES: List<String> = BookCatalog.allDisplayNames()
-private val BOOK_PATTERN = DISPLAY_NAMES
-    .sortedByDescending { it.length }
-    .joinToString("|") { Regex.escape(it) }
+private val BOOK_PATTERN = DISPLAY_NAMES.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
 private val VERSE_REGEX = Regex("(?<![A-Za-z])($BOOK_PATTERN)\\s+(\\d+):(\\d+)(?:\\s*-\\s*(\\d+))?(?!\\d)")
 private val H1_REGEX = Regex("(?is)<h1[^>]*>.*?</h1>")
-
-// FIX: Cache by book-chapter, not by html string. Html string identity
-// changes on every ViewModel copy, cacheKey does not.
 private val parsedCache = LruCache<String, List<CharSequence>>(24)
 private val parsedCacheLock = Any()
-private fun getParsedCached(key: String): List<CharSequence>? =
-    synchronized(parsedCacheLock) { parsedCache.get(key) }
-private fun putParsedCached(key: String, value: List<CharSequence>) =
-    synchronized(parsedCacheLock) { parsedCache.put(key, value) }
+private fun getParsedCached(key: String): List<CharSequence>? = synchronized(parsedCacheLock) { parsedCache.get(key) }
+private fun putParsedCached(key: String, value: List<CharSequence>) = synchronized(parsedCacheLock) { parsedCache.put(key, value) }
 
 private fun parseHtml(bookName: String, chapter: Int, html: String): List<CharSequence>? {
     if (html.isBlank()) return null
     return runCatching {
-        val parsedHtml = HtmlCompat.fromHtml(
-            linkifyForHtml(cleanForHtml(html, bookName, chapter)),
-            HtmlCompat.FROM_HTML_MODE_LEGACY, null, null
-        )
+        val parsedHtml = HtmlCompat.fromHtml(linkifyForHtml(cleanForHtml(html, bookName, chapter)), HtmlCompat.FROM_HTML_MODE_LEGACY, null, null)
         val spannable = parsedHtml as? Spannable ?: SpannableString(parsedHtml)
         spannable.getSpans(0, spannable.length, URLSpan::class.java).forEach { span ->
-            spannable.setSpan(
-                ForegroundColorSpan(0xFFC9A227.toInt()),
-                spannable.getSpanStart(span), spannable.getSpanEnd(span),
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+            spannable.setSpan(ForegroundColorSpan(0xFFC9A227.toInt()), spannable.getSpanStart(span), spannable.getSpanEnd(span), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        val full = if (spannable is SpannableString) spannable else SpannableString(spannable)
-        splitIntoParagraphs(full)
+        splitIntoParagraphs(if (spannable is SpannableString) spannable else SpannableString(spannable))
     }.getOrNull()
 }
 
@@ -112,9 +99,7 @@ private fun cleanForHtml(html: String, bookName: String, chapter: Int): String {
         if (pEnd != -1) {
             val inside = t.substring(pStart, pEnd)
             val textOnly = inside.substringAfter('>').trim()
-            if (textOnly.equals("$bookName $chapter", ignoreCase = true)) {
-                t = t.substring(pEnd + 4)
-            }
+            if (textOnly.equals("$bookName $chapter", ignoreCase = true)) t = t.substring(pEnd + 4)
         }
     }
     return t
@@ -128,10 +113,7 @@ private fun linkifyForHtml(html: String): String {
     val len = html.length
     while (i < len) {
         val lt = html.indexOf('<', i)
-        if (lt == -1) {
-            out.append(VERSE_REGEX.replace(html.substring(i), ::linkifyMatch))
-            break
-        }
+        if (lt == -1) { out.append(VERSE_REGEX.replace(html.substring(i), ::linkifyMatch)); break }
         if (lt > i) out.append(VERSE_REGEX.replace(html.substring(i, lt), ::linkifyMatch))
         val gt = html.indexOf('>', lt)
         if (gt == -1) { out.append(html.substring(lt)); break }
@@ -155,23 +137,18 @@ private fun linkifyMatch(m: MatchResult): String {
 }
 
 private val HEADING_LINE = Regex("""^(?:[A-Z]\.|[0-9]+\.|[a-z]\.)\s+[A-Z].{0,90}$""")
-
-private fun cloneSpan(span: Any): Any? {
-    return when (span) {
-        is URLSpan -> URLSpan(span.url)
-        is ForegroundColorSpan -> ForegroundColorSpan(span.foregroundColor)
-        is StyleSpan -> StyleSpan(span.style)
-        is RelativeSizeSpan -> RelativeSizeSpan(span.sizeChange)
-        else -> null
-    }
+private fun cloneSpan(span: Any): Any? = when (span) {
+    is URLSpan -> URLSpan(span.url)
+    is ForegroundColorSpan -> ForegroundColorSpan(span.foregroundColor)
+    is StyleSpan -> StyleSpan(span.style)
+    is RelativeSizeSpan -> RelativeSizeSpan(span.sizeChange)
+    else -> null
 }
 
 private fun splitIntoParagraphs(full: SpannableString): List<CharSequence> {
     val text = full.toString()
     if (text.isBlank()) return emptyList()
-    val allSpans = full.getSpans(0, full.length, Any::class.java).filter {
-        it is URLSpan || it is ForegroundColorSpan || it is StyleSpan || it is RelativeSizeSpan
-    }
+    val allSpans = full.getSpans(0, full.length, Any::class.java).filter { it is URLSpan || it is ForegroundColorSpan || it is StyleSpan || it is RelativeSizeSpan }
     val spanRanges = allSpans.map { it to (full.getSpanStart(it) to full.getSpanEnd(it)) }
     val result = ArrayList<CharSequence>()
     var start = 0
@@ -194,11 +171,7 @@ private fun splitIntoParagraphs(full: SpannableString): List<CharSequence> {
             for ((span, range) in spanRanges) {
                 val spanS = maxOf(range.first, s)
                 val spanE = minOf(range.second, e)
-                if (spanE > spanS) {
-                    cloneSpan(span)?.let {
-                        chunk.setSpan(it, spanS - s, spanE - s, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                }
+                if (spanE > spanS) cloneSpan(span)?.let { chunk.setSpan(it, spanS - s, spanE - s, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val chunkText = chunk.toString()
             if (chunkText.length in 5..110 && HEADING_LINE.matches(chunkText)) {
@@ -213,10 +186,7 @@ private fun splitIntoParagraphs(full: SpannableString): List<CharSequence> {
 }
 
 @Composable
-private fun Modifier.swipeChapter(
-    onNextChapter: () -> Unit,
-    onPreviousChapter: () -> Unit
-): Modifier {
+private fun Modifier.swipeChapter(onNextChapter: () -> Unit, onPreviousChapter: () -> Unit): Modifier {
     val nextState by rememberUpdatedState(onNextChapter)
     val prevState by rememberUpdatedState(onPreviousChapter)
     return pointerInput(Unit) {
@@ -262,168 +232,114 @@ fun OpenEWContent(
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
     val textColorArgb = textColor.toArgb()
-
-    // FIX 1: One listState for lifetime, never inside key().
     val listState = rememberLazyListState()
 
-    // FIX 2: Don't scrollToItem(0) in LaunchedEffect on cacheKey.
-    // It fires AFTER first frame with new content = visible jump.
-    // Instead: key() the LazyColumn on cacheKey below. New key = fresh
-    // layout at top, no post-frame scroll. Same listState object kept
-    // so HomeScreen restore still works for Bible tab.
-
-    // FIX 3: Parse only when cacheKey changes, not on every recompose.
-    // Use local state + LaunchedEffect(cacheKey), not produceState(html).
-    // Html string changes identity on every ViewModel copy.
-    var paragraphs by remember(cacheKey) {
-        mutableStateOf(getParsedCached(cacheKey))
-    }
+    var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
 
     LaunchedEffect(cacheKey) {
-        if (getParsedCached(cacheKey) != null) {
-            paragraphs = getParsedCached(cacheKey)
-            return@LaunchedEffect
-        }
-        if (commentaryHtml.isBlank()) {
-            paragraphs = null
-            return@LaunchedEffect
-        }
-        // Capture html for THIS chapter, don't re-read changing param
+        if (getParsedCached(cacheKey) != null) { paragraphs = getParsedCached(cacheKey); return@LaunchedEffect }
+        if (commentaryHtml.isBlank()) { paragraphs = null; return@LaunchedEffect }
         val htmlForThisChapter = commentaryHtml
         val parsed = withContext(Dispatchers.Default) {
             getParsedCached(cacheKey) ?: parseHtml(bookName, chapter, htmlForThisChapter)?.also { putParsedCached(cacheKey, it) }
         }
-        // Only apply if still on same chapter
         if (cacheKey == "$bookName-$chapter") paragraphs = parsed
     }
 
-    // FIX 4: Prefetch once per chapter, not on every recompose.
     LaunchedEffect(cacheKey) {
         val id = BookCatalog.id(bookName)
         if (chapter + 1 <= BookCatalog.chapters(id)) onPrefetchChapter(bookName, chapter + 1)
         if (chapter > 1) onPrefetchChapter(bookName, chapter - 1)
     }
 
-    // FIX 5: Chunk once, stable identity. Old code rebuilt CharSequence
-    // on every recompose, so AndroidView.tag !== check always missed
-    // and setText() forced re-layout every time.
-    // 6 paragraphs per TextView = fewer views, still cheap to measure.
     val chunked: List<CharSequence> = remember(paragraphs, cacheKey) {
         val list = paragraphs ?: emptyList()
         if (list.isEmpty()) emptyList()
         else list.chunked(6).map { chunk ->
             val b = SpannableStringBuilder()
-            for ((i, p) in chunk.withIndex()) {
-                b.append(p)
-                if (i < chunk.size - 1) b.append("\n\n")
-            }
-            // Freeze: toString would lose spans, keep builder as stable object
+            for ((i, p) in chunk.withIndex()) { b.append(p); if (i < chunk.size - 1) b.append("\n\n") }
             SpannableString(b)
         }
     }
 
     val displayTitle = if (bookName.isNotBlank()) "$bookName $chapter" else ""
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Text(
-            text = displayTitle,
-            color = textColor,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
-        )
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Text(text = displayTitle, color = textColor, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // FIX 6: LazyColumn ALWAYS composed. Never swap Box <-> LazyColumn.
-            // key(cacheKey) resets scroll to top WITHOUT post-frame scrollToItem.
-            androidx.compose.runtime.key(cacheKey) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
-                ) {
-                    itemsIndexed(
-                        items = chunked,
-                        key = { index, _ -> "$cacheKey-chunk-$index" },
-                        contentType = { _, _ -> "chunk" }
-                    ) { _, chunkText ->
-                        AndroidView(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                            factory = { ctx ->
-                                TextView(ctx).apply {
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                    setLineSpacing(0f, 1.45f)
-                                    setTextColor(textColorArgb)
-                                    breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                                    hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-                                    isVerticalScrollBarEnabled = false
-                                    movementMethod = object : LinkMovementMethod() {
-                                        override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
-                                            if (event.action == MotionEvent.ACTION_UP) {
-                                                val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
-                                                val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
-                                                val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
-                                                if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
-                                                val line = layout.getLineForVertical(y)
-                                                val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-                                                val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
-                                                if (link != null && link.url.startsWith("ew://verse")) {
-                                                    runCatching {
-                                                        val query = link.url.substringAfter("?", "")
-                                                        val params = query.split("&").associate {
-                                                            val parts = it.split("=", limit = 2)
-                                                            if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
+            if (chunked.isEmpty()) {
+                // FIX: Never blank white. Show loading / error / empty.
+                Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    when {
+                        isLoading -> Text("Loading commentary...", color = textColor, fontSize = 16.sp)
+                        hasError -> {
+                            Text("Commentary failed to load.", color = textColor, fontSize = 16.sp)
+                            Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
+                        }
+                        else -> Text("No commentary for $bookName $chapter yet.", color = textColor, fontSize = 16.sp)
+                    }
+                }
+            } else {
+                androidx.compose.runtime.key(cacheKey) {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                        itemsIndexed(items = chunked, key = { index, _ -> "$cacheKey-chunk-$index" }, contentType = { _, _ -> "chunk" }) { _, chunkText ->
+                            AndroidView(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                factory = { ctx ->
+                                    TextView(ctx).apply {
+                                        setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                        setLineSpacing(0f, 1.45f)
+                                        setTextColor(textColorArgb)
+                                        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                                        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+                                        isVerticalScrollBarEnabled = false
+                                        movementMethod = object : LinkMovementMethod() {
+                                            override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
+                                                if (event.action == MotionEvent.ACTION_UP) {
+                                                    val layout = widget.layout ?: return super.onTouchEvent(widget, buffer, event)
+                                                    val x = event.x.toInt() - widget.totalPaddingLeft + widget.scrollX
+                                                    val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
+                                                    if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
+                                                    val line = layout.getLineForVertical(y)
+                                                    val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+                                                    val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
+                                                    if (link != null && link.url.startsWith("ew://verse")) {
+                                                        runCatching {
+                                                            val query = link.url.substringAfter("?", "")
+                                                            val params = query.split("&").associate {
+                                                                val parts = it.split("=", limit = 2)
+                                                                if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
+                                                            }
+                                                            val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
+                                                            val c = params["chapter"]?.toIntOrNull() ?: currentChapter
+                                                            val v = params["verse"]?.toIntOrNull() ?: 1
+                                                            val end = params["endVerse"]?.toIntOrNull() ?: v
+                                                            currentOnVerseClick(b, c, v, end)
                                                         }
-                                                        val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
-                                                        val c = params["chapter"]?.toIntOrNull() ?: currentChapter
-                                                        val v = params["verse"]?.toIntOrNull() ?: 1
-                                                        val end = params["endVerse"]?.toIntOrNull() ?: v
-                                                        currentOnVerseClick(b, c, v, end)
+                                                        return true
                                                     }
-                                                    return true
                                                 }
+                                                return super.onTouchEvent(widget, buffer, event)
                                             }
-                                            return super.onTouchEvent(widget, buffer, event)
                                         }
                                     }
+                                },
+                                update = { textView ->
+                                    if (textView.tag !== chunkText) {
+                                        textView.tag = chunkText
+                                        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
+                                        textView.setTextColor(textColorArgb)
+                                        textView.text = chunkText
+                                    }
                                 }
-                            },
-                            update = { textView ->
-                                // FIX 7: Only setText when object actually changed.
-                                // chunked list is now stable via remember(), so this hits.
-                                if (textView.tag !== chunkText) {
-                                    textView.tag = chunkText
-                                    textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
-                                    textView.setTextColor(textColorArgb)
-                                    textView.text = chunkText
-                                }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(24.dp)
-                    .fillMaxHeight()
-                    .swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev)
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(24.dp)
-                    .fillMaxHeight()
-                    .swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev)
-            )
+            Box(modifier = Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
+            Box(modifier = Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
         }
     }
 }
