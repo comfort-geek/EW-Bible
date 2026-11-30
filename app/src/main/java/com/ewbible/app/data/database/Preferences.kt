@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ewbible.app.data.database.BookCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -23,12 +24,13 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class AppPreferences(context: Context) {
     private val appContext = context.applicationContext
 
-    // FIX: Serialize all writes. DataStore.edit is atomic per-call,
-    // but 2 concurrent calls (ViewModel saveReading + HomeScreen saveScroll)
-    // interleave and last-write-wins drops keys. Mutex = no lost scroll.
-    private val writeMutex = Mutex()
-
     companion object {
+        // FIX 1: Mutex in companion = shared across ALL instances.
+        // Old: private val in class = one Mutex per instance.
+        // HomeScreen creates one AppPreferences, ViewModel gets another,
+        // so they never actually locked each other out.
+        private val writeMutex = Mutex()
+
         val LAST_MODE = stringPreferencesKey("last_mode")
         val LAST_BOOK_ID = intPreferencesKey("last_book_id")
         val LAST_BOOK = stringPreferencesKey("last_book")
@@ -44,6 +46,12 @@ class AppPreferences(context: Context) {
         val DAILY_VERSE_BOOK_ID = intPreferencesKey("daily_verse_book_id")
         val DAILY_VERSE_CHAPTER = intPreferencesKey("daily_verse_chapter")
         val DAILY_VERSE_NUMBER = intPreferencesKey("daily_verse_number")
+
+        // FIX: One font range everywhere. Old: prefs used 12..28, UI used 12..20,
+        // so 24 stored -> UI clamped to 20 -> next launch still 24.
+        const val MIN_FONT_SIZE = 12f
+        const val MAX_FONT_SIZE = 20f
+        const val DEFAULT_FONT_SIZE = 16f
     }
 
     private val data: Flow<Preferences> = appContext.dataStore.data
@@ -56,7 +64,7 @@ class AppPreferences(context: Context) {
     val lastChapter: Flow<Int> = data.map { it[LAST_CHAPTER] ?: 1 }
     val lastVerse: Flow<Int> = data.map { it[LAST_VERSE] ?: 1 }
     val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
-    val fontSize: Flow<Float> = data.map { it[FONT_SIZE] ?: 16f }
+    val fontSize: Flow<Float> = data.map { it[FONT_SIZE] ?: DEFAULT_FONT_SIZE }
     val userName: Flow<String> = data.map { it[USER_NAME] ?: "Guest" }
     val userEmail: Flow<String> = data.map { it[USER_EMAIL] ?: "" }
     val lastScrollIndex: Flow<Int> = data.map { it[LAST_SCROLL_INDEX] ?: 0 }
@@ -70,8 +78,7 @@ class AppPreferences(context: Context) {
         if (bookId != null && chapter != null && verse != null) DailyVerseReference(bookId, chapter, verse) else null
     }
 
-    // FIX: One canonical writer for reading position. Everything else delegates to it,
-    // so no two methods fight over LAST_CHAPTER / LAST_VERSE.
+    // One canonical writer. Everything else delegates to it.
     suspend fun saveReadingPosition(
         bookId: Int? = null,
         book: String? = null,
@@ -84,8 +91,14 @@ class AppPreferences(context: Context) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 if (mode != null) prefs[LAST_MODE] = mode
-                if (bookId != null) prefs[LAST_BOOK_ID] = bookId
-                if (book != null) prefs[LAST_BOOK] = book
+                // FIX 2: Keep LAST_BOOK_ID and LAST_BOOK in sync.
+                // Old: bookId-only writes left LAST_BOOK stale, book-only
+                // writes left LAST_BOOK_ID stale -> restore opened wrong book.
+                // Now: pass either one, both keys are updated.
+                val resolvedId = bookId ?: book?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
+                val resolvedBook = book ?: bookId?.let { runCatching { BookCatalog.name(it) }.getOrNull() }
+                if (resolvedId != null && resolvedId in 1..66) prefs[LAST_BOOK_ID] = resolvedId
+                if (!resolvedBook.isNullOrBlank()) prefs[LAST_BOOK] = resolvedBook
                 if (chapter != null) prefs[LAST_CHAPTER] = chapter
                 if (verse != null) prefs[LAST_VERSE] = verse
                 if (scrollIndex != null) prefs[LAST_SCROLL_INDEX] = scrollIndex.coerceAtLeast(0)
@@ -114,6 +127,19 @@ class AppPreferences(context: Context) {
         return data.map { (it[LAST_SCROLL_INDEX] ?: 0) to (it[LAST_SCROLL_OFFSET] ?: 0) }.first()
     }
 
+    // Single read for restore, so book/chapter/scroll can't straddle a write.
+    suspend fun getLastReading(): LastReading {
+        return data.map {
+            LastReading(
+                bookId = it[LAST_BOOK_ID] ?: 1,
+                chapter = it[LAST_CHAPTER] ?: 1,
+                verse = it[LAST_VERSE] ?: 1,
+                scrollIndex = it[LAST_SCROLL_INDEX] ?: 0,
+                scrollOffset = it[LAST_SCROLL_OFFSET] ?: 0
+            )
+        }.first()
+    }
+
     suspend fun setDarkMode(enabled: Boolean) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs -> prefs[IS_DARK_MODE] = enabled }
@@ -122,7 +148,7 @@ class AppPreferences(context: Context) {
 
     suspend fun setFontSize(size: Float) {
         writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[FONT_SIZE] = size.coerceIn(12f, 28f) }
+            appContext.dataStore.edit { prefs -> prefs[FONT_SIZE] = size.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE) }
         }
     }
 
@@ -130,7 +156,7 @@ class AppPreferences(context: Context) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 prefs[IS_DARK_MODE] = darkMode
-                prefs[FONT_SIZE] = fontSize.coerceIn(12f, 28f)
+                prefs[FONT_SIZE] = fontSize.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
             }
         }
     }
@@ -148,7 +174,7 @@ class AppPreferences(context: Context) {
         saveReadingPosition(scrollIndex = index, scrollOffset = offset)
     }
 
-    // FIX: Alias for HomeScreen. Old HomeScreen called this, it didn't exist.
+    // Alias for HomeScreen
     suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
 
     suspend fun saveDailyVerse(date: String, reference: DailyVerseReference) {
@@ -173,3 +199,11 @@ class AppPreferences(context: Context) {
 }
 
 data class DailyVerseReference(val bookId: Int, val chapter: Int, val verse: Int)
+
+data class LastReading(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val scrollIndex: Int,
+    val scrollOffset: Int
+)
