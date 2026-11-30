@@ -393,8 +393,6 @@ fun HomeScreen(
         }
     }
 
-    // FIXED: Was 40-param SettingsPanel(...) -> VerifyError on Android 9
-    // Now 2 params: state + actions. Must match new SettingsPanel.kt
     SettingsPanel(
         state = SettingsPanelState(
             visible = settingsOpen,
@@ -414,6 +412,8 @@ fun HomeScreen(
             readingPlanId = state.readingPlanId,
             readingPlanDay = state.readingPlanDay,
             readingPlanDone = state.readingPlanDone,
+            // NEW: Start -> Continue
+            readingPlanStarted = state.readingPlanStarted,
             dailyVerseText = state.dailyVerseText,
             dailyVerseRef = state.dailyVerseRef,
             dailyVerseIsRead = state.dailyVerseRead,
@@ -426,6 +426,8 @@ fun HomeScreen(
             onSetReadingPlan = { viewModel.setReadingPlan(it) },
             onMarkReadingDayDone = { viewModel.markReadingDayDone() },
             onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
+            // NEW: saves started = true on first Start tap
+            onReadingPlanStarted = { viewModel.markReadingPlanStarted() },
             onDailyVerseRead = { viewModel.markDailyVerseRead() },
             onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
             onOpenDailyVerse = { settingsOpen = false; viewModel.openDailyVerse() },
