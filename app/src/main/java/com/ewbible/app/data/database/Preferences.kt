@@ -64,7 +64,12 @@ class AppPreferences(context: Context) {
     val lastChapter: Flow<Int> = data.map { it[LAST_CHAPTER] ?: 1 }
     val lastVerse: Flow<Int> = data.map { it[LAST_VERSE] ?: 1 }
     val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
-    val fontSize: Flow<Float> = data.map { it[FONT_SIZE] ?: DEFAULT_FONT_SIZE }
+    // FIX: Coerce on READ, not just on write. Old installs already have
+    // 24 / 28 stored, so the Flow must clamp them or consumers that
+    // don't re-coerce get 24.
+    val fontSize: Flow<Float> = data.map {
+        (it[FONT_SIZE] ?: DEFAULT_FONT_SIZE).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
+    }
     val userName: Flow<String> = data.map { it[USER_NAME] ?: "Guest" }
     val userEmail: Flow<String> = data.map { it[USER_EMAIL] ?: "" }
     val lastScrollIndex: Flow<Int> = data.map { it[LAST_SCROLL_INDEX] ?: 0 }
@@ -95,8 +100,13 @@ class AppPreferences(context: Context) {
                 // Old: bookId-only writes left LAST_BOOK stale, book-only
                 // writes left LAST_BOOK_ID stale -> restore opened wrong book.
                 // Now: pass either one, both keys are updated.
-                val resolvedId = bookId ?: book?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
-                val resolvedBook = book ?: bookId?.let { runCatching { BookCatalog.name(it) }.getOrNull() }
+                // FIX: If BOTH are passed and disagree, bookId wins as the
+                // canonical key and the name is derived from it, so a
+                // mismatched pair can never be written again.
+                val resolvedId = bookId
+                    ?: book?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
+                val resolvedBook = resolvedId?.let { runCatching { BookCatalog.name(it) }.getOrNull() }
+                    ?: book
                 if (resolvedId != null && resolvedId in 1..66) prefs[LAST_BOOK_ID] = resolvedId
                 if (!resolvedBook.isNullOrBlank()) prefs[LAST_BOOK] = resolvedBook
                 if (chapter != null) prefs[LAST_CHAPTER] = chapter
@@ -116,28 +126,59 @@ class AppPreferences(context: Context) {
     }
 
     suspend fun getLastBookId(): Int {
-        return data.map { it[LAST_BOOK_ID] ?: 1 }.first()
+        return getLastReading().bookId
     }
 
     suspend fun getLastChapter(): Int {
-        return data.map { it[LAST_CHAPTER] ?: 1 }.first()
+        return getLastReading().chapter
     }
 
     suspend fun getLastScroll(): Pair<Int, Int> {
-        return data.map { (it[LAST_SCROLL_INDEX] ?: 0) to (it[LAST_SCROLL_OFFSET] ?: 0) }.first()
+        val reading = getLastReading()
+        return reading.scrollIndex to reading.scrollOffset
     }
 
     // Single read for restore, so book/chapter/scroll can't straddle a write.
     suspend fun getLastReading(): LastReading {
-        return data.map {
-            LastReading(
-                bookId = it[LAST_BOOK_ID] ?: 1,
-                chapter = it[LAST_CHAPTER] ?: 1,
-                verse = it[LAST_VERSE] ?: 1,
-                scrollIndex = it[LAST_SCROLL_INDEX] ?: 0,
-                scrollOffset = it[LAST_SCROLL_OFFSET] ?: 0
-            )
-        }.first()
+        val prefs = data.first()
+        val storedId = prefs[LAST_BOOK_ID]
+        val storedBook = prefs[LAST_BOOK]
+        val bookIdFromName = storedBook?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
+            ?.takeIf { it in 1..66 }
+
+        // FIX: Legacy reconciliation. Old builds left LAST_BOOK and
+        // LAST_BOOK_ID out of sync (e.g. LAST_BOOK = "Exodus" but
+        // LAST_BOOK_ID = 1). Trust LAST_BOOK, it was what the UI
+        // actually displayed, and rewrite LAST_BOOK_ID so the next
+        // restore is already correct.
+        var bookId = storedId?.takeIf { it in 1..66 } ?: bookIdFromName ?: 1
+        if (storedId != null && bookIdFromName != null && storedId != bookIdFromName) {
+            bookId = bookIdFromName
+            val fixedId = bookId
+            writeMutex.withLock {
+                appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
+            }
+        } else if (storedId == null && bookIdFromName != null) {
+            val fixedId = bookIdFromName
+            writeMutex.withLock {
+                appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
+            }
+        }
+
+        // FIX: Validate chapter on read. If the stored book changed but the
+        // stored chapter didn't (e.g. book = Jude, chapter = 50), clamp it
+        // instead of restoring a chapter that doesn't exist.
+        val maxChapter = runCatching { BookCatalog.chapters(bookId) }.getOrDefault(1).coerceAtLeast(1)
+        val chapter = (prefs[LAST_CHAPTER] ?: 1).coerceIn(1, maxChapter)
+
+        return LastReading(
+            bookId = bookId,
+            chapter = chapter,
+            verse = (prefs[LAST_VERSE] ?: 1).coerceAtLeast(1),
+            scrollIndex = (prefs[LAST_SCROLL_INDEX] ?: 0).coerceAtLeast(0),
+            scrollOffset = (prefs[LAST_SCROLL_OFFSET] ?: 0).coerceAtLeast(0)
+        )
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
