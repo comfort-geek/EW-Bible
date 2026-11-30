@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.ewbible.app.MainActivity
+import com.ewbible.app.R
 import com.ewbible.app.data.database.AppDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,16 +19,11 @@ import kotlinx.coroutines.launch
 object DailyVerseNotifier {
 
     private const val CHANNEL_ID = "daily_verse_channel"
-    private const val NOTIFICATION_ID = 1001
-
-    // FIX: Single scope, won't leak, won't cancel on error
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val NOTIFICATION_ID = 1002
 
     fun showDailyVerse(context: Context) {
-        // FIX: Use applicationContext to avoid leaking Activity / Receiver
         val appContext = context.applicationContext
-
-        scope.launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val dao = AppDatabase.getInstance(appContext).bibleDao()
                 val verse = dao.getRandomVerse() ?: return@launch
@@ -65,10 +62,7 @@ object DailyVerseNotifier {
                 }
 
                 val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-                    // FIX: Use a proper notification icon - launcher_foreground will not show correctly / can crash on some devices
-                    // Create this file: res/drawable/ic_notification.xml (white, transparent background)
-                    // If you don't have it yet, temporarily use: android.R.drawable.ic_dialog_info
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle(title)
                     .setContentText(cleanedText)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(cleanedText))
@@ -77,7 +71,11 @@ object DailyVerseNotifier {
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .build()
 
-                manager.notify(NOTIFICATION_ID, notification)
+                try {
+                    NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, notification)
+                } catch (e: SecurityException) {
+                    // POST_NOTIFICATIONS denied
+                }
 
             } catch (e: Exception) {
                 e.printStackTrace()
