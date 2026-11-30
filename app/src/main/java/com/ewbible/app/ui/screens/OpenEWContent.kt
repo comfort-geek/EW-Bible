@@ -229,19 +229,28 @@ fun OpenEWContent(
     val currentOnVerseClick by rememberUpdatedState(onVerseClick)
     val currentOnNext by rememberUpdatedState(onNextChapter)
     val currentOnPrev by rememberUpdatedState(onPreviousChapter)
+    val currentOnPrefetch by rememberUpdatedState(onPrefetchChapter)
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
     val textColorArgb = textColor.toArgb()
 
-    // FIX 2: One listState PER CHAPTER. Old: one for lifetime + key() around
-    // LazyColumn didn't reset it, so new chapter opened halfway scrolled.
-    val listState = remember(cacheKey) { LazyListState() }
+    // FIX 1: Keep one LazyListState per chapter in a map. Old: remember(cacheKey)
+    // discarded the old state on chapter change, so going back lost scroll.
+    // Cap at 10 to bound memory.
+    val listStates = remember { LinkedHashMap<String, LazyListState>() }
+    val listState = listStates.getOrPut(cacheKey) { LazyListState() }
+    if (listStates.size > 10) {
+        val oldest = listStates.keys.firstOrNull { it != cacheKey }
+        if (oldest != null) listStates.remove(oldest)
+    }
 
     var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
 
-    // FIX 1: Key on commentaryHtml too. Old: only cacheKey, so when HTML
-    // arrived after Open EW opened, effect never re-ran and screen stayed blank.
-    LaunchedEffect(cacheKey, commentaryHtml) {
+    // FIX 3: Key on length + hashCode, not the full HTML string.
+    // Old: LaunchedEffect compared a huge HTML string with equals() on every recomposition.
+    val htmlLength = commentaryHtml.length
+    val htmlHash = commentaryHtml.hashCode()
+    LaunchedEffect(cacheKey, htmlLength, htmlHash) {
         val cached = getParsedCached(cacheKey)
         if (cached != null) { paragraphs = cached; return@LaunchedEffect }
         if (commentaryHtml.isBlank()) { paragraphs = null; return@LaunchedEffect }
@@ -249,13 +258,16 @@ fun OpenEWContent(
         val parsed = withContext(Dispatchers.Default) {
             getParsedCached(cacheKey) ?: parseHtml(bookName, chapter, htmlForThisChapter)?.also { putParsedCached(cacheKey, it) }
         }
-        if (cacheKey == "$bookName-$chapter") paragraphs = parsed
+        // Old stale-check `if (cacheKey == "$bookName-$chapter")` was a no-op
+        // (both sides captured from same composition). Cancellation of the old
+        // effect is what protects us — removed.
+        paragraphs = parsed
     }
 
     LaunchedEffect(cacheKey) {
         val id = BookCatalog.id(bookName)
-        if (chapter + 1 <= BookCatalog.chapters(id)) onPrefetchChapter(bookName, chapter + 1)
-        if (chapter > 1) onPrefetchChapter(bookName, chapter - 1)
+        if (chapter + 1 <= BookCatalog.chapters(id)) currentOnPrefetch(bookName, chapter + 1)
+        if (chapter > 1) currentOnPrefetch(bookName, chapter - 1)
     }
 
     val chunked: List<CharSequence> = remember(paragraphs, cacheKey) {
@@ -306,9 +318,18 @@ fun OpenEWContent(
                                                 val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
                                                 if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
                                                 val line = layout.getLineForVertical(y)
+                                                // FIX 2: Don't fire for taps past end of line.
+                                                // Old: getOffsetForHorizontal clamps to line end, so tapping
+                                                // blank space after a link opened the wrong verse.
+                                                if (x.toFloat() > layout.getLineRight(line)) return super.onTouchEvent(widget, buffer, event)
                                                 val offset = layout.getOffsetForHorizontal(line, x.toFloat())
                                                 val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
-                                                if (link != null && link.url.startsWith("ew://verse")) {
+                                                if (link != null) {
+                                                    // FIX 2: Only fire if tap is strictly inside the span.
+                                                    val spanStart = buffer.getSpanStart(link)
+                                                    val spanEnd = buffer.getSpanEnd(link)
+                                                    if (offset !in spanStart until spanEnd) return super.onTouchEvent(widget, buffer, event)
+                                                    if (!link.url.startsWith("ew://verse")) return super.onTouchEvent(widget, buffer, event)
                                                     runCatching {
                                                         val query = link.url.substringAfter("?", "")
                                                         val params = query.split("&").associate {
@@ -329,8 +350,6 @@ fun OpenEWContent(
                                     }
                                 }
                             },
-                            // FIX 3: Always apply size/color. Old: only inside
-                            // tag check, so font-size change never applied.
                             update = { textView ->
                                 textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveFontSize)
                                 textView.setTextColor(textColorArgb)
@@ -343,8 +362,9 @@ fun OpenEWContent(
                     }
                 }
             }
-            Box(modifier = Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
-            Box(modifier = Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
+            // FIX: 12dp edges, not 24dp. Old width ate vertical scrolls starting near edge.
+            Box(modifier = Modifier.align(Alignment.CenterStart).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
+            Box(modifier = Modifier.align(Alignment.CenterEnd).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
         }
     }
 }
