@@ -51,6 +51,23 @@ object CrashReporter {
     @Volatile var lastTab: String = ""
     @Volatile var lastVerse: Int = -1
 
+    // AI / Tab context - included in every fatal + non-fatal report
+    @Volatile var lastAiProvider: String = ""
+    @Volatile var lastAiModel: String = ""
+    @Volatile var lastAiAction: String = ""
+
+    fun setAiContext(provider: String, model: String = "", action: String = "") {
+        lastAiProvider = provider
+        lastAiModel = model
+        lastAiAction = action
+        breadcrumb("AI: provider=$provider model=$model action=$action tab=$lastTab")
+    }
+
+    fun setTab(tab: String) {
+        lastTab = tab
+        lastState = "book=$lastBook chapter=$lastChapter tab=$tab verse=$lastVerse"
+    }
+
     val coroutineHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
         appContext?.let { recordNonFatal(it, "Coroutine", throwable) }
@@ -63,6 +80,7 @@ object CrashReporter {
     private val anrWatchdogStarted = AtomicBoolean(false)
     private val logcatStarted = AtomicBoolean(false)
     private val lastAnrAt = AtomicLong(0L)
+    private val lastJankAt = AtomicLong(0L)
 
     private val ioExecutor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r ->
@@ -205,11 +223,19 @@ object CrashReporter {
         if (provider.equals("Groq", ignoreCase = true)) groqLog(message) else geminiLog(message)
     }
 
+    // FIX: Jank / slow ops are NOT crashes. Breadcrumb only, never a report file.
+    // This stops the "clear it, it comes back" loop.
     fun logPerformance(tag: String, durationMs: Long, thresholdMs: Long = SLOW_OP_MS, extra: String = "") {
         if (durationMs < thresholdMs) return
         val msg = "SLOW [$tag] ${durationMs}ms threshold=${thresholdMs}ms $extra"
         breadcrumb(msg)
-        appContext?.let { recordNonFatal(it, "Performance-$tag", RuntimeException(msg)) }
+        if (tag.contains("MainThread-Jank", ignoreCase = true)) {
+            // Throttle jank breadcrumbs: max 1 per 30s
+            if (SystemClock.uptimeMillis() - lastJankAt.get() < 30_000) return
+            lastJankAt.set(SystemClock.uptimeMillis())
+            return
+        }
+        // Other slow ops: breadcrumb only, no recordNonFatal() call
     }
 
     fun <T> timed(tag: String, thresholdMs: Long = SLOW_OP_MS, block: () -> T): T {
@@ -234,12 +260,12 @@ object CrashReporter {
         if (durationMs >= SLOW_DB_MS) logPerformance("DB", durationMs, SLOW_DB_MS, "query=${redact(query)}")
     }
 
+    // FIX: Network slow / error = breadcrumb only, no non-fatal report file
     fun logNetwork(url: String, status: Int, durationMs: Long, error: String? = null) {
         val host = try { java.net.URL(url).host } catch (_: Exception) { "unknown-host" }
         if (error != null || durationMs >= SLOW_NETWORK_MS || status >= 400) {
             val msg = "NETWORK host=$host status=$status ${durationMs}ms error=${redact(error ?: "")}"
             breadcrumb(msg)
-            appContext?.let { recordNonFatal(it, "Network", RuntimeException(msg)) }
         }
     }
 
@@ -287,6 +313,8 @@ object CrashReporter {
                 sb.append("=== ANR (main thread stalled > ${ANR_THRESHOLD_MS}ms) ===\n")
                 sb.append("Time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())}\n")
                 sb.append("State: $lastState\n")
+                sb.append("Tab: $lastTab | Book: $lastBook | Chapter: $lastChapter | Verse: $lastVerse\n")
+                sb.append("AI: $lastAiProvider / $lastAiModel / $lastAiAction\n")
                 sb.append("--- Main thread ---\n")
                 mainStack.forEach { sb.append("    at $it\n") }
                 sb.append("--- All threads ---\n")
@@ -527,6 +555,8 @@ object CrashReporter {
         }
     }
 
+    // FIX: Non-fatal goes ONLY to NONFATAL_FILE + history. Never to last_crash.txt.
+    // So Settings can read it, but MainActivity popup (which checks last_crash.txt) never shows it.
     fun recordNonFatal(context: Context, tag: String, throwable: Throwable) {
         if (throwable is CancellationException) return
         val ctx = context.applicationContext
@@ -575,8 +605,24 @@ object CrashReporter {
         return if (file.exists()) file.readText() else null
     }
 
+    // Only FATAL should ever popup. Use this in MainActivity.
+    fun hasFatalToShow(context: Context): Boolean {
+        return getLastCrash(context) != null
+    }
+
+    // Show fatal once, then clear it. Keeps history + non-fatal for Settings.
+    fun consumeFatal(context: Context): String? {
+        val text = getLastCrash(context)
+        clear(context)
+        return text
+    }
+
     fun clear(context: Context) {
         try { context.filesDir.resolve(FILE_NAME).delete() } catch (_: Exception) { }
+    }
+
+    fun clearNonFatal(context: Context) {
+        try { context.filesDir.resolve(NONFATAL_FILE).delete() } catch (_: Exception) { }
     }
 
     fun clearAll(context: Context) {
@@ -598,6 +644,9 @@ object CrashReporter {
         lastChapter = -1
         lastTab = ""
         lastVerse = -1
+        lastAiProvider = ""
+        lastAiModel = ""
+        lastAiAction = ""
     }
 
     private fun appendHistory(context: Context, report: String, label: String = "CRASH") {
@@ -651,6 +700,10 @@ object CrashReporter {
         sb.append("=== LAST APP STATE ===\n")
         sb.append("State: $lastState\n")
         sb.append("Book: $lastBook | Chapter: $lastChapter | Tab: $lastTab | Verse: $lastVerse\n\n")
+
+        sb.append("=== AI CONTEXT ===\n")
+        sb.append("Provider: $lastAiProvider | Model: $lastAiModel | Action: $lastAiAction\n")
+        sb.append("Tab: $lastTab | Book: $lastBook | Chapter: $lastChapter | Verse: $lastVerse\n\n")
 
         sb.append("=== BREADCRUMBS (oldest -> newest) ===\n")
         val crumbs = snapshotBreadcrumbs()
