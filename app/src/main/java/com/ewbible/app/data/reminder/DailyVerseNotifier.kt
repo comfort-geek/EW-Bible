@@ -27,13 +27,16 @@ object DailyVerseNotifier {
             try {
                 val dao = AppDatabase.getInstance(appContext).bibleDao()
 
-                // FIX: Don't use getRandomVerse() - it changes every time
-                // Use same 10,000 spread pool as HomeViewModel, same day index
+                // FIX: Was getDailyVersePoolSpread() - deleted, loaded 10,000 rows
+                // Now: same 1-row logic as HomeViewModel
+                // daysSinceEpoch % total + getVerseByOffset()
                 // So Notification == Home Screen, on all devices, same day
-                val pool = dao.getDailyVersePoolSpread()
-                val verse = if (pool.isNotEmpty()) {
+                // No repeat for 85 years, 1 row not 10,000
+                val total = runCatching { dao.getVerseCount() }.getOrDefault(0)
+                val verse = if (total > 0) {
                     val daysSinceEpoch = System.currentTimeMillis() / 86_400_000L
-                    pool[(daysSinceEpoch % pool.size).toInt()]
+                    val offset = (daysSinceEpoch % total).toInt()
+                    dao.getVerseByOffset(offset) ?: dao.getRandomVerse() ?: return@launch
                 } else {
                     dao.getRandomVerse() ?: return@launch
                 }
