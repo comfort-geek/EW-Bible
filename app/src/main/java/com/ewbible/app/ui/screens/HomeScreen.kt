@@ -401,13 +401,26 @@ fun HomeScreen(
         hasUnsyncedChanges = state.hasUnsyncedChanges,
         fontSize = state.fontSize, appTheme = state.appTheme, notesCount = state.notes.size,
         background = background, panel = panel, textColor = textColor, gold = gold,
-        // Reading Plan
+        // --- Reading Plan (synced) ---
         readingPlanId = state.readingPlanId,
         readingPlanDay = state.readingPlanDay,
         readingPlanDone = state.readingPlanDone,
         onSetReadingPlan = { viewModel.setReadingPlan(it) },
         onMarkReadingDayDone = { viewModel.markReadingDayDone() },
         onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
+        // --- Daily Verse (synced) ---
+        dailyVerseText = state.dailyVerseText,
+        dailyVerseRef = state.dailyVerseRef,
+        dailyVerseIsRead = state.dailyVerseIsRead,
+        dailyVerseIsFavorite = state.dailyVerseIsFavorite,
+        onDailyVerseRead = { viewModel.markDailyVerseRead() },
+        onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
+        onOpenDailyVerse = { settingsOpen = false; viewModel.openDailyVerse() },
+        // --- Reminder (synced) ---
+        reminderEnabled = state.reminderEnabled,
+        reminderHour = state.reminderHour,
+        reminderMinute = state.reminderMinute,
+        onReminderChanged = { enabled, hour, minute -> viewModel.setReminder(enabled, hour, minute) },
         onClose = { settingsOpen = false }, onFontSizeChange = { viewModel.setFontSize(it) }, onAppThemeChange = { viewModel.setAppTheme(it) },
         onShowNotes = { settingsOpen = false; showAllNotes = true },
         onOpenAiChat = { settingsOpen = false; viewModel.openAiChat() },
