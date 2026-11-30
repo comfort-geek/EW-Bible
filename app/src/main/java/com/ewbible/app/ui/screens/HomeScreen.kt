@@ -156,13 +156,15 @@ fun HomeScreen(
     val hasSummaryState by rememberUpdatedState(state.summary != null)
     val hasSummary = state.summary != null
 
-    // FIX: Keys now include book/chapter + first verse, not just verses.size.
-    // Old: Genesis 1 (31 verses) -> Genesis 2 (31 verses) never re-ran the
-    // effect when new verses arrived, because size was unchanged.
-    // Now: content change re-runs it even when size is identical.
-    LaunchedEffect(state.pendingScrollNonce, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.isReadingRestored, hasSummary) {
+    // FIX 1: Added state.summaryLoading to keys + guard.
+    // Old: scrolled with hasSummary=false (+0), then summary arrived
+    // and pushed list down by 1 = jump on first open.
+    // New: wait until summaryLoading=false, so we scroll ONCE with
+    // the correct hasSummary (+0 or +1).
+    LaunchedEffect(state.pendingScrollNonce, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.isReadingRestored, hasSummary, state.summaryLoading) {
         val target = state.pendingScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
+        if (state.summaryLoading) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
@@ -174,10 +176,11 @@ fun HomeScreen(
         viewModel.consumePendingScroll()
     }
 
-    // FIX: Same key fix as above for verse-specific scroll.
-    LaunchedEffect(pendingVerseScroll, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.pendingScroll, state.isReadingRestored, hasSummary) {
+    // FIX 2: Same guard for verse-specific scroll (Search / Notes / Open EW -> Bible).
+    LaunchedEffect(pendingVerseScroll, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.pendingScroll, state.isReadingRestored, hasSummary, state.summaryLoading) {
         val verseNum = pendingVerseScroll ?: return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
+        if (state.summaryLoading) return@LaunchedEffect
         if (state.pendingScroll != null) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
@@ -189,6 +192,9 @@ fun HomeScreen(
         pendingVerseScroll = null
     }
 
+    // FIX 3: Don't save scroll position while summary is still loading.
+    // Old: saved position with hasSummary=false, then on next open
+    // restored with hasSummary=true = off by 1.
     LaunchedEffect(listState, state.selectedTab, state.isReadingRestored) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
@@ -199,6 +205,7 @@ fun HomeScreen(
                 .onEach { (index, offset) -> latestIndex = index; latestOffset = offset }
                 .debounce(500)
                 .collect { (index, offset) ->
+                    if (state.summaryLoading) return@collect
                     val hasSummary = hasSummaryState
                     val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
                     if (verseIndex == 0 && offset == 0) return@collect
@@ -206,10 +213,12 @@ fun HomeScreen(
                 }
         } finally {
             if (latestIndex >= 0) {
-                val hasSummary = hasSummaryState
-                val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
-                if (!(verseIndex == 0 && latestOffset == 0)) {
-                    viewModel.saveScrollPosition(verseIndex, latestOffset)
+                if (!state.summaryLoading) {
+                    val hasSummary = hasSummaryState
+                    val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
+                    if (!(verseIndex == 0 && latestOffset == 0)) {
+                        viewModel.saveScrollPosition(verseIndex, latestOffset)
+                    }
                 }
             }
         }
