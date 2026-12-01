@@ -14,10 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -39,16 +43,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.readingplan.PlanProgress
+import com.ewbible.app.data.readingplan.getAllPlans
+import com.ewbible.app.data.reminder.ReminderManager
 import com.ewbible.app.data.util.NetworkMonitor
 import com.ewbible.app.data.util.SyncManager
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 enum class AppTheme { Light, Sepia, Dark }
 
 // ---------- WIRED SCREEN - use this one in your Nav / Main ----------
 @Composable
 fun SettingsScreen(
-    onReminderClick: () -> Unit,
+    onReminderClick: () -> Unit = {},
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -62,6 +71,21 @@ fun SettingsScreen(
     var fontSize by remember { mutableStateOf(18f) }
     var appTheme by remember { mutableStateOf(AppTheme.Light) }
     var keepScreenOn by remember { mutableStateOf(false) }
+
+    // --- WIRED: Reminder + Reading Plan ---
+    var showReminderDialog by remember { mutableStateOf(false) }
+    var showPlans by remember { mutableStateOf(false) }
+
+    if (showPlans) {
+        ReadingPlanScreen(
+            onBack = { showPlans = false },
+            onOpenChapter = { bookId, chapter ->
+                showPlans = false
+                onOpenChapter(bookId, chapter)
+            }
+        )
+        return
+    }
 
     SettingsTab(
         isSignedIn = firebaseUser != null,
@@ -77,7 +101,6 @@ fun SettingsScreen(
             scope.launch {
                 val result = googleAuth.signInWithGoogle(activity)
                 if (result.isSuccess) {
-                    // Pull saved settings back after sign-in
                     val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
                     loaded?.let {
                         (it["fontSize"] as? Number)?.let { v -> fontSize = v.toFloat() }
@@ -85,7 +108,6 @@ fun SettingsScreen(
                         (it["keepScreenOn"] as? Boolean)?.let { k -> keepScreenOn = k }
                     }
                 }
-                // If UserCancelled -> do nothing
             }
         },
         onSignOutClick = { scope.launch { googleAuth.signOut() } },
@@ -94,9 +116,17 @@ fun SettingsScreen(
                 SyncManager.syncNow(googleAuth, fontSize, appTheme.name, keepScreenOn)
             }
         },
-        onReminderClick = onReminderClick,
+        onReminderClick = {
+            onReminderClick()
+            showReminderDialog = true
+        },
+        onReadingPlanClick = { showPlans = true },
         modifier = modifier
     )
+
+    if (showReminderDialog) {
+        ReminderDialog(onDismiss = { showReminderDialog = false })
+    }
 }
 
 // ---------- UI ONLY - no logic here ----------
@@ -115,6 +145,7 @@ fun SettingsTab(
     onSignOutClick: () -> Unit,
     onSyncClick: () -> Unit,
     onReminderClick: () -> Unit,
+    onReadingPlanClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -232,6 +263,111 @@ fun SettingsTab(
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Reminder", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text(">")
+            }
+        }
+
+        // 6. READING PLAN - WIRED
+        Card(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Reading Plan", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(">")
+            }
+        }
+    }
+}
+
+// ---------- REMINDER DIALOG - WIRED TO ReminderManager ----------
+@Composable
+fun ReminderDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val current by ReminderManager.reminderFlow.collectAsState()
+    var showPicker by remember { mutableStateOf(false) }
+
+    if (showPicker) {
+        val now = Calendar.getInstance()
+        android.app.TimePickerDialog(
+            context,
+            { _, hour: Int, minute: Int ->
+                ReminderManager.setReminder(context, hour, minute)
+                ReminderManager.requestExactAlarmPermission(context)
+                showPicker = false
+                onDismiss()
+            },
+            current?.first ?: now.get(Calendar.HOUR_OF_DAY),
+            current?.second ?: now.get(Calendar.MINUTE),
+            false
+        ).show()
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reminder") },
+        text = { Text(if (current == null) "Set a daily time to read" else "Current: ${ReminderManager.getReminderText(context)}") },
+        confirmButton = {
+            TextButton(onClick = { showPicker = true }) {
+                Text(if (current == null) "Set Time" else "Change Time")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                if (current != null) ReminderManager.cancelReminder(context)
+                onDismiss()
+            }) { Text(if (current != null) "Cancel Reminder" else "Close") }
+        }
+    )
+}
+
+// ---------- READING PLAN SCREEN - WIRED TO ReadingPlan + PlanProgress ----------
+@Composable
+fun ReadingPlanScreen(
+    onBack: () -> Unit,
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit
+) {
+    val context = LocalContext.current
+    val done by PlanProgress.doneFlow.collectAsState()
+    var selectedPlanId by remember { mutableStateOf<String?>(null) }
+    val plans = remember { getAllPlans() }
+    val plan = plans.firstOrNull { it.id == selectedPlanId }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        TextButton(onClick = {
+            if (plan != null) selectedPlanId = null else onBack()
+        }) { Text("← Back") }
+
+        if (plan == null) {
+            Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
+            Spacer(modifier = Modifier.height(12.dp))
+            plans.forEach { p ->
+                val completed = p.days.count { PlanProgress.isDone(p.id, it.day) }
+                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clickable { selectedPlanId = p.id }) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(p.title, style = MaterialTheme.typography.titleMedium)
+                        Text(p.subtitle)
+                        Text("$completed / ${p.totalDays} days done")
+                    }
+                }
+            }
+        } else {
+            Text(plan.title, style = MaterialTheme.typography.headlineSmall)
+            Text(plan.subtitle)
+            Spacer(modifier = Modifier.height(12.dp))
+            LazyColumn {
+                items(plan.days) { day ->
+                    val isDone = done.contains("${plan.id}_${day.day}")
+                    Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) {
+                                Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium)
+                                Text(day.title)
+                            }
+                            Checkbox(
+                                checked = isDone,
+                                onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
