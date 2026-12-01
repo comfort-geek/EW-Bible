@@ -63,6 +63,8 @@ jobs:
       - name: Fix8 - duplicate BookCatalog + real BookCatalog API
         run: python3 fix8.py
 
+      - name: Fix9 - callable lists + Long overloads + reminders
+        run: python3 fix9.py
       # Verify - WARN ONLY, never stops the job
       - name: Verify no classifier files recreated
         run: |
