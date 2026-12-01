@@ -2,13 +2,15 @@ package com.ewbible.app.data.entity
 
 import androidx.room.*
 
-@Entity(tableName = "bible", indices = [Index(value = ["book_id", "chapter", "verse"], unique = true)])
+@Entity(tableName = "bible", primaryKeys = ["book_id", "chapter", "verse"])
 data class BibleEntity(
-    @PrimaryKey val id: Int,
     @ColumnInfo(name = "book_id") val bookId: Int,
     @ColumnInfo(name = "chapter") val chapter: Int,
     @ColumnInfo(name = "verse") val verse: Int,
-    @ColumnInfo(name = "text") val text: String
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "summary") val summary: String?,
+    @ColumnInfo(name = "what_happened") val whatHappened: String?,
+    @ColumnInfo(name = "application") val application: String?
 )
 
 @Entity(tableName = "books")
@@ -60,9 +62,10 @@ data class HighlightEntity(
         entity = ChatEntity::class,
         parentColumns = ["id"],
         childColumns = ["chatId"],
-        onDelete = ForeignKey.CASCADE
+        onDelete = ForeignKey.CASCADE,
+        onUpdate = ForeignKey.NO_ACTION
     )],
-    indices = [Index(value = ["chatId"])]
+    indices = [Index(value = ["chatId"], name = "index_messages_chatId")]
 )
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
