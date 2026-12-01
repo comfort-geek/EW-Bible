@@ -67,6 +67,14 @@ private val parsedCacheLock = Any()
 private fun getParsedCached(key: String): List<CharSequence>? = synchronized(parsedCacheLock) { parsedCache.get(key) }
 private fun putParsedCached(key: String, value: List<CharSequence>) = synchronized(parsedCacheLock) { parsedCache.put(key, value) }
 
+fun clearOpenEWCacheFor(bookName: String, chapter: Int) {
+    synchronized(parsedCacheLock) { parsedCache.remove("$bookName-$chapter") }
+}
+
+fun clearAllOpenEWCache() {
+    synchronized(parsedCacheLock) { parsedCache.evictAll() }
+}
+
 private fun parseHtml(bookName: String, chapter: Int, html: String): List<CharSequence>? {
     if (html.isBlank()) return null
     return runCatching {
@@ -75,15 +83,18 @@ private fun parseHtml(bookName: String, chapter: Int, html: String): List<CharSe
         spannable.getSpans(0, spannable.length, URLSpan::class.java).forEach { span ->
             spannable.setSpan(ForegroundColorSpan(0xFFC9A227.toInt()), spannable.getSpanStart(span), spannable.getSpanEnd(span), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        splitIntoParagraphs(if (spannable is SpannableString) spannable else SpannableString(spannable))
+        val split = splitIntoParagraphs(if (spannable is SpannableString) spannable else SpannableString(spannable))
+        if (split.isEmpty()) null else split
     }.getOrNull()
 }
 
 fun prewarmOpenEWCache(bookName: String, chapter: Int, html: String) {
     if (html.isBlank()) return
     val key = "$bookName-$chapter"
-    if (getParsedCached(key) != null) return
-    parseHtml(bookName, chapter, html)?.let { putParsedCached(key, it) }
+    val existing = getParsedCached(key)
+    if (!existing.isNullOrEmpty()) return
+    val parsed = parseHtml(bookName, chapter, html)
+    if (!parsed.isNullOrEmpty()) putParsedCached(key, parsed)
 }
 
 private fun cleanForHtml(html: String, bookName: String, chapter: Int): String {
@@ -240,19 +251,32 @@ fun OpenEWContent(
         }
     }
 
-    var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
+    // INSTANT: read cache synchronously on first frame. Empty list = miss, not cached.
+    var paragraphs by remember(cacheKey) {
+        mutableStateOf(getParsedCached(cacheKey)?.takeIf { it.isNotEmpty() })
+    }
 
     val htmlLength = commentaryHtml.length
     val htmlHash = commentaryHtml.hashCode()
     LaunchedEffect(cacheKey, htmlLength, htmlHash) {
         val cached = getParsedCached(cacheKey)
-        if (cached != null) { paragraphs = cached; return@LaunchedEffect }
-        if (commentaryHtml.isBlank()) { paragraphs = null; return@LaunchedEffect }
+        if (!cached.isNullOrEmpty()) {
+            if (paragraphs != cached) paragraphs = cached
+            return@LaunchedEffect
+        }
+        // No cache yet: keep previous paragraphs visible, parse in background.
+        // Never set paragraphs = null here, that causes blank flash on swipe.
+        if (commentaryHtml.isBlank()) return@LaunchedEffect
         val htmlForThisChapter = commentaryHtml
         val parsed = withContext(Dispatchers.Default) {
-            getParsedCached(cacheKey) ?: parseHtml(bookName, chapter, htmlForThisChapter)?.also { putParsedCached(cacheKey, it) }
+            getParsedCached(cacheKey)?.takeIf { it.isNotEmpty() }
+                ?: parseHtml(bookName, chapter, htmlForThisChapter)
         }
-        paragraphs = parsed
+        if (!parsed.isNullOrEmpty()) {
+            putParsedCached(cacheKey, parsed)
+            paragraphs = parsed
+        }
+        // If parsed is null/empty, keep paragraphs as-is. Do not cache empty.
     }
 
     LaunchedEffect(cacheKey) {
@@ -261,7 +285,6 @@ fun OpenEWContent(
         if (chapter > 1) onPrefetchChapter(bookName, chapter - 1)
     }
 
-    // NEW: log empty / error states - these were invisible before, no exception thrown
     LaunchedEffect(cacheKey, hasError, isLoading, commentaryHtml.length, paragraphs?.size) {
         if (isLoading) return@LaunchedEffect
         if (hasError) {
@@ -298,18 +321,24 @@ fun OpenEWContent(
             if (chunked.isEmpty()) {
                 Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     when {
-                        // REMOVED: Loading commentary... - blank while waiting
+                        // INSTANT OPEN: no loading text, blank while waiting
                         isLoading -> {
                             // Blank - no text
                         }
                         hasError -> {
                             Text("Commentary failed to load.", color = textColor, fontSize = 16.sp)
-                            Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
+                            Button(onClick = {
+                                clearOpenEWCacheFor(bookName, chapter)
+                                onRetry()
+                            }, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
                         }
                         else -> {
                             Text("No commentary for $bookName $chapter yet.", color = textColor, fontSize = 16.sp)
                             Spacer(modifier = Modifier.height(12.dp))
-                            Button(onClick = onRetry) { Text("Retry") }
+                            Button(onClick = {
+                                clearOpenEWCacheFor(bookName, chapter)
+                                onRetry()
+                            }) { Text("Retry") }
                         }
                     }
                 }
