@@ -69,7 +69,6 @@ class ChatViewModel(
     )
 
     init {
-        // Fill availableModels immediately so UI never sees empty list
         _state.update { it.copy(availableModels = availableModelsV13, selectedModel = "openai/gpt-oss-120b") }
     }
 
@@ -111,8 +110,6 @@ class ChatViewModel(
     fun refreshModels(context: Context) {
         viewModelScope.launch {
             runCatching { aiRepository.refreshModels(context) }
-            // After refresh, ensure UI still has v13 list (AiRepository holds remote list internally)
-            // Keep local v13 list as source of truth for UI dropdown
             _state.update { it.copy(availableModels = availableModelsV13) }
         }
     }
@@ -124,7 +121,6 @@ class ChatViewModel(
                 it.copy(
                     chats = entities.map { ChatItem(it.id, it.title, it.ref) },
                     chatsLoaded = true,
-                    // FIX: ensure availableModels never empty after load
                     availableModels = if (it.availableModels.isEmpty()) availableModelsV13 else it.availableModels
                 )
             }
@@ -154,8 +150,6 @@ class ChatViewModel(
             val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
             val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
             bibleRef = entity.ref
-            // FIX: Don't force NKJV - keep current translation user was using
-            // chatTranslation stays as-is
             _state.update {
                 it.copy(
                     currentChatId = chatId,
@@ -239,7 +233,6 @@ class ChatViewModel(
                 if (aiText.isBlank()) aiText = "Sorry, I couldn't get an answer. Please try again."
             }
 
-            // CHANGED: provider from AiRepository - Groq / Gemini / OpenRouter
             val aiMsg = ChatMessage(
                 text = aiText,
                 isUser = false,
@@ -317,9 +310,10 @@ class ChatViewModel(
             }.joinToString("\n") { "${it.verse}: ${it.text}" }
                 .take(3500)
 
-            val summaryRaw = runCatching { bibleDao.getSummary(bookId, chapter) }.getOrNull()
-            val summaryText = if (summaryRaw != null) {
-                "Summary: ${summaryRaw.summary}\nWhat happened: ${summaryRaw.whatHappened}\nApplication: ${summaryRaw.application}"
+            // FIXED: Summary is in bible on verse 1 - no summaries table anymore
+            val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
+            val summaryText = if (firstVerse?.summary != null) {
+                "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}"
             } else ""
             val summaryCapped = summaryText.take(1000)
 
