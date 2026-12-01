@@ -36,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -187,9 +186,8 @@ private fun splitIntoParagraphs(full: SpannableString): List<CharSequence> {
 
 @Composable
 private fun Modifier.swipeChapter(onNextChapter: () -> Unit, onPreviousChapter: () -> Unit): Modifier {
-    val nextState by rememberUpdatedState(onNextChapter)
-    val prevState by rememberUpdatedState(onPreviousChapter)
-    return pointerInput(Unit) {
+    // FIX: was pointerInput(Unit) + rememberUpdatedState -> stale chapter callbacks.
+    return pointerInput(onNextChapter, onPreviousChapter) {
         var totalDx = 0f
         var totalDy = 0f
         var fired = false
@@ -200,7 +198,7 @@ private fun Modifier.swipeChapter(onNextChapter: () -> Unit, onPreviousChapter: 
                 totalDy += abs(change.position.y - change.previousPosition.y)
                 if (abs(totalDx) > 110 * density && abs(totalDx) > abs(totalDy) * 2f) {
                     fired = true
-                    if (totalDx < 0) nextState() else prevState()
+                    if (totalDx < 0) onNextChapter() else onPreviousChapter()
                 }
             },
             onDragEnd = { totalDx = 0f; totalDy = 0f; fired = false },
@@ -224,27 +222,16 @@ fun OpenEWContent(
     onRetry: () -> Unit = {},
     onPrefetchChapter: (book: String, chapter: Int) -> Unit = { _, _ -> },
 ) {
-    val currentBookName by rememberUpdatedState(bookName)
-    val currentChapter by rememberUpdatedState(chapter)
-    val currentOnVerseClick by rememberUpdatedState(onVerseClick)
-    val currentOnNext by rememberUpdatedState(onNextChapter)
-    val currentOnPrev by rememberUpdatedState(onPreviousChapter)
-    val currentOnPrefetch by rememberUpdatedState(onPrefetchChapter)
+    // FIX: removed all rememberUpdatedState wrappers - they captured stale book/chapter
+    // inside AndroidView link clicks. Use params directly, they are fresh each recomposition.
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
     val textColorArgb = textColor.toArgb()
 
-    // FIX 1: Keep one LazyListState per chapter in a map. Old: remember(cacheKey)
-    // discarded the old state on chapter change, so going back lost scroll.
-    // Cap at 10 to bound memory.
     val listStates = remember { LinkedHashMap<String, LazyListState>() }
-    // FIX: getOrPut runs once per chapter inside remember, not on every recomposition.
     val listState = remember(cacheKey) {
         listStates.getOrPut(cacheKey) { LazyListState() }
     }
-    // FIX: Eviction is a side-effect, so it lives in an effect, not in composition.
-    // Old: removing from listStates during composition could drop state mid-frame
-    // on rapid chapter hopping.
     LaunchedEffect(cacheKey) {
         if (listStates.size > 10) {
             val oldest = listStates.keys.firstOrNull { it != cacheKey }
@@ -254,8 +241,6 @@ fun OpenEWContent(
 
     var paragraphs by remember(cacheKey) { mutableStateOf(getParsedCached(cacheKey)) }
 
-    // FIX 3: Key on length + hashCode, not the full HTML string.
-    // Old: LaunchedEffect compared a huge HTML string with equals() on every recomposition.
     val htmlLength = commentaryHtml.length
     val htmlHash = commentaryHtml.hashCode()
     LaunchedEffect(cacheKey, htmlLength, htmlHash) {
@@ -271,8 +256,8 @@ fun OpenEWContent(
 
     LaunchedEffect(cacheKey) {
         val id = BookCatalog.id(bookName)
-        if (chapter + 1 <= BookCatalog.chapters(id)) currentOnPrefetch(bookName, chapter + 1)
-        if (chapter > 1) currentOnPrefetch(bookName, chapter - 1)
+        if (chapter + 1 <= BookCatalog.chapters(id)) onPrefetchChapter(bookName, chapter + 1)
+        if (chapter > 1) onPrefetchChapter(bookName, chapter - 1)
     }
 
     val chunked: List<CharSequence> = remember(paragraphs, cacheKey) {
@@ -323,14 +308,10 @@ fun OpenEWContent(
                                                 val y = event.y.toInt() - widget.totalPaddingTop + widget.scrollY
                                                 if (y < 0 || y > layout.height) return super.onTouchEvent(widget, buffer, event)
                                                 val line = layout.getLineForVertical(y)
-                                                // FIX 2: Don't fire for taps past end of line.
-                                                // Old: getOffsetForHorizontal clamps to line end, so tapping
-                                                // blank space after a link opened the wrong verse.
                                                 if (x.toFloat() > layout.getLineRight(line)) return super.onTouchEvent(widget, buffer, event)
                                                 val offset = layout.getOffsetForHorizontal(line, x.toFloat())
                                                 val link = buffer.getSpans(offset, offset, URLSpan::class.java).firstOrNull()
                                                 if (link != null) {
-                                                    // FIX 2: Only fire if tap is strictly inside the span.
                                                     val spanStart = buffer.getSpanStart(link)
                                                     val spanEnd = buffer.getSpanEnd(link)
                                                     if (offset !in spanStart until spanEnd) return super.onTouchEvent(widget, buffer, event)
@@ -341,11 +322,12 @@ fun OpenEWContent(
                                                             val parts = it.split("=", limit = 2)
                                                             if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
                                                         }
-                                                        val b = params["book"]?.takeIf { it.isNotBlank() } ?: currentBookName
-                                                        val c = params["chapter"]?.toIntOrNull() ?: currentChapter
+                                                        // FIX: use params directly, not stale currentBookName/currentChapter
+                                                        val b = params["book"]?.takeIf { it.isNotBlank() } ?: bookName
+                                                        val c = params["chapter"]?.toIntOrNull() ?: chapter
                                                         val v = params["verse"]?.toIntOrNull() ?: 1
                                                         val end = params["endVerse"]?.toIntOrNull() ?: v
-                                                        currentOnVerseClick(b, c, v, end)
+                                                        onVerseClick(b, c, v, end)
                                                     }
                                                     return true
                                                 }
@@ -367,9 +349,8 @@ fun OpenEWContent(
                     }
                 }
             }
-            // FIX: 12dp edges, not 24dp. Old width ate vertical scrolls starting near edge.
-            Box(modifier = Modifier.align(Alignment.CenterStart).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
-            Box(modifier = Modifier.align(Alignment.CenterEnd).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = currentOnNext, onPreviousChapter = currentOnPrev))
+            Box(modifier = Modifier.align(Alignment.CenterStart).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter))
+            Box(modifier = Modifier.align(Alignment.CenterEnd).width(12.dp).fillMaxHeight().swipeChapter(onNextChapter = onNextChapter, onPreviousChapter = onPreviousChapter))
         }
     }
 }
