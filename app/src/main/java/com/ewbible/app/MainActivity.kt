@@ -1,6 +1,8 @@
 package com.ewbible.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        AppLogger.log("PERMISSION", "Notification permission granted=$granted")
         CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
     }
 
@@ -60,11 +63,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isCurrentlyOnline(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (e: Throwable) {
+            // Generic - any error here should not crash startup
+            AppLogger.log("NETWORK", "isCurrentlyOnline failed: ${e.message}")
+            CrashReporter.recordNonFatal("MainActivity-OnlineCheck", e)
+            false
+        }
     }
 
     // Holds everything that used to block onCreate
@@ -74,73 +84,98 @@ class MainActivity : ComponentActivity() {
         val preferences: AppPreferences,
         val aiRepository: AiRepository,
         val savedCrash: String?,
-        val dbError: String?
+        val startupError: String?
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         askNotificationPermission()
+        AppLogger.log("APP", "MainActivity.onCreate")
         CrashReporter.breadcrumb(this, "MainActivity.onCreate")
 
         val preferences = AppPreferences(applicationContext)
         val aiRepository = AiRepository()
 
         var startup by mutableStateOf<Startup?>(null)
+        var startupFailed by mutableStateOf<String?>(null)
 
         // ALL blocking work here, off main thread. UI shows Loading immediately.
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                // 1. Crash files - was ~2s on main thread, now background
-                val savedCrash = CrashReporter.getLastCrashAsync(this@MainActivity)
-                if (savedCrash != null) {
-                    CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
-                } else if (CrashReporter.getLastNonFatalAsync(this@MainActivity) != null) {
-                    CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
-                }
+        lifecycleScope.launch(CrashReporter.coroutineHandler) {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    // 1. Previous crash - generic, any crash from any screen
+                    val savedCrash = try {
+                        CrashReporter.getLastCrashAsync(this@MainActivity)
+                    } catch (e: Throwable) {
+                        AppLogger.log("CRASH", "Failed to read last crash: ${e.message}")
+                        null
+                    }
+                    if (savedCrash != null) {
+                        CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
+                        AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
+                    } else {
+                        val nonFatal = try { CrashReporter.getLastNonFatalAsync(this@MainActivity) } catch (_: Throwable) { null }
+                        if (nonFatal != null) {
+                            CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
+                        }
+                    }
 
-                // 2. SyncManager - was FirebaseAuth on main thread (~572ms)
-                val sync = try {
-                    SyncManager().also { CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK") }
-                } catch (e: Throwable) {
-                    CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
-                    null
-                }
+                    // 2. SyncManager - generic catch, any error
+                    val sync = try {
+                        SyncManager().also {
+                            AppLogger.log("SYNC", "SyncManager init OK")
+                            CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK")
+                        }
+                    } catch (e: Throwable) {
+                        AppLogger.log("SYNC", "SyncManager init FAILED: ${e.message}")
+                        CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
+                        null
+                    }
 
-                // 3. DB - was Room open on main thread
-                var dbError: String? = null
-                var dao: BibleDao? = null
-                try {
-                    dao = AppDatabase.getInstance(applicationContext).bibleDao()
-                    // DB file diagnostic - this is what will show in Debug Logs
-                    val dbFile = applicationContext.getDatabasePath("ew_bible.db")
-                    // Room name may differ - list actual db files so we see the real one
-                    val dbDir = applicationContext.getDatabasePath("x").parentFile
-                    val dbList = dbDir?.listFiles()?.filter { it.name.endsWith(".db") }
-                        ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" } ?: "(no db dir)"
-                    CrashReporter.dbLog("dao OK, dbFiles: $dbList")
-                } catch (e: Throwable) {
-                    dbError = e.toString() + "\n" + (e.cause?.toString() ?: "")
-                    CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
-                    CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                    // 3. DB - generic catch, any error. Don't assume DB name.
+                    var startupError: String? = null
+                    var dao: BibleDao? = null
+                    try {
+                        dao = AppDatabase.getInstance(applicationContext).bibleDao()
+                        // Generic DB diagnostic - list ALL db files, not one hardcoded name
+                        val dbDir = applicationContext.getDatabasePath("x").parentFile
+                        val dbList = dbDir?.listFiles()
+                            ?.filter { it.name.endsWith(".db") }
+                            ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" }
+                            ?: "(no db dir)"
+                        AppLogger.log("DB", "DAO OK, dbFiles: $dbList")
+                        CrashReporter.dbLog("dao OK, dbFiles: $dbList")
+                    } catch (e: Throwable) {
+                        startupError = e.toString() + "\n" + (e.cause?.toString() ?: "")
+                        AppLogger.log("DB", "DB INIT FAILED: ${e.message} cause=${e.cause}")
+                        CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
+                        CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                    }
+                    Startup(dao, sync, preferences, aiRepository, savedCrash, startupError)
                 }
-                Startup(dao, sync, preferences, aiRepository, savedCrash, dbError)
+            } catch (e: Throwable) {
+                // Generic - if startup itself throws for ANY reason, show it instead of infinite Loading
+                AppLogger.log("STARTUP", "Startup FAILED: ${e.message}")
+                CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup", e)
+                startupFailed = e.toString() + "\n" + (e.cause?.toString() ?: "")
+                null
             }
-            startup = result
+            if (result != null) startup = result
         }
 
         setContent {
             val isDarkMode by preferences.isDarkMode.collectAsState(initial = null)
             val useDarkTheme = isDarkMode ?: false
             val current = startup
+            val failed = startupFailed
 
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
 
-            // Show popup only once startup finishes and a fatal exists
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
-                    crashText = current.savedCrash
+                    crashText = current.savedCrash ?: ""
                     showCrashDialog = true
                 }
             }
@@ -148,14 +183,23 @@ class MainActivity : ComponentActivity() {
             EWBibleTheme(darkTheme = useDarkTheme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
-                        current == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                        current.dbError != null -> Box(
+                        // Generic startup failure - show it, never infinite spinner
+                        failed != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
-                                "Database failed to open.\n\n${current.dbError}\n\nTake a screenshot, or copy this from the crash report.",
+                                "Startup failed.\n\n$failed\n\nTake a screenshot, or check Settings > Debug Logs.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        current == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        current.startupError != null -> Box(
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                        ) {
+                            Text(
+                                "Database failed to open.\n\n${current.startupError}\n\nTake a screenshot, or copy this from the crash report.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -186,10 +230,15 @@ class MainActivity : ComponentActivity() {
                                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                                         homeViewModel.setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
                                     }
+                                    override fun onUnavailable() {
+                                        AppLogger.log("NETWORK", "Network unavailable")
+                                    }
                                 }
                                 val request = NetworkRequest.Builder()
                                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-                                cm.registerNetworkCallback(request, callback)
+                                try { cm.registerNetworkCallback(request, callback) } catch (e: Throwable) {
+                                    AppLogger.log("NETWORK", "registerNetworkCallback failed: ${e.message}")
+                                }
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
                             }
                             HomeScreen(viewModel = homeViewModel, chatViewModel = chatViewModel)
@@ -198,9 +247,20 @@ class MainActivity : ComponentActivity() {
                     if (showCrashDialog) {
                         CrashReportDialog(
                             crashText = crashText,
-                            onCopy = { },
+                            onCopy = {
+                                // FIXED: Copy actually works now - generic for any crash text
+                                try {
+                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Crash Report", crashText))
+                                    AppLogger.log("CRASH", "Crash report copied to clipboard")
+                                } catch (e: Throwable) {
+                                    AppLogger.log("CRASH", "Copy failed: ${e.message}")
+                                }
+                            },
                             onClear = {
-                                CrashReporter.consumeFatal(this@MainActivity)
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    CrashReporter.consumeFatalAsync(this@MainActivity)
+                                }
                                 crashText = ""; showCrashDialog = false
                             },
                             onDismiss = { showCrashDialog = false }
