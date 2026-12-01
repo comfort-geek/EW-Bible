@@ -175,8 +175,8 @@ object CommentaryHelper {
         putHtmlCached(k, html)
     }
 
-    // Preload next/prev WITHOUT BookCatalog - pass totalChapters in
-    // When BookCatalog comes, we will switch this back to BookCatalog.chapters()
+    // Preload next + prev chapter in background
+    // totalChapters comes from BookCatalog via the ViewModel
     fun preloadNext(
         scope: CoroutineScope,
         currentBookId: Int,
