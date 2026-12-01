@@ -37,22 +37,19 @@ jobs:
           rm -rf .gradle
           gradle clean --no-daemon
 
-      # Purge BEFORE fix.py: dotted folders + classifier files that caused
-      # "Package conflicts with classifier com.ewbible.app.data.database"
+      # Purge BEFORE fix.py: dotted folders + classifier files
+      # NOTE: Do NOT delete CommentaryHelper.kt / VerseSearchResult.kt here -
+      # Part 5 / Part 6 recreate them, they are real files now.
       - name: Purge dotted folders + classifier files
         run: |
           echo "--- Before purge ---"
           find app/src/main/java -name "*com.ewbible*" -print || true
           find app/src/main/java -name "*com.ewbible*" -exec rm -rf {} + || true
-          # Classifier files: a file named database.kt / entity.kt / dao.kt
-          # in com/ewbible/app/data/ defines class database/entity/dao
-          # which conflicts with the package of the same name
           rm -f app/src/main/java/com/ewbible/app/data/database.kt
           rm -f app/src/main/java/com/ewbible/app/data/entity.kt
           rm -f app/src/main/java/com/ewbible/app/data/dao.kt
           rm -f app/src/main/java/com/ewbible/app/data/data.kt
           rm -f app/src/main/java/com/ewbible/app/data/app.kt
-          # Any lowercase .kt file = package name, not a class - delete it
           find app/src/main/java -name "*.kt" | while read f; do
             base=$(basename "$f" .kt)
             case "$base" in
@@ -63,11 +60,10 @@ jobs:
           find app/src/main/java -type d | sort
           git status --porcelain || true
 
-      - name: Auto-fix safe errors
+      - name: Auto-fix safe errors (Parts 0-6)
         run: python3 fix.py
 
-      # Verify fix.py did NOT recreate the classifier files
-      # If this fails, fix.py Part 2 is still creating database.kt etc.
+      # Verify Parts 0-2: no classifier / dotted / old duplicates recreated
       - name: Verify no classifier files recreated
         run: |
           echo "Checking for classifier files..."
@@ -79,12 +75,40 @@ jobs:
           echo "Checking for old Entity duplicates..."
           ls app/src/main/java/com/ewbible/app/data/database/BibleEntity.kt && echo "FAIL: BibleEntity.kt still exists!" && exit 1 || echo "OK: no BibleEntity.kt"
 
+      # Verify Part 5: CommentaryHelper exists, ViewModels have receivers
+      - name: Verify Part 5 - CommentaryHelper + DAO receivers
+        run: |
+          echo "Checking CommentaryHelper (Part 5)..."
+          test -f app/src/main/java/com/ewbible/app/data/database/CommentaryHelper.kt || { echo "FAIL: CommentaryHelper.kt missing!"; exit 1; }
+          echo "OK: CommentaryHelper.kt exists"
+          grep -q "object CommentaryHelper" app/src/main/java/com/ewbible/app/data/database/CommentaryHelper.kt || { echo "FAIL: CommentaryHelper has no object!"; exit 1; }
+          echo "Checking HomeViewModel has no bare searchVerses()..."
+          grep -n "searchVerses(" app/src/main/java/com/ewbible/app/ui/viewmodel/HomeViewModel.kt | grep -v "bibleDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare searchVerses() still in HomeViewModel!" && exit 1 || echo "OK: no bare searchVerses() in HomeViewModel"
+          echo "Checking ChatViewModel has no bare getChatById()..."
+          grep -n "getChatById(" app/src/main/java/com/ewbible/app/ui/viewmodel/ChatViewModel.kt | grep -v "userDataDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare getChatById() still in ChatViewModel!" && exit 1 || echo "OK: no bare getChatById() in ChatViewModel"
+
+      # Verify Part 6: no wrong-package imports left, VerseSearchResult exists, reminders fixed
+      - name: Verify Part 6 - wrong-package imports + VerseSearchResult
+        run: |
+          echo "Checking no database.BibleEntity / BookEntity / ChatEntity imports left..."
+          grep -r "import com.ewbible.app.data.database.BibleEntity" app/src/main/java --include="*.kt" && echo "FAIL: database.BibleEntity import still exists!" && exit 1 || echo "OK: no database.BibleEntity import"
+          grep -r "import com.ewbible.app.data.database.BookEntity" app/src/main/java --include="*.kt" && echo "FAIL: database.BookEntity import still exists!" && exit 1 || echo "OK: no database.BookEntity import"
+          grep -r "import com.ewbible.app.data.database.ChatEntity" app/src/main/java --include="*.kt" && echo "FAIL: database.ChatEntity import still exists!" && exit 1 || echo "OK: no database.ChatEntity import"
+          grep -r "import com.ewbible.app.data.database.BibleDao" app/src/main/java --include="*.kt" && echo "FAIL: database.BibleDao import still exists!" && exit 1 || echo "OK: no database.BibleDao import"
+          echo "Checking VerseSearchResult (Part 6)..."
+          test -f app/src/main/java/com/ewbible/app/data/entity/VerseSearchResult.kt || { echo "FAIL: VerseSearchResult.kt missing!"; exit 1; }
+          echo "OK: VerseSearchResult.kt exists"
+          echo "Checking reminders (Part 6)..."
+          grep -r "R.mipmap" app/src/main/java --include="*.kt" && echo "FAIL: R.mipmap still exists!" && exit 1 || echo "OK: no R.mipmap"
+          grep -r "Notification.Builder(" app/src/main/java --include="*.kt" | grep -v "NotificationCompat" && echo "FAIL: Notification.Builder still exists!" && exit 1 || echo "OK: no Notification.Builder"
+          echo "All Part 5 + Part 6 checks passed"
+
       - name: Commit auto-fixes if any
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || git commit -m "Auto-fix missing imports"
+          git diff --cached --quiet || git commit -m "Auto-fix missing imports (Parts 0-6)"
           git push || true
 
       - name: Build Debug APK
