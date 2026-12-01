@@ -1,10 +1,11 @@
-# Fixes missing imports + missing classes in ANY .kt file in your app
-# Room + Compose + Android UI
+# fix.py - FINAL: Forces DB to match REAL ewbible.db (Pydroid scan)
+# Part 1: missing imports (any .kt, any path)
+# Part 2: create ANY missing class (any path)
+# Part 3: FORCE DB structure - overwrite DB classes to match real DB
 import pathlib
 import re
 
 FIXES = {
-    # --- Room / Database ---
     "Migration(": "import androidx.room.migration.Migration",
     "RoomDatabase": "import androidx.room.RoomDatabase",
     "@Database": "import androidx.room.Database",
@@ -18,13 +19,11 @@ FIXES = {
     "@Delete": "import androidx.room.Delete",
     "@TypeConverter": "import androidx.room.TypeConverter",
     "@TypeConverters": "import androidx.room.TypeConverters",
-    # --- Compose ---
     "@Composable": "import androidx.compose.runtime.Composable",
     "remember(": "import androidx.compose.runtime.remember",
     "mutableStateOf(": "import androidx.compose.runtime.mutableStateOf",
     "LaunchedEffect(": "import androidx.compose.runtime.LaunchedEffect",
     "collectAsState(": "import androidx.compose.runtime.collectAsState",
-    # --- Compose UI ---
     "Modifier": "import androidx.compose.ui.Modifier",
     "Column(": "import androidx.compose.foundation.layout.Column",
     "Row(": "import androidx.compose.foundation.layout.Row",
@@ -40,7 +39,6 @@ FIXES = {
     "items(": "import androidx.compose.foundation.lazy.items",
     "verticalScroll(": "import androidx.compose.foundation.verticalScroll",
     "rememberScrollState(": "import androidx.compose.foundation.rememberScrollState",
-    # --- Material 3 ---
     "MaterialTheme": "import androidx.compose.material3.MaterialTheme",
     "Text(": "import androidx.compose.material3.Text",
     "Button(": "import androidx.compose.material3.Button",
@@ -53,12 +51,10 @@ FIXES = {
     "TextField(": "import androidx.compose.material3.TextField",
     "FloatingActionButton(": "import androidx.compose.material3.FloatingActionButton",
     "CircularProgressIndicator(": "import androidx.compose.material3.CircularProgressIndicator",
-    # --- Android / Common ---
     "Intent(": "import android.content.Intent",
     "Bundle": "import android.os.Bundle",
     "Log.": "import android.util.Log",
     "Toast": "import android.widget.Toast",
-    # --- ViewModel / Hilt / Coroutines ---
     "ViewModel": "import androidx.lifecycle.ViewModel",
     "viewModelScope": "import androidx.lifecycle.viewModelScope",
     "HiltViewModel": "import dagger.hilt.android.lifecycle.HiltViewModel",
@@ -74,12 +70,7 @@ FIXES = {
     "StateFlow": "import kotlinx.coroutines.flow.StateFlow",
     "MutableStateFlow": "import kotlinx.coroutines.flow.MutableStateFlow",
 }
-
-EXTRA = [
-    "import androidx.compose.runtime.getValue",
-    "import androidx.compose.runtime.setValue",
-]
-
+EXTRA = ["import androidx.compose.runtime.getValue", "import androidx.compose.runtime.setValue"]
 ROOT = pathlib.Path(".")
 SRC = pathlib.Path("app/src/main/java")
 SKIP = {"build", ".gradle", ".git", ".idea"}
@@ -92,7 +83,195 @@ def all_kt():
         out.append(p)
     return out
 
-# ---------- PART 1: YOUR OLD FIX - missing imports ----------
+def write(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    print(f"FORCED {path}")
+
+# ---------- PART 3 FIRST: FORCE REAL DB STRUCTURE ----------
+# This runs FIRST so Part 1/2 don't create wrong generic DB classes
+BASE = "com.ewbible.app.data"
+DB_FILES = {
+    # Entities - exact columns / PKs from Pydroid scan of ewbible.db
+    f"{BASE}.entity.BibleVerse": (f"{BASE}/entity/BibleVerse.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+@Entity(tableName = "bible", primaryKeys = ["book_id", "chapter", "verse"])
+data class BibleVerse(
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "summary") val summary: String? = null,
+    @ColumnInfo(name = "what_happened") val whatHappened: String? = null,
+    @ColumnInfo(name = "application") val application: String? = null
+)
+"""),
+    f"{BASE}.entity.Book": (f"{BASE}/entity/Book.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+@Entity(tableName = "books")
+data class Book(
+    @PrimaryKey @ColumnInfo(name = "id") val id: Int,
+    @ColumnInfo(name = "key") val key: String,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "testament") val testament: String
+)
+"""),
+    f"{BASE}.entity.Commentary": (f"{BASE}/entity/Commentary.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+@Entity(tableName = "commentary", primaryKeys = ["book_id", "chapter"])
+data class Commentary(
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "html_compressed") val htmlCompressed: ByteArray
+)
+"""),
+    f"{BASE}.entity.Highlight": (f"{BASE}/entity/Highlight.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+@Entity(tableName = "highlights", primaryKeys = ["book_id", "chapter", "verse"])
+data class Highlight(
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "color") val color: Int
+)
+"""),
+    f"{BASE}.entity.Note": (f"{BASE}/entity/Note.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+@Entity(tableName = "notes")
+data class Note(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Int = 0,
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "note_text") val noteText: String,
+    @ColumnInfo(name = "timestamp") val timestamp: Long
+)
+"""),
+    f"{BASE}.entity.Chat": (f"{BASE}/entity/Chat.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+@Entity(tableName = "chats")
+data class Chat(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Int = 0,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "ref") val ref: String,
+    @ColumnInfo(name = "createdAt") val createdAt: Long
+)
+"""),
+    f"{BASE}.entity.Message": (f"{BASE}/entity/Message.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.PrimaryKey
+@Entity(tableName = "messages", foreignKeys = [ForeignKey(entity = Chat::class, parentColumns = ["id"], childColumns = ["chatId"], onDelete = ForeignKey.CASCADE)])
+data class Message(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Int = 0,
+    @ColumnInfo(name = "chatId") val chatId: Int,
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "isUser") val isUser: Boolean,
+    @ColumnInfo(name = "timestamp") val timestamp: Long
+)
+"""),
+    f"{BASE}.entity.ReadingPlanProgress": (f"{BASE}/entity/ReadingPlanProgress.kt", """package com.ewbible.app.data.entity
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+@Entity(tableName = "reading_plan_progress", primaryKeys = ["planId", "day"])
+data class ReadingPlanProgress(
+    @ColumnInfo(name = "planId") val planId: String,
+    @ColumnInfo(name = "day") val day: Int,
+    @ColumnInfo(name = "completedAt") val completedAt: Long
+)
+"""),
+    # DAOs - queries use REAL table names: bible, books, commentary, etc.
+    f"{BASE}.dao.BibleDao": (f"{BASE}/dao/BibleDao.kt", """package com.ewbible.app.data.dao
+import androidx.room.Dao
+import androidx.room.Query
+import com.ewbible.app.data.entity.BibleVerse
+import com.ewbible.app.data.entity.Book
+import kotlinx.coroutines.flow.Flow
+@Dao
+interface BibleDao {
+    @Query("SELECT * FROM books ORDER BY id")
+    fun getAllBooks(): Flow<List<Book>>
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
+    fun getChapter(bookId: Int, chapter: Int): Flow<List<BibleVerse>>
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): BibleVerse?
+}
+"""),
+    f"{BASE}.dao.UserDataDao": (f"{BASE}/dao/UserDataDao.kt", """package com.ewbible.app.data.dao
+import androidx.room.*
+import com.ewbible.app.data.entity.*
+import kotlinx.coroutines.flow.Flow
+@Dao
+interface UserDataDao {
+    @Query("SELECT * FROM highlights")
+    fun getHighlights(): Flow<List<Highlight>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHighlight(h: Highlight)
+    @Delete
+    suspend fun deleteHighlight(h: Highlight)
+    @Query("SELECT * FROM notes ORDER BY timestamp DESC")
+    fun getNotes(): Flow<List<Note>>
+    @Insert suspend fun insertNote(n: Note)
+    @Delete suspend fun deleteNote(n: Note)
+    @Query("SELECT * FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
+    suspend fun getCommentary(bookId: Int, chapter: Int): Commentary?
+    @Query("SELECT * FROM chats ORDER BY createdAt DESC")
+    fun getChats(): Flow<List<Chat>>
+    @Insert suspend fun insertChat(c: Chat): Long
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
+    fun getMessages(chatId: Int): Flow<List<Message>>
+    @Insert suspend fun insertMessage(m: Message)
+    @Query("SELECT * FROM reading_plan_progress")
+    fun getProgress(): Flow<List<ReadingPlanProgress>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProgress(p: ReadingPlanProgress)
+}
+"""),
+    # AppDatabase - ALL 8 real tables, version 1
+    f"{BASE}.database.AppDatabase": (f"{BASE}/database/AppDatabase.kt", """package com.ewbible.app.data.database
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.dao.UserDataDao
+import com.ewbible.app.data.entity.*
+@Database(entities = [BibleVerse::class, Book::class, Commentary::class, Highlight::class, Note::class, Chat::class, Message::class, ReadingPlanProgress::class], version = 1, exportSchema = false)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun bibleDao(): BibleDao
+    abstract fun userDataDao(): UserDataDao
+}
+"""),
+}
+
+for fqcn, (rel, content) in DB_FILES.items():
+    path = SRC / pathlib.Path(*rel.split("/")[3:]) if False else pathlib.Path("app/src/main/java") / pathlib.Path(*fqcn.split(".")[:-1]) / f"{fqcn.split('.')[-1]}.kt"
+    # Actually simpler: use rel path as-is (rel already starts with com/...)
+    path = pathlib.Path("app/src/main/java") / rel
+    write(path, content)
+
+# Delete any WRONG duplicate DB files in other paths (e.g. data/AppDatabase.kt, model/BibleVerse.kt)
+for f in all_kt():
+    text = f.read_text(errors="ignore")
+    # If file defines a DB class but is NOT in the forced path, delete it
+    for fqcn, (rel, _) in DB_FILES.items():
+        cls = fqcn.split(".")[-1]
+        correct = pathlib.Path("app/src/main/java") / rel
+        if re.search(rf"(class|interface)\s+{cls}\b", text) and f.resolve() != correct.resolve():
+            # Only delete if it's a DB class (Entity/Dao/Database)
+            if "@Entity" in text or "@Dao" in text or "@Database" in text or cls == "AppDatabase":
+                print(f"DELETING duplicate/wrong {cls} at {f} (correct is {correct})")
+                f.unlink()
+
+# ---------- PART 1: missing imports (any .kt, any path) ----------
 for kt_file in all_kt():
     text = kt_file.read_text(errors="ignore")
     to_add = []
@@ -111,11 +290,11 @@ for kt_file in all_kt():
                     lines.insert(i + 1 + j, imp)
                 break
         kt_file.write_text("\n".join(lines) + "\n")
-        print(f"Fixed imports {kt_file}: +{len(to_add)}")
+        print(f"Fixed imports {kt_file.name}: +{len(to_add)}")
 
-# ---------- PART 2: NEW - create ANY missing class / path ----------
-# 1. What classes already exist?
-existing = {}  # ClassName -> package
+# ---------- PART 2: create ANY missing class (any path) - SKIP DB classes ----------
+# DB classes already forced above, so skip them here to avoid overwriting with generic template
+existing = {}
 all_text = ""
 for f in all_kt():
     t = f.read_text(errors="ignore")
@@ -124,127 +303,34 @@ for f in all_kt():
     for m in re.finditer(r"(?:class|interface|object|data class)\s+(\w+)", t):
         existing[m.group(1)] = pkg.group(1) if pkg else ""
 
-# 2. What classes are imported from YOUR app? e.g. import com.ewbible.app.data.xxx.MyClass
-#    Those are the ones we can create. We ignore android.*, androidx.*, kotlinx.*, dagger.*, etc.
-needed = {}  # ClassName -> full package
+needed = {}
 for m in re.finditer(r"import\s+(com\.ewbible[\w\.]*)\.(\w+)", all_text):
     pkg, cls = m.group(1), m.group(2)
     if cls not in existing:
         needed[cls] = pkg
 
-# 3. Also: classes used with package prefix but never imported? e.g. AppDatabase in same file
-#    Already covered by imports in most cases.
-
-# Helpers to find your real entities/daos for AppDatabase
-def find_annotated(ann):
-    res = []
-    for f in all_kt():
-        t = f.read_text(errors="ignore")
-        if ann not in t:
-            continue
-        pkg = re.search(r"package\s+([\w\.]+)", t)
-        cls = re.search(rf"{re.escape(ann)}.*?class\s+(\w+)", t, re.DOTALL)
-        if pkg and cls:
-            res.append((pkg.group(1), cls.group(1)))
-    return res
-
+DB_CLASS_NAMES = {k.split(".")[-1] for k in DB_FILES.keys()}
 for cls, pkg in needed.items():
+    if cls in DB_CLASS_NAMES:
+        continue  # already forced, never create generic version
     path = SRC / pathlib.Path(*pkg.split(".")) / f"{cls}.kt"
     if path.exists():
         continue
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    # --- Choose template by name / folder ---
     lower_pkg = pkg.lower()
-    if cls == "AppDatabase" or "database" in lower_pkg and cls.endswith("Database"):
-        entities = find_annotated("@Entity")
-        daos = find_annotated("@Dao")
-        ent_imports = "\n".join(f"import {p}.{c}" for p, c in entities)
-        dao_imports = "\n".join(f"import {p}.{c}" for p, c in daos)
-        ent_list = ",\n        ".join(f"{c}::class" for _, c in entities)
-        dao_fns = "\n".join(f"    abstract fun {c[0].lower()+c[1:]}(): {c}" for _, c in daos) or "    // Add DAOs here"
-        content = f"""package {pkg}
-
-import androidx.room.Database
-import androidx.room.RoomDatabase
-{ent_imports}
-{dao_imports}
-
-@Database(entities = [{ent_list}], version = 1, exportSchema = false)
-abstract class {cls} : RoomDatabase() {{
-{dao_fns}
-}}
-"""
-    elif "dao" in lower_pkg or cls.endswith("Dao"):
-        content = f"""package {pkg}
-
-import androidx.room.Dao
-
-@Dao
-interface {cls} {{
-}}
-"""
-    elif "entity" in lower_pkg or "model" in lower_pkg or "data" in lower_pkg:
-        content = f"""package {pkg}
-
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-
-@Entity
-data class {cls}(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0
-)
-"""
-    elif "viewmodel" in lower_pkg or cls.endswith("ViewModel"):
-        content = f"""package {pkg}
-
-import androidx.lifecycle.ViewModel
-import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
-
-@HiltViewModel
-class {cls} @Inject constructor() : ViewModel() {{
-}}
-"""
-    elif "repository" in lower_pkg or cls.endswith("Repository"):
-        content = f"""package {pkg}
-
-import javax.inject.Inject
-import javax.inject.Singleton
-
-@Singleton
-class {cls} @Inject constructor() {{
-}}
-"""
+    if "dao" in lower_pkg or cls.endswith("Dao"):
+        content = f"package {pkg}\n\nimport androidx.room.Dao\n\n@Dao\ninterface {cls} {{\n}}\n"
+    elif cls.endswith("ViewModel"):
+        content = f"package {pkg}\n\nimport androidx.lifecycle.ViewModel\nimport dagger.hilt.android.lifecycle.HiltViewModel\nimport javax.inject.Inject\n\n@HiltViewModel\nclass {cls} @Inject constructor() : ViewModel() {{\n}}\n"
+    elif cls.endswith("Repository"):
+        content = f"package {pkg}\n\nimport javax.inject.Inject\nimport javax.inject.Singleton\n\n@Singleton\nclass {cls} @Inject constructor() {{\n}}\n"
     elif "di" in lower_pkg or cls.endswith("Module"):
-        content = f"""package {pkg}
-
-import dagger.Module
-import dagger.hilt.InstallIn
-import dagger.hilt.components.SingletonComponent
-
-@Module
-@InstallIn(SingletonComponent::class)
-object {cls} {{
-}}
-"""
+        content = f"package {pkg}\n\nimport dagger.Module\nimport dagger.hilt.InstallIn\nimport dagger.hilt.components.SingletonComponent\n\n@Module\n@InstallIn(SingletonComponent::class)\nobject {cls} {{\n}}\n"
     elif "screen" in lower_pkg or "ui" in lower_pkg:
-        content = f"""package {pkg}
-
-import androidx.compose.runtime.Composable
-
-@Composable
-fun {cls}() {{
-}}
-"""
+        content = f"package {pkg}\n\nimport androidx.compose.runtime.Composable\n\n@Composable\nfun {cls}() {{\n}}\n"
     else:
-        # Generic fallback - plain class, compiles always
-        content = f"""package {pkg}
-
-class {cls}
-"""
-
+        content = f"package {pkg}\n\nclass {cls}\n"
     path.write_text(content)
     print(f"Created missing class {cls} -> {path}")
 
-print("Done checking all .kt files")
+print("Done - DB forced to real ewbible.db")
