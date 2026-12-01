@@ -21,6 +21,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val CLEAN_QUOTE_REGEX = Regex("(?m)^\\s*>\\s*")
+private val CLEAN_SOURCE_NUM_REGEX = Regex("(?m)^\\s*Source\\s*\\d+\\s*[-:.]\\s*")
+private val CLEAN_NUM_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)")
+private val CLEAN_NUM_PAREN_REGEX = Regex("(?m)^\\s*\\d+\\)\\s*(?=\\[)")
+private val SPLIT_AND_REGEX = Regex("\\s+and\\s+|\\s+also\\s+|\\s+plus\\s+")
+
 class AiRepository {
 
     var lastProvider: String = ""
@@ -34,7 +40,6 @@ class AiRepository {
     private val REMOTE_MODELS_URL =
         "https://raw.githubusercontent.com/comfort-geek/EW-Bible/main/models.json"
 
-    // v13 - matches models.json v13 - NO CLOUDFLARE
     private val FALLBACK_GEMINI = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
     private val FALLBACK_GROQ = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
     private val FALLBACK_OPENROUTER = listOf("baidu/ernie-5.5-flash-preview:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
@@ -178,8 +183,9 @@ class AiRepository {
             }
             remoteVersion = savedVersion
         } catch (_: Exception) { }
+        var conn: HttpURLConnection? = null
         try {
-            val conn = URL(REMOTE_MODELS_URL).openConnection() as HttpURLConnection
+            conn = URL(REMOTE_MODELS_URL).openConnection() as HttpURLConnection
             conn.connectTimeout = 2000
             conn.readTimeout = 2000
             conn.requestMethod = "GET"
@@ -187,7 +193,7 @@ class AiRepository {
             conn.setRequestProperty("Accept", "application/json, text/plain, */*")
             conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
             if (conn.responseCode == 200) {
-                val text = conn.inputStream.bufferedReader().readText()
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(text)
                 val newVersion = json.optInt("version", 0)
                 if (newVersion > remoteVersion) {
@@ -206,8 +212,9 @@ class AiRepository {
                         .apply()
                 }
             }
-            conn.disconnect()
-        } catch (_: Exception) { }
+        } catch (_: Exception) { } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     private enum class ContextType { BIBLE, BREAKDOWN, NEWS, GENERAL, MIXED }
@@ -301,7 +308,7 @@ class AiRepository {
             return Decision(ContextType.BIBLE, listOf(ContextType.BIBLE), action)
         if (FACTUAL_INTENT.any { q.contains(it) })
             return Decision(ContextType.NEWS, listOf(ContextType.NEWS), action)
-        val parts = q.split(Regex("\\s+and\\s+|\\s+also\\s+|\\s+plus\\s+"))
+        val parts = q.split(SPLIT_AND_REGEX)
             .map { it.trim() }.filter { it.length > 3 }
         if (parts.size > 1) {
             val types = parts.map { decideWithoutAction(it, "", emptyList()).type }.distinct()
@@ -363,11 +370,11 @@ class AiRepository {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code !in 200..299) {
-                val err = try { conn.errorStream?.bufferedReader()?.readText() ?: "" } catch (_: Exception) { "" }
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
                 Log.d("EW_SEARCH", "Worker FAILED code=$code query=$query err=${err.take(300)}")
                 return ""
             }
-            val text = conn.inputStream.bufferedReader().readText()
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
             if (text.isBlank()) return ""
             val json = JSONObject(text)
             val depthPicked = json.optString("search_depth", "").ifBlank { json.optString("depth", "basic") }.ifBlank { "basic" }.lowercase()
@@ -460,7 +467,6 @@ class AiRepository {
             emit("Could not read the image. Please try again.")
             return@flow
         }
-        // v13 ORDER: Groq -> Gemini -> OpenRouter - NO CLOUDFLARE
         for (model in groqModels) {
             if (tryOne("Groq", model, tryGroqStreaming(model, basePrompt, isBreakdown, question))) return@flow
         }
@@ -513,7 +519,6 @@ class AiRepository {
                 }
                 return Result.failure(Exception("Could not read the image. Please try again."))
             }
-            // v13 ORDER: Groq -> Gemini -> OpenRouter - NO CLOUDFLARE
             for (model in groqModels) {
                 try {
                     if (tryOneSync("Groq", model, tryGroqStreaming(model, fullPrompt, isBreakdown, prompt))) {
@@ -620,7 +625,7 @@ class AiRepository {
 
     private fun cleanMarkdown(text: String): String {
         var cleaned = text
-            .replace(Regex("(?m)^\\s*>\\s*"), "")
+            .replace(CLEAN_QUOTE_REGEX, "")
             .replace(">", "")
             .replace("|", "")
             .replace("---", "")
@@ -631,15 +636,15 @@ class AiRepository {
             .replace("__", "")
             .replace("### ", "").replace("## ", "").replace("# ", "")
             .replace("`", "")
-        cleaned = cleaned.replace(Regex("(?m)^\\s*Source\\s*\\d+\\s*[-:.]\\s*"), "")
-        cleaned = cleaned.replace(Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)"), "")
-        cleaned = cleaned.replace(Regex("(?m)^\\s*\\d+\\)\\s*(?=\\[)"), "")
+        cleaned = cleaned.replace(CLEAN_SOURCE_NUM_REGEX, "")
+        cleaned = cleaned.replace(CLEAN_NUM_BRACKET_REGEX, "")
+        cleaned = cleaned.replace(CLEAN_NUM_PAREN_REGEX, "")
         return cleaned.trim()
     }
 
     private fun cleanStreamingChunk(text: String): String {
         return text
-            .replace(Regex("(?m)^\\s*>\\s*"), "")
+            .replace(CLEAN_QUOTE_REGEX, "")
             .replace(">", "")
             .replace("|", "")
             .replace("---", "")
@@ -691,24 +696,25 @@ class AiRepository {
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) throw Exception("Gemini ${conn.responseCode}")
-            val reader = BufferedReader(conn.inputStream.bufferedReader())
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line!!.trim()
-                if (l.isEmpty() || l == "[DONE]") continue
-                val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
-                if (data.isEmpty() || data == "[DONE]") continue
-                try {
-                    val json = JSONObject(data)
-                    val candidates = json.optJSONArray("candidates") ?: continue
-                    if (candidates.length() == 0) continue
-                    val content = candidates.getJSONObject(0).optJSONObject("content") ?: continue
-                    val p = content.optJSONArray("parts") ?: continue
-                    for (i in 0 until p.length()) {
-                        val t = p.getJSONObject(i).optString("text")
-                        if (t.isNotEmpty()) emit(cleanStreamingChunk(t))
-                    }
-                } catch (_: Exception) { }
+            conn.inputStream.bufferedReader().use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val l = line!!.trim()
+                    if (l.isEmpty() || l == "[DONE]") continue
+                    val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    try {
+                        val json = JSONObject(data)
+                        val candidates = json.optJSONArray("candidates") ?: continue
+                        if (candidates.length() == 0) continue
+                        val content = candidates.getJSONObject(0).optJSONObject("content") ?: continue
+                        val p = content.optJSONArray("parts") ?: continue
+                        for (i in 0 until p.length()) {
+                            val t = p.getJSONObject(i).optString("text")
+                            if (t.isNotEmpty()) emit(cleanStreamingChunk(t))
+                        }
+                    } catch (_: Exception) { }
+                }
             }
         } finally {
             runCatching { conn?.disconnect() }
@@ -740,21 +746,22 @@ class AiRepository {
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) throw Exception("Groq ${conn.responseCode}")
-            val reader = BufferedReader(conn.inputStream.bufferedReader())
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line!!.trim()
-                if (l.isEmpty() || l == "[DONE]") continue
-                val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
-                if (data.isEmpty() || data == "[DONE]") continue
-                try {
-                    val json = JSONObject(data)
-                    val choices = json.optJSONArray("choices") ?: continue
-                    if (choices.length() == 0) continue
-                    val delta = choices.getJSONObject(0).optJSONObject("delta")
-                    val content = delta?.optString("content") ?: choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
-                    if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
-                } catch (_: Exception) { }
+            conn.inputStream.bufferedReader().use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val l = line!!.trim()
+                    if (l.isEmpty() || l == "[DONE]") continue
+                    val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    try {
+                        val json = JSONObject(data)
+                        val choices = json.optJSONArray("choices") ?: continue
+                        if (choices.length() == 0) continue
+                        val delta = choices.getJSONObject(0).optJSONObject("delta")
+                        val content = delta?.optString("content") ?: choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
+                        if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
+                    } catch (_: Exception) { }
+                }
             }
         } finally {
             runCatching { conn?.disconnect() }
@@ -786,23 +793,23 @@ class AiRepository {
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) throw Exception("OpenRouter ${conn.responseCode}")
-            val reader = BufferedReader(conn.inputStream.bufferedReader())
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line!!.trim()
-                if (l.isEmpty() || l == "[DONE]") continue
-                val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
-                if (data.isEmpty() || data == "[DONE]") continue
-                try {
-                    val json = JSONObject(data)
-                    val choices = json.optJSONArray("choices") ?: continue
-                    if (choices.length() == 0) continue
-                    val delta = choices.getJSONObject(0).optJSONObject("delta")
-                    // FIX v13: NEVER emit reasoning - only content
-                    var content = delta?.optString("content") ?: ""
-                    if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
-                    if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
-                } catch (_: Exception) { }
+            conn.inputStream.bufferedReader().use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val l = line!!.trim()
+                    if (l.isEmpty() || l == "[DONE]") continue
+                    val data = if (l.startsWith("data:")) l.removePrefix("data:").trim() else l
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    try {
+                        val json = JSONObject(data)
+                        val choices = json.optJSONArray("choices") ?: continue
+                        if (choices.length() == 0) continue
+                        val delta = choices.getJSONObject(0).optJSONObject("delta")
+                        var content = delta?.optString("content") ?: ""
+                        if (content.isEmpty()) content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
+                        if (content.isNotEmpty()) emit(cleanStreamingChunk(content))
+                    } catch (_: Exception) { }
+                }
             }
         } finally {
             runCatching { conn?.disconnect() }
