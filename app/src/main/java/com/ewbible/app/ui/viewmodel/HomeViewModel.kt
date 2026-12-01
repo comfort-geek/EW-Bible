@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ewbible.app.AppLogger
+import com.ewbible.app.CrashReporter
 import com.ewbible.app.data.database.*
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.readingplan.getAllPlans
@@ -25,6 +27,13 @@ import java.util.Locale
 
 private fun todayDateString(): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+// NEW: one generic logger for all silent failures in this file
+private fun logSilent(tag: String, detail: String, e: Throwable? = null) {
+    try { AppLogger.log(tag, detail) } catch (_: Exception) {}
+    try { CrashReporter.recordNonFatal("$tag.${detail.take(60)}", e ?: RuntimeException(detail)) } catch (_: Exception) {}
+    try { CrashReporter.breadcrumb("$tag: $detail") } catch (_: Exception) {}
+}
 
 data class HomeUiState(
     val books: List<BookEntity> = emptyList(),
@@ -174,10 +183,18 @@ class HomeViewModel(
                 .distinctUntilChanged()
                 .map { list ->
                     if (list.isNotEmpty()) synchronized(versesCache) { versesCache.put(key, list) }
+                    if (list.isEmpty()) {
+                        // NEW: empty from DB is now logged, not silent
+                        logSilent("BIBLE", "getVerses returned empty for book=$bookId chapter=$chapter cached=${cached != null}")
+                    }
                     if (list.isEmpty() && cached != null) cached else list
                 }
                 .onStart { if (cached != null) emit(cached) }
-                .catch { emit(cached ?: emptyList()) }
+                .catch { e ->
+                    // FIX: was emit(cached ?: emptyList()) with no log
+                    logSilent("BIBLE", "getVerses failed for book=$bookId chapter=$chapter: ${e.message} - using cache=${cached != null}", e)
+                    emit(cached ?: emptyList())
+                }
                 .flowOn(Dispatchers.IO)
         }
         .distinctUntilChanged()
@@ -187,21 +204,30 @@ class HomeViewModel(
         .flatMapLatest { (bookId, chapter) ->
             dao.getHighlights(bookId, chapter)
                 .map { list -> list.associate { it.verse to Color(it.color) } }
-                .catch { emit(emptyMap()) }
+                .catch { e ->
+                    logSilent("BIBLE", "getHighlights failed book=$bookId chapter=$chapter: ${e.message}", e)
+                    emit(emptyMap())
+                }
                 .flowOn(Dispatchers.IO)
         }
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     private val notesFlow: Flow<List<NoteEntity>> = dao.getAllNotes()
-        .catch { emit(emptyList()) }
+        .catch { e ->
+            logSilent("NOTES", "getAllNotes failed: ${e.message}", e)
+            emit(emptyList())
+        }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     private val planDoneFlow: Flow<Set<Int>> = prefs.readingPlanId
         .flatMapLatest { planId ->
             dao.getPlanProgress(planId)
                 .map { list -> list.map { it.day }.toSet() }
-                .catch { emit(emptySet()) }
+                .catch { e ->
+                    logSilent("PLAN", "getPlanProgress failed plan=$planId: ${e.message}", e)
+                    emit(emptySet())
+                }
         }
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
@@ -324,6 +350,30 @@ class HomeViewModel(
 
     fun saveScrollPosition(index: Int, offset: Int) {
         viewModelScope.launch { runCatching { prefs.saveScrollPosition(index, offset) } }
+    }
+
+    // NEW: called by Retry buttons in BibleContent + OpenEWContent
+    fun reloadChapter(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
+        val key = "$bookId-$chapter"
+        try { AppLogger.log("BIBLE", "reloadChapter tapped book=$bookId chapter=$chapter - clearing caches") } catch (_: Exception) {}
+        synchronized(versesCache) { versesCache.remove(key) }
+        synchronized(summaryCache) { summaryCache.remove(key) }
+        synchronized(commentaryHtmlCache) { commentaryHtmlCache.remove(key) }
+        lastCommentaryKey = ""
+        commentaryJob?.cancel()
+        summaryJob?.cancel()
+        // Force re-emit even if same chapter, so versesFlow re-queries DB
+        if (bookChapter.value == bookId to chapter) {
+            summaryStateInternal.value = SummaryState(null, true)
+            commentaryState.value = CommentaryState("", bookId, chapter, false)
+            bookChapter.value = bookId to chapter
+            // Nudge via scroll key to force UI recompose
+            scrollRestoreKey.value += 1
+        } else {
+            setBookChapter(bookId, chapter)
+        }
+        loadSummary(bookId, chapter)
+        if (selectedTab.value == "Open EW") loadCommentary(bookId, chapter) else prefetchCommentary(bookId, chapter)
     }
 
     private suspend fun isLoggedInNow(): Boolean {
@@ -472,6 +522,8 @@ class HomeViewModel(
             if (fallback != null) {
                 val ref = "${fallback.bookName} ${fallback.chapter}:${fallback.verse}"
                 dailyVerseState.value = DailyVerseState(today, fallback.bookId, fallback.chapter, fallback.verse, fallback.text, ref, false, false)
+            } else {
+                logSilent("DAILY", "loadDailyVerse failed - both getVerseByOffset and getRandomVerse returned null")
             }
         }
     }
@@ -557,7 +609,7 @@ class HomeViewModel(
                     val catalog = BookCatalog.all.associate { it.id to it.chapters }
                     chapterCounts.value = catalog.mapValues { (id, c) -> maxOf(c, fromDb[id] ?: 0) }
                 }
-            }
+            }.onFailure { e -> logSilent("BIBLE", "getChapterCounts failed: ${e.message}", e) }
         }
 
         viewModelScope.launch {
@@ -566,7 +618,7 @@ class HomeViewModel(
                 .collectLatest { (query, filter) ->
                     if (query.isBlank()) { searchResultsFlowInternal.value = emptyList(); return@collectLatest }
                     val escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                    val raw = runCatching { withContext(Dispatchers.IO) { dao.searchVerses(escaped) } }.getOrDefault(emptyList())
+                    val raw = runCatching { withContext(Dispatchers.IO) { dao.searchVerses(escaped) } }.onFailure { e -> logSilent("SEARCH", "searchVerses failed q=$query: ${e.message}", e) }.getOrDefault(emptyList())
                     searchResultsFlowInternal.value = when (filter) {
                         "Old Testament", "OT" -> raw.filter { it.bookId <= 39 }
                         "New Testament", "NT" -> raw.filter { it.bookId >= 40 }
@@ -663,7 +715,10 @@ class HomeViewModel(
                 val allOk = notesResult.isSuccess && highlightsResult.isSuccess && progressResult.isSuccess && planResult.isSuccess && reminderResult.isSuccess
                 if (allOk) markSynced()
                 else { cloudSyncDone = false; markUnsynced() }
-            } catch (e: Exception) { cloudSyncDone = false; markUnsynced() }
+            } catch (e: Exception) {
+                logSilent("SYNC", "syncFromCloud failed: ${e.message}", e)
+                cloudSyncDone = false; markUnsynced()
+            }
         }
     }
 
@@ -767,6 +822,7 @@ class HomeViewModel(
                 requestScroll(last.scrollIndex, last.scrollOffset)
             }
         } catch (e: Exception) {
+            logSilent("RESTORE", "restoreSavedReading failed, falling back to Genesis 1: ${e.message}", e)
             bookChapter.value = 1 to 1
         } finally {
             restoreDone = true
@@ -787,15 +843,19 @@ class HomeViewModel(
         if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.update { it.copy(loading = true) }
         summaryJob = viewModelScope.launch {
             try {
-                val s = runCatching { withContext(Dispatchers.IO) { dao.getVerse(bookId, chapter, 1) } }.getOrNull()
+                val s = runCatching { withContext(Dispatchers.IO) { dao.getVerse(bookId, chapter, 1) } }.onFailure { e -> logSilent("SUMMARY", "getVerse summary failed book=$bookId chapter=$chapter: ${e.message}", e) }.getOrNull()
                     ?.takeIf { !it.summary.isNullOrBlank() }
                 val isCurrentNow = bookId == currentBookIdValue && chapter == currentChapterValue
                 if (s != null) {
                     synchronized(summaryCache) { summaryCache.put(key, s) }
                     if (isCurrentNow) summaryStateInternal.value = SummaryState(s, false)
-                } else if (isCurrentNow) summaryStateInternal.value = SummaryState(null, false)
+                } else {
+                    if (isCurrentNow) summaryStateInternal.value = SummaryState(null, false)
+                    logSilent("SUMMARY", "Summary empty for book=$bookId chapter=$chapter - verse 1 has no summary in DB")
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
+                logSilent("SUMMARY", "loadSummary failed book=$bookId chapter=$chapter: ${e.message}", e)
                 if (bookId == currentBookIdValue && chapter == currentChapterValue) summaryStateInternal.value = SummaryState(null, false)
             }
             finally {
@@ -831,9 +891,11 @@ class HomeViewModel(
             val end = maxOf(verse, endVerse)
             linkedState.value = LinkedState(
                 ref = if (end > verse) "${BookCatalog.name(bookId)} $chapter:$verse-$end" else "${BookCatalog.name(bookId)} $chapter:$verse",
-                text = "Loading..."
+                // REMOVED: Loading... - blank while waiting
+                text = ""
             )
-            val range = runCatching { withContext(Dispatchers.IO) { dao.getVerseRange(bookId, chapter, verse, end) } }.getOrDefault(emptyList())
+            val range = runCatching { withContext(Dispatchers.IO) { dao.getVerseRange(bookId, chapter, verse, end) } }.onFailure { e -> logSilent("LINKED", "getVerseRange failed $bookName $chapter:$verse-$end: ${e.message}", e) }.getOrDefault(emptyList())
+            if (range.isEmpty()) logSilent("LINKED", "Linked verse empty $bookName $chapter:$verse-$end - not found in DB")
             linkedState.update { it.copy(text = if (range.isEmpty()) "Verse not found." else range.joinToString("\n\n") { "${it.verse}. ${it.text}" }) }
         }
     }
@@ -857,20 +919,30 @@ class HomeViewModel(
         commentaryJob = viewModelScope.launch {
             try {
                 val html = withContext(Dispatchers.IO) {
-                    val compressed = runCatching { dao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
+                    val compressed = runCatching { dao.getCommentaryCompressed(bookId, chapter) }.onFailure { e -> logSilent("COMMENTARY", "getCommentaryCompressed failed book=$bookId chapter=$chapter: ${e.message}", e) }.getOrNull()
                     if (compressed == null || compressed.isEmpty()) null
                     else CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
                 }
-                val finalHtml = if (html.isNullOrBlank()) "<html><body><p><i>Commentary for ${BookCatalog.name(bookId)} $chapter is not available yet.</i></p></body></html>" else html
-                synchronized(commentaryHtmlCache) { commentaryHtmlCache.put(key, finalHtml) }
+                // FIX: was faking "not available yet" as success + caching it. Now real error.
+                if (html.isNullOrBlank()) {
+                    logSilent("COMMENTARY", "Commentary empty/missing for ${BookCatalog.name(bookId)} $chapter - DB returned null/empty, no fake text cached")
+                    synchronized(commentaryHtmlCache) { commentaryHtmlCache.remove(key) }
+                    lastCommentaryKey = ""
+                    if (bookId == currentBookIdValue && chapter == currentChapterValue) {
+                        setCommentary(bookId, chapter, "", true)
+                    }
+                    return@launch
+                }
+                synchronized(commentaryHtmlCache) { commentaryHtmlCache.put(key, html) }
                 if (bookId == currentBookIdValue && chapter == currentChapterValue) {
                     lastCommentaryKey = key
-                    setCommentary(bookId, chapter, finalHtml, false)
-                    withContext(Dispatchers.Default) { runCatching { prewarmOpenEWCache(BookCatalog.name(bookId), chapter, finalHtml) } }
+                    setCommentary(bookId, chapter, html, false)
+                    withContext(Dispatchers.Default) { runCatching { prewarmOpenEWCache(BookCatalog.name(bookId), chapter, html) } }
                 }
                 preloadNextCommentary(bookId, chapter)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
+                logSilent("COMMENTARY", "loadCommentary failed book=$bookId chapter=$chapter: ${e.message}", e)
                 if (bookId == currentBookIdValue && chapter == currentChapterValue) setCommentary(bookId, chapter, "", true)
             }
         }
@@ -892,9 +964,11 @@ class HomeViewModel(
                 if (html.isNotBlank()) {
                     synchronized(commentaryHtmlCache) { commentaryHtmlCache.put(key, html) }
                     withContext(Dispatchers.Default) { runCatching { prewarmOpenEWCache(BookCatalog.name(bookId), chapter, html) } }
+                } else {
+                    logSilent("COMMENTARY", "prefetchCommentary empty for book=$bookId chapter=$chapter")
                 }
                 CommentaryHelper.preload(bookId, chapter, compressed)
-            }
+            }.onFailure { e -> logSilent("COMMENTARY", "prefetchCommentary failed book=$bookId chapter=$chapter: ${e.message}", e) }
         }
     }
 
@@ -953,7 +1027,7 @@ class HomeViewModel(
                     else dao.saveNote(NoteEntity(bookId = bookId, chapter = chapter, verse = verseNum, text = noteText, timestamp = timestamp))
                 }
                 dialogState.update { it.copy(noteText = noteText) }
-            }
+            }.onFailure { e -> logSilent("NOTES", "saveNote failed book=$bookId chapter=$chapter verse=$verseNum: ${e.message}", e) }
             if (!isLoggedInNow()) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.uploadNote(bookId, chapter, verseNum, noteText); markOneUploadDone(result?.isSuccess == true) }
@@ -965,7 +1039,7 @@ class HomeViewModel(
             val bookId = currentBookIdValue
             val chapter = currentChapterValue
             val colorInt = color.toArgb()
-            runCatching { withContext(Dispatchers.IO) { dao.saveHighlight(HighlightEntity(bookId = bookId, chapter = chapter, verse = verseNum, color = colorInt)) } }
+            runCatching { withContext(Dispatchers.IO) { dao.saveHighlight(HighlightEntity(bookId = bookId, chapter = chapter, verse = verseNum, color = colorInt)) } }.onFailure { e -> logSilent("HIGHLIGHT", "saveHighlight failed: ${e.message}", e) }
             if (!isLoggedInNow()) return@launch
             markUnsynced()
             val hex = "#%08X".format(colorInt)
@@ -977,7 +1051,7 @@ class HomeViewModel(
         viewModelScope.launch {
             val bookId = currentBookIdValue
             val chapter = currentChapterValue
-            runCatching { withContext(Dispatchers.IO) { dao.deleteHighlight(bookId, chapter, verseNum) } }
+            runCatching { withContext(Dispatchers.IO) { dao.deleteHighlight(bookId, chapter, verseNum) } }.onFailure { e -> logSilent("HIGHLIGHT", "removeHighlight failed: ${e.message}", e) }
             if (!isLoggedInNow()) return@launch
             markUnsynced()
             runCatching { val result = syncManager?.deleteHighlight(bookId, chapter, verseNum); markOneUploadDone(result?.isSuccess == true) }
