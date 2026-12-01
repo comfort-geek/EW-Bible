@@ -160,12 +160,8 @@ fun HomeScreen(
     val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
-    // FIX: was rememberUpdatedState(state.summary != null) - stale inside scroll effects.
-    // Use derivedStateOf so scroll math always sees current value.
     val hasSummary by remember { derivedStateOf { state.summary != null } }
 
-    // FIX: ONE scroll effect, not two competing LaunchedEffects.
-    // pendingScroll from ViewModel wins, pendingVerseScroll second.
     LaunchedEffect(
         state.pendingScrollNonce, state.pendingScroll,
         pendingVerseScroll,
@@ -178,7 +174,6 @@ fun HomeScreen(
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
 
-        // 1. ViewModel restore scroll
         val target = state.pendingScroll
         if (target != null) {
             val (verseIndex, offset) = target
@@ -188,7 +183,6 @@ fun HomeScreen(
             viewModel.consumePendingScroll()
             return@LaunchedEffect
         }
-        // 2. Local verse jump (from Search / Notes / Daily Verse)
         val verseNum = pendingVerseScroll ?: return@LaunchedEffect
         val verseIndex = state.verses.indexOfFirst { it.verse == verseNum }.takeIf { it >= 0 } ?: return@LaunchedEffect
         val listIndex = (verseIndex + if (hasSummary) 1 else 0)
@@ -197,8 +191,6 @@ fun HomeScreen(
         pendingVerseScroll = null
     }
 
-    // FIX: snapshotFlow must not capture stale `state.summaryLoading`.
-    // Read fresh state via viewModel.uiState.value inside collect.
     LaunchedEffect(listState, state.selectedTab, state.isReadingRestored) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
@@ -224,9 +216,8 @@ fun HomeScreen(
     }
 
     if (!state.isReadingRestored) {
-        Box(modifier = Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
-            Text("Loading...", color = textColor, fontSize = 18.sp)
-        }
+        // REMOVED: Loading... - blank while restoring
+        Box(modifier = Modifier.fillMaxSize().background(background))
         return
     }
 
@@ -277,7 +268,9 @@ fun HomeScreen(
                             },
                             onNextChapter = { viewModel.nextChapter() },
                             onPreviousChapter = { viewModel.previousChapter() },
-                            summaryLoading = state.summaryLoading
+                            summaryLoading = state.summaryLoading,
+                            // NEW: wired so Retry in BibleContent actually reloads
+                            onRetry = { viewModel.reloadChapter(currentBookId, state.selectedChapter) }
                         )
                     }
                     "Open EW" -> {
@@ -357,7 +350,8 @@ fun HomeScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 8.dp)
                 ) {
-                    Text(text = state.linkedVerseText.ifBlank { "Loading..." }, color = textColor, fontSize = effectiveFontSize.sp, lineHeight = (effectiveFontSize + 8).sp)
+                    // REMOVED: Loading... fallback - blank while linked verse loads
+                    Text(text = state.linkedVerseText, color = textColor, fontSize = effectiveFontSize.sp, lineHeight = (effectiveFontSize + 8).sp)
                 }
                 Button(
                     onClick = {
