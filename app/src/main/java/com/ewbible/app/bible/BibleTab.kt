@@ -1,4 +1,4 @@
-package com.example.app.bible
+package com.ewbible.app.bible
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
