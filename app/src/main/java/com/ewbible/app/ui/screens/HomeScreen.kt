@@ -37,11 +37,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -59,7 +59,6 @@ import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 @Composable
@@ -115,8 +114,6 @@ fun HomeScreen(
     val activity = context as Activity
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    // FIX: Midnight removed - only light / sepia / dark
-    val isDark = state.appTheme == "dark"
     val googleAuth = remember { GoogleAuth(context) }
 
     var settingsOpen by remember { mutableStateOf(false) }
@@ -163,31 +160,36 @@ fun HomeScreen(
     val effectiveCommentaryHtml = if (isCommentaryForCurrent) state.commentaryHtml else ""
     val isCommentaryLoading = state.selectedTab == "Open EW" && !isCommentaryForCurrent && !state.commentaryError
 
-    val hasSummaryState by rememberUpdatedState(state.summary != null)
-    val hasSummary = state.summary != null
+    // FIX: was rememberUpdatedState(state.summary != null) - stale inside scroll effects.
+    // Use derivedStateOf so scroll math always sees current value.
+    val hasSummary by remember { derivedStateOf { state.summary != null } }
 
-    LaunchedEffect(state.pendingScrollNonce, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.isReadingRestored, hasSummary, state.summaryLoading) {
-        val target = state.pendingScroll ?: return@LaunchedEffect
+    // FIX: ONE scroll effect, not two competing LaunchedEffects.
+    // pendingScroll from ViewModel wins, pendingVerseScroll second.
+    LaunchedEffect(
+        state.pendingScrollNonce, state.pendingScroll,
+        pendingVerseScroll,
+        state.currentBookId, state.selectedChapter,
+        state.verses.firstOrNull(), state.isReadingRestored, hasSummary, state.summaryLoading
+    ) {
         if (!state.isReadingRestored) return@LaunchedEffect
         if (state.summaryLoading) return@LaunchedEffect
         if (state.verses.isEmpty()) return@LaunchedEffect
         val first = state.verses.first()
         if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
-        val (verseIndex, offset) = target
-        val listIndex = (verseIndex + if (hasSummary) 1 else 0)
-            .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
-        runCatching { listState.scrollToItem(listIndex, offset) }
-        viewModel.consumePendingScroll()
-    }
 
-    LaunchedEffect(pendingVerseScroll, state.currentBookId, state.selectedChapter, state.verses.firstOrNull(), state.pendingScroll, state.isReadingRestored, hasSummary, state.summaryLoading) {
+        // 1. ViewModel restore scroll
+        val target = state.pendingScroll
+        if (target != null) {
+            val (verseIndex, offset) = target
+            val listIndex = (verseIndex + if (hasSummary) 1 else 0)
+                .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
+            runCatching { listState.scrollToItem(listIndex, offset) }
+            viewModel.consumePendingScroll()
+            return@LaunchedEffect
+        }
+        // 2. Local verse jump (from Search / Notes / Daily Verse)
         val verseNum = pendingVerseScroll ?: return@LaunchedEffect
-        if (!state.isReadingRestored) return@LaunchedEffect
-        if (state.summaryLoading) return@LaunchedEffect
-        if (state.pendingScroll != null) return@LaunchedEffect
-        if (state.verses.isEmpty()) return@LaunchedEffect
-        val first = state.verses.first()
-        if (first.bookId != currentBookId || first.chapter != state.selectedChapter) return@LaunchedEffect
         val verseIndex = state.verses.indexOfFirst { it.verse == verseNum }.takeIf { it >= 0 } ?: return@LaunchedEffect
         val listIndex = (verseIndex + if (hasSummary) 1 else 0)
             .coerceIn(0, state.verses.size + if (hasSummary) 1 else 0)
@@ -195,47 +197,27 @@ fun HomeScreen(
         pendingVerseScroll = null
     }
 
+    // FIX: snapshotFlow must not capture stale `state.summaryLoading`.
+    // Read fresh state via viewModel.uiState.value inside collect.
     LaunchedEffect(listState, state.selectedTab, state.isReadingRestored) {
         if (state.selectedTab != "Bible") return@LaunchedEffect
         if (!state.isReadingRestored) return@LaunchedEffect
-        var latestIndex = -1
-        var latestOffset = 0
-        try {
-            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .onEach { (index, offset) -> latestIndex = index; latestOffset = offset }
-                .debounce(500)
-                .collect { (index, offset) ->
-                    if (state.summaryLoading) return@collect
-                    val hasSummary = hasSummaryState
-                    val verseIndex = (index - if (hasSummary) 1 else 0).coerceAtLeast(0)
-                    if (verseIndex == 0 && offset == 0) return@collect
-                    viewModel.saveScrollPosition(verseIndex, offset)
-                }
-        } finally {
-            if (latestIndex >= 0) {
-                if (!state.summaryLoading) {
-                    val hasSummary = hasSummaryState
-                    val verseIndex = (latestIndex - if (hasSummary) 1 else 0).coerceAtLeast(0)
-                    if (!(verseIndex == 0 && latestOffset == 0)) {
-                        viewModel.saveScrollPosition(verseIndex, latestOffset)
-                    }
-                }
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .debounce(500)
+            .collect { (index, offset) ->
+                val cur = viewModel.uiState.value
+                if (cur.summaryLoading) return@collect
+                val verseIndex = (index - if (cur.summary != null) 1 else 0).coerceAtLeast(0)
+                if (verseIndex == 0 && offset == 0) return@collect
+                viewModel.saveScrollPosition(verseIndex, offset)
             }
-        }
     }
 
-    val viewModelState by rememberUpdatedState(viewModel)
-    val drawerStateRef by rememberUpdatedState(drawerState)
-    val openBookStable: (Int, Int) -> Unit = remember {
-        { bookId: Int, chapter: Int ->
-            expandedBook = null
-            viewModelState.openBook(bookId, chapter)
-            scope.launch { drawerStateRef.close() }
-        }
-    }
     fun openBook(bookId: Int, chapter: Int, scrollToVerse: Int? = null) {
         pendingVerseScroll = scrollToVerse
-        openBookStable(bookId, chapter)
+        expandedBook = null
+        viewModel.openBook(bookId, chapter)
+        scope.launch { drawerState.close() }
     }
     fun openBook(bookName: String, chapter: Int, scrollToVerse: Int? = null) {
         openBook(BookCatalog.id(bookName), chapter, scrollToVerse)
@@ -262,7 +244,7 @@ fun HomeScreen(
                 background = background, textColor = textColor, panel = panel, gold = gold,
                 secondaryText = secondaryText,
                 onClose = { scope.launch { drawerState.close() } },
-                onOpenBook = openBookStable,
+                onOpenBook = { bookId, chapter -> openBook(bookId, chapter) },
                 onSelectBook = { bookId -> viewModel.selectBook(bookId) },
                 onToggleBook = { bookId -> expandedBook = if (expandedBook == bookId) null else bookId }
             )
@@ -412,7 +394,6 @@ fun HomeScreen(
             readingPlanId = state.readingPlanId,
             readingPlanDay = state.readingPlanDay,
             readingPlanDone = state.readingPlanDone,
-            // NEW: Start -> Continue
             readingPlanStarted = state.readingPlanStarted,
             dailyVerseText = state.dailyVerseText,
             dailyVerseRef = state.dailyVerseRef,
@@ -426,7 +407,6 @@ fun HomeScreen(
             onSetReadingPlan = { viewModel.setReadingPlan(it) },
             onMarkReadingDayDone = { viewModel.markReadingDayDone() },
             onOpenReadingPlanDay = { settingsOpen = false; viewModel.openReadingPlanDay() },
-            // NEW: saves started = true on first Start tap
             onReadingPlanStarted = { viewModel.markReadingPlanStarted() },
             onDailyVerseRead = { viewModel.markDailyVerseRead() },
             onDailyVerseFavorite = { viewModel.toggleDailyVerseFavorite() },
