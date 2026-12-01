@@ -1,4 +1,4 @@
-package com.ewbible.app.openeW
+package com.ewbible.app.openew
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
