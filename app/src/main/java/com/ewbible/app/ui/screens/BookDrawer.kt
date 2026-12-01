@@ -2,7 +2,6 @@ package com.ewbible.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,24 +70,16 @@ fun BookDrawer(
         drawerContainerColor = background,
         drawerContentColor = textColor,
     ) {
+        // FIX: was .pointerInput(Unit) { detectHorizontalDragGestures { onClose() } } on whole Column.
+        // That ate ALL drags, so LazyColumn vertical scroll in drawer was janky / blocked,
+        // and onClose was stale (pointerInput(Unit) never re-registered).
+        // ModalNavigationDrawer already handles swipe-to-close. No custom gesture needed.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(16.dp)
-                .pointerInput(Unit) {
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (totalDrag < -100) onClose()
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                        }
-                    )
-                }
         ) {
             Text("Books", color = textColor, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(12.dp))
@@ -185,8 +175,6 @@ private fun BookDrawerRow(
     val isSelected = selectedBookId == book.id
     val isExpanded = expandedBookId == book.id
     val chapters = remember(chapterCount) { (1..chapterCount.coerceAtLeast(1)).toList() }
-    // FIXED: 40dp chip + 8dp spacing + 8dp vertical padding (4dp top + 4dp bottom)
-    // Without the +8, last row was clipped by 8dp - Ruth 1-4 and Deut 31-34 looked cut
     val rows = (chapterCount + 4) / 5
     val gridHeight = remember(chapterCount) { (rows * 40 + (rows - 1).coerceAtLeast(0) * 8 + 8).dp }
 
