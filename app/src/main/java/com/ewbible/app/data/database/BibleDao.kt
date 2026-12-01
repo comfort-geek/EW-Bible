@@ -23,7 +23,7 @@ data class VerseSearchResult(
 @Dao
 interface BibleDao {
 
-    // --- BOOKS / VERSES ---
+    // --- BOOKS / VERSES - NEW: bible table only ---
 
     @Query("SELECT * FROM books ORDER BY id")
     fun getAllBooks(): Flow<List<BookEntity>>
@@ -37,7 +37,7 @@ interface BibleDao {
                v.chapter,
                v.verse,
                v.text
-        FROM verses v
+        FROM bible v
         INNER JOIN books b ON b.id = v.book_id
         ORDER BY RANDOM()
         LIMIT 1
@@ -45,12 +45,7 @@ interface BibleDao {
     suspend fun getRandomVerse(): VerseSearchResult?
 
     // --- DAILY VERSE: 1 ROW ONLY ---
-    // DELETED: getDailyVersePool() + getDailyVersePoolSpread()
-    // They loaded 10,000 rows to pick 1 verse = 4s jank on TECNO Android 9.
-    // Now: getVerseCount() + getVerseByOffset() = 1 row, same result.
-    // daysSinceEpoch % total = different verse every day, no repeat for 85 years.
-
-    @Query("SELECT COUNT(*) FROM verses")
+    @Query("SELECT COUNT(*) FROM bible")
     suspend fun getVerseCount(): Int
 
     @Query("""
@@ -59,57 +54,51 @@ interface BibleDao {
                v.chapter,
                v.verse,
                v.text
-        FROM verses v
+        FROM bible v
         INNER JOIN books b ON b.id = v.book_id
         ORDER BY v.book_id, v.chapter, v.verse
         LIMIT 1 OFFSET :offset
     """)
     suspend fun getVerseByOffset(offset: Int): VerseSearchResult?
 
-    @Query("SELECT COALESCE(MAX(chapter), 1) FROM verses WHERE book_id = :bookId")
+    @Query("SELECT COALESCE(MAX(chapter), 1) FROM bible WHERE book_id = :bookId")
     suspend fun getMaxChapter(bookId: Int): Int
 
     @Query("""
         SELECT book_id AS bookId, COALESCE(MAX(chapter), 0) AS chapterCount
-        FROM verses
+        FROM bible
         GROUP BY book_id
     """)
     suspend fun getChapterCounts(): List<BookChapterCount>
 
-    @Query("SELECT * FROM verses WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
-    fun getVerses(bookId: Int, chapter: Int): Flow<List<VerseEntity>>
+    // FIXED: FROM bible, returns BibleEntity (includes summary on verse 1)
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
+    fun getVerses(bookId: Int, chapter: Int): Flow<List<BibleEntity>>
 
-    // FIX: Added ESCAPE '\' - caller must escape % _ \ before passing query
-    // e.g. query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    // FIX: COLLATE on column, not after ESCAPE - always compiles in Room/SQLite
     @Query("""
         SELECT v.book_id AS bookId,
                b.name AS bookName,
                v.chapter,
                v.verse,
                v.text
-        FROM verses v
+        FROM bible v
         INNER JOIN books b ON b.id = v.book_id
         WHERE v.text COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\'
         LIMIT 100
     """)
     suspend fun searchVerses(query: String): List<VerseSearchResult>
 
-    @Query("SELECT * FROM summaries WHERE book_id = :bookId AND chapter = :chapter")
-    suspend fun getSummary(bookId: Int, chapter: Int): SummaryEntity?
+    // DELETED: getSummary() - no summaries table anymore.
+    // Use: versesList.firstOrNull()?.summary / ?.whatHappened / ?.application
 
     @Query("SELECT html_compressed FROM commentary WHERE book_id = :bookId AND chapter = :chapter")
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
 
-    // FIX: New - for linked verse sheet, don't load whole chapter
-    @Query("SELECT * FROM verses WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
-    suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): VerseEntity?
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): BibleEntity?
 
-    // PATCH: New - for linked verse RANGE (e.g. John 3:16-18).
-    // Before, ViewModel loaded the whole chapter with getVerses().first() then filtered.
-    // Now it loads only the 1-5 verses it needs.
     @Query("""
-        SELECT * FROM verses
+        SELECT * FROM bible
         WHERE book_id = :bookId
           AND chapter = :chapter
           AND verse BETWEEN :startVerse AND :endVerse
@@ -120,7 +109,7 @@ interface BibleDao {
         chapter: Int,
         startVerse: Int,
         endVerse: Int
-    ): List<VerseEntity>
+    ): List<BibleEntity>
 
     // --- HIGHLIGHTS ---
 
@@ -185,7 +174,7 @@ interface BibleDao {
     """)
     suspend fun deleteAllNotesForVerse(bookId: Int, chapter: Int, verse: Int)
 
-    // --- CHAT - FIXED: was missing, AppDatabase has chats/messages tables but no DAO methods ---
+    // --- CHAT ---
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChat(chat: ChatEntity): Long
@@ -220,8 +209,18 @@ interface BibleDao {
     @Query("SELECT COUNT(*) FROM messages WHERE chatId = :chatId AND isUser = 1 AND date(timestamp / 1000, 'unixepoch') = date('now')")
     suspend fun getTodayUserMessageCount(chatId: Long): Int
 
-    // NEW: Global daily count - 1 query, no N+1 sum across chats.
-    // timestamp is in ms (System.currentTimeMillis()), so timestamp / 1000 = unix seconds.
     @Query("SELECT COUNT(*) FROM messages WHERE isUser = 1 AND date(timestamp / 1000, 'unixepoch') = date('now')")
     suspend fun getTodayUserMessageCountGlobal(): Int
+
+    // --- READING PLAN PROGRESS - NEW, tiny table for checkmarks only ---
+    // Plan content is generated in code, only checkmarks are stored here.
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePlanProgress(progress: ReadingPlanProgressEntity)
+
+    @Query("SELECT * FROM reading_plan_progress WHERE planId = :planId ORDER BY day")
+    fun getPlanProgress(planId: String): Flow<List<ReadingPlanProgressEntity>>
+
+    @Query("DELETE FROM reading_plan_progress WHERE planId = :planId AND day = :day")
+    suspend fun deletePlanProgress(planId: String, day: Int)
 }
