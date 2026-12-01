@@ -10,8 +10,10 @@ import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -51,7 +53,6 @@ object CrashReporter {
     @Volatile var lastTab: String = ""
     @Volatile var lastVerse: Int = -1
 
-    // AI / Tab context - included in every fatal + non-fatal report
     @Volatile var lastAiProvider: String = ""
     @Volatile var lastAiModel: String = ""
     @Volatile var lastAiAction: String = ""
@@ -106,6 +107,53 @@ object CrashReporter {
     private val logcatLock = Any()
     private val logcatDeque = ArrayDeque<String>(MAX_LOGCAT_LINES)
     private val logcatDirty = AtomicBoolean(false)
+
+    // ---- NEW: live Debug Logs feed for Settings / Debug Logs screen ----
+    private val _debugLogsFlow = MutableStateFlow<List<String>>(emptyList())
+    val debugLogsFlow: StateFlow<List<String>> = _debugLogsFlow
+    private val debugLock = Any()
+    private val debugDeque = ArrayDeque<String>(200)
+
+    private fun pushDebug(lineRaw: String) {
+        val line = "[${timeNow()}] $lineRaw"
+        synchronized(debugLock) {
+            debugDeque.addLast(line)
+            while (debugDeque.size > 200) debugDeque.removeFirst()
+            _debugLogsFlow.value = debugDeque.toList()
+        }
+        addBreadcrumbDirect(lineRaw)
+    }
+
+    /** Use this everywhere for the Bible / DB bug. Shows in Debug Logs. */
+    fun dbLog(message: String) {
+        val clean = redact(message)
+        Log.d("EW-DB", clean)
+        pushDebug("DB: $clean")
+    }
+
+    fun bibleLog(message: String) {
+        val clean = redact(message)
+        Log.d("EW-BIBLE", clean)
+        pushDebug("BIBLE: $clean")
+    }
+
+    fun commentaryLog(message: String) {
+        val clean = redact(message)
+        Log.d("EW-COMMENTARY", clean)
+        pushDebug("COMMENTARY: $clean")
+    }
+
+    fun searchLog(message: String) {
+        val clean = redact(message)
+        Log.d("EW-SEARCH", clean)
+        pushDebug("SEARCH: $clean")
+    }
+
+    fun appLog(tag: String, message: String) {
+        val clean = redact(message)
+        Log.d("EW-$tag", clean)
+        pushDebug("$tag: $clean")
+    }
 
     private fun snapshotBreadcrumbs(): List<String> = synchronized(breadcrumbLock) {
         breadcrumbDeque.toList()
@@ -223,49 +271,42 @@ object CrashReporter {
         if (provider.equals("Groq", ignoreCase = true)) groqLog(message) else geminiLog(message)
     }
 
-    // FIX: Jank / slow ops are NOT crashes. Breadcrumb only, never a report file.
-    // This stops the "clear it, it comes back" loop.
     fun logPerformance(tag: String, durationMs: Long, thresholdMs: Long = SLOW_OP_MS, extra: String = "") {
         if (durationMs < thresholdMs) return
         val msg = "SLOW [$tag] ${durationMs}ms threshold=${thresholdMs}ms $extra"
         breadcrumb(msg)
         if (tag.contains("MainThread-Jank", ignoreCase = true)) {
-            // Throttle jank breadcrumbs: max 1 per 30s
             if (SystemClock.uptimeMillis() - lastJankAt.get() < 30_000) return
             lastJankAt.set(SystemClock.uptimeMillis())
             return
         }
-        // Other slow ops: breadcrumb only, no recordNonFatal() call
     }
 
     fun <T> timed(tag: String, thresholdMs: Long = SLOW_OP_MS, block: () -> T): T {
         val start = SystemClock.uptimeMillis()
-        return try {
-            block()
-        } finally {
+        return try { block() } finally {
             logPerformance(tag, SystemClock.uptimeMillis() - start, thresholdMs)
         }
     }
 
     suspend fun <T> timedSuspend(tag: String, thresholdMs: Long = SLOW_OP_MS, block: suspend () -> T): T {
         val start = SystemClock.uptimeMillis()
-        return try {
-            block()
-        } finally {
+        return try { block() } finally {
             logPerformance(tag, SystemClock.uptimeMillis() - start, thresholdMs)
         }
     }
 
     fun logSlowDb(query: String, durationMs: Long) {
-        if (durationMs >= SLOW_DB_MS) logPerformance("DB", durationMs, SLOW_DB_MS, "query=${redact(query)}")
+        if (durationMs >= SLOW_DB_MS) {
+            logPerformance("DB", durationMs, SLOW_DB_MS, "query=${redact(query)}")
+            dbLog("SLOW ${durationMs}ms query=${redact(query)}")
+        }
     }
 
-    // FIX: Network slow / error = breadcrumb only, no non-fatal report file
     fun logNetwork(url: String, status: Int, durationMs: Long, error: String? = null) {
         val host = try { java.net.URL(url).host } catch (_: Exception) { "unknown-host" }
         if (error != null || durationMs >= SLOW_NETWORK_MS || status >= 400) {
-            val msg = "NETWORK host=$host status=$status ${durationMs}ms error=${redact(error ?: "")}"
-            breadcrumb(msg)
+            breadcrumb("NETWORK host=$host status=$status ${durationMs}ms error=${redact(error ?: "")}")
         }
     }
 
@@ -277,8 +318,7 @@ object CrashReporter {
         val runtime = Runtime.getRuntime()
         val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
         val maxMb = runtime.maxMemory() / 1024 / 1024
-        val msg = "MEMORY-WARNING used=${usedMb}MB max=${maxMb}MB"
-        breadcrumb(msg)
+        breadcrumb("MEMORY-WARNING used=${usedMb}MB max=${maxMb}MB")
         checkDiskAndMemory()
     }
 
@@ -370,6 +410,11 @@ object CrashReporter {
         return "=== GEMINI ===\n$g\n\n=== GROQ ===\n$q"
     }
 
+    fun getDebugLogs(): List<String> = synchronized(debugLock) { debugDeque.toList() }
+    fun clearDebugLogs() {
+        synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() }
+    }
+
     fun setState(context: Context, book: String, chapter: Int, tab: String, verse: Int = -1) {
         lastBook = book
         lastChapter = chapter
@@ -394,7 +439,6 @@ object CrashReporter {
         }
         val appCtx = context.applicationContext
         appContext = appCtx
-
         try {
             StrictMode.setThreadPolicy(
                 StrictMode.ThreadPolicy.Builder()
@@ -530,11 +574,7 @@ object CrashReporter {
     }
 
     fun <T> safe(tag: String, block: () -> T): T? {
-        return try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
+        return try { block() } catch (e: CancellationException) { throw e } catch (e: Throwable) {
             appContext?.let { recordNonFatal(it, tag, e) }
             breadcrumb("SAFE-CAUGHT [$tag]: ${redact(e.message ?: e.toString())}")
             Log.e("CrashReporter", "safe[$tag]", e)
@@ -543,11 +583,7 @@ object CrashReporter {
     }
 
     suspend fun <T> safeSuspend(tag: String, block: suspend () -> T): T? {
-        return try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
+        return try { block() } catch (e: CancellationException) { throw e } catch (e: Throwable) {
             appContext?.let { recordNonFatal(it, tag, e) }
             breadcrumb("SAFE-CAUGHT [$tag]: ${redact(e.message ?: e.toString())}")
             Log.e("CrashReporter", "safeSuspend[$tag]", e)
@@ -555,8 +591,6 @@ object CrashReporter {
         }
     }
 
-    // FIX: Non-fatal goes ONLY to NONFATAL_FILE + history. Never to last_crash.txt.
-    // So Settings can read it, but MainActivity popup (which checks last_crash.txt) never shows it.
     fun recordNonFatal(context: Context, tag: String, throwable: Throwable) {
         if (throwable is CancellationException) return
         val ctx = context.applicationContext
@@ -579,6 +613,8 @@ object CrashReporter {
         else Log.e("CrashReporter", "nonfatal[$tag] before init", throwable)
     }
 
+    // ---- FIX: old sync versions kept for Settings only. DO NOT call on main thread. ----
+    @Deprecated("Use getLastCrashAsync() - this does disk IO", ReplaceWith("getLastCrashAsync(context)"))
     fun getLastCrash(context: Context): String? {
         val file = context.filesDir.resolve(FILE_NAME)
         if (!file.exists()) return null
@@ -586,6 +622,7 @@ object CrashReporter {
         return if (text.isNotBlank()) text else null
     }
 
+    @Deprecated("Use getLastNonFatalAsync() - this does disk IO", ReplaceWith("getLastNonFatalAsync(context)"))
     fun getLastNonFatal(context: Context): String? {
         val file = context.filesDir.resolve(NONFATAL_FILE)
         if (!file.exists()) return null
@@ -593,9 +630,31 @@ object CrashReporter {
         return if (text.isNotBlank()) text else null
     }
 
+    // ---- NEW: use these in MainActivity.onCreate inside lifecycleScope.launch(IO) ----
+    suspend fun getLastCrashAsync(context: Context): String? = withContext(Dispatchers.IO) {
+        val file = context.filesDir.resolve(FILE_NAME)
+        if (!file.exists()) return@withContext null
+        val text = try { file.readText() } catch (_: Exception) { return@withContext null }
+        if (text.isNotBlank()) text else null
+    }
+
+    suspend fun getLastNonFatalAsync(context: Context): String? = withContext(Dispatchers.IO) {
+        val file = context.filesDir.resolve(NONFATAL_FILE)
+        if (!file.exists()) return@withContext null
+        val text = try { file.readText() } catch (_: Exception) { return@withContext null }
+        if (text.isNotBlank()) text else null
+    }
+
+    suspend fun hasFatalToShowAsync(context: Context): Boolean =
+        getLastCrashAsync(context) != null
+
     fun getHistory(context: Context): String? {
         val file = context.filesDir.resolve(HISTORY_FILE)
         return if (file.exists()) file.readText() else null
+    }
+
+    suspend fun getHistoryAsync(context: Context): String? = withContext(Dispatchers.IO) {
+        getHistory(context)
     }
 
     fun getLogcat(context: Context): String? {
@@ -605,16 +664,20 @@ object CrashReporter {
         return if (file.exists()) file.readText() else null
     }
 
-    // Only FATAL should ever popup. Use this in MainActivity.
     fun hasFatalToShow(context: Context): Boolean {
         return getLastCrash(context) != null
     }
 
-    // Show fatal once, then clear it. Keeps history + non-fatal for Settings.
     fun consumeFatal(context: Context): String? {
         val text = getLastCrash(context)
         clear(context)
         return text
+    }
+
+    suspend fun consumeFatalAsync(context: Context): String? = withContext(Dispatchers.IO) {
+        val text = getLastCrashAsync(context)
+        withContext(Dispatchers.IO) { try { context.filesDir.resolve(FILE_NAME).delete() } catch (_: Exception) { } }
+        text
     }
 
     fun clear(context: Context) {
@@ -630,15 +693,10 @@ object CrashReporter {
             try { context.filesDir.resolve(it).delete() } catch (_: Exception) { }
         }
         synchronized(breadcrumbLock) { breadcrumbDeque.clear() }
-        synchronized(geminiLock) {
-            geminiDeque.clear()
-            _geminiLogsFlow.value = emptyList()
-        }
-        synchronized(groqLock) {
-            groqDeque.clear()
-            _groqLogsFlow.value = emptyList()
-        }
+        synchronized(geminiLock) { geminiDeque.clear(); _geminiLogsFlow.value = emptyList() }
+        synchronized(groqLock) { groqDeque.clear(); _groqLogsFlow.value = emptyList() }
         synchronized(logcatLock) { logcatDeque.clear() }
+        synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() }
         lastState = "unknown"
         lastBook = ""
         lastChapter = -1
@@ -704,6 +762,11 @@ object CrashReporter {
         sb.append("=== AI CONTEXT ===\n")
         sb.append("Provider: $lastAiProvider | Model: $lastAiModel | Action: $lastAiAction\n")
         sb.append("Tab: $lastTab | Book: $lastBook | Chapter: $lastChapter | Verse: $lastVerse\n\n")
+
+        sb.append("=== DEBUG LOGS (DB / BIBLE / COMMENTARY) ===\n")
+        val dbg = getDebugLogs()
+        if (dbg.isNotEmpty()) sb.append(dbg.joinToString("\n")).append("\n") else sb.append("(none)\n")
+        sb.append("\n")
 
         sb.append("=== BREADCRUMBS (oldest -> newest) ===\n")
         val crumbs = snapshotBreadcrumbs()
