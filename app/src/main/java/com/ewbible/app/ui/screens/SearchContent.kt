@@ -58,14 +58,17 @@ private fun SearchResultRow(
     searchQuery: String,
     onOpenVerse: (book: String, chapter: Int, verse: Int) -> Unit,
 ) {
-    // ✅ HIGHLIGHT: bold + gold the matched word so user sees WHY it matched
     val highlighted = remember(result.text, searchQuery) {
-        if (searchQuery.isBlank()) {
+        // FIX: was `if (searchQuery.isBlank())` only.
+        // "   " (spaces) -> trim = "" -> indexOf("", start) = start forever -> infinite loop / ANR.
+        // Now guard on trimmed query.
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
             buildAnnotatedString { append(result.text) }
         } else {
             buildAnnotatedString {
                 val lowerText = result.text.lowercase()
-                val lowerQuery = searchQuery.trim().lowercase()
+                val lowerQuery = trimmed.lowercase()
                 var start = 0
                 var idx = lowerText.indexOf(lowerQuery, start)
                 if (idx == -1) {
@@ -202,7 +205,6 @@ fun SearchContent(
             if (verseResults.isEmpty()) {
                 Text("No results found.", color = hintColor, fontSize = 14.sp)
             } else {
-                // ✅ FIT: weight(1f) + bottom 120dp = last result never under FAB / nav bar / keyboard
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,7 +212,8 @@ fun SearchContent(
                 ) {
                     items(
                         verseResults,
-                        key = { it.bookId * 10_000_000 + it.chapter * 10_000 + it.verse },
+                        // FIX: use Long key to avoid Int overflow / collision on large book/chapter.
+                        key = { it.bookId.toLong() * 10_000_000L + it.chapter * 10_000L + it.verse },
                         contentType = { "verse" }
                     ) { result ->
                         SearchResultRow(
