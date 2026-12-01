@@ -11,8 +11,6 @@ data class BookEntity(
     val testament: String = ""
 )
 
-// NEW: Replaces VerseEntity + SummaryEntity
-// Matches clean DB: bible(book_id, chapter, verse, text, summary, what_happened, application)
 @Entity(
     tableName = "bible",
     primaryKeys = ["book_id", "chapter", "verse"]
@@ -26,9 +24,6 @@ data class BibleEntity(
     @ColumnInfo(name = "what_happened") val whatHappened: String? = null,
     val application: String? = null
 )
-
-// DELETED: VerseEntity - table verses deleted from DB
-// DELETED: SummaryEntity - table summaries deleted from DB
 
 @Entity(
     tableName = "commentary",
@@ -101,13 +96,12 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
-// NEW: Reading Plan checkmarks only
 @Entity(
     tableName = "reading_plan_progress",
     primaryKeys = ["planId", "day"]
 )
 data class ReadingPlanProgressEntity(
-    val planId: String, // "bible_1yr" or "bible_6mo"
+    val planId: String,
     val day: Int,
     val completedAt: Long = System.currentTimeMillis()
 )
@@ -115,15 +109,15 @@ data class ReadingPlanProgressEntity(
 @Database(
     entities = [
         BookEntity::class,
-        BibleEntity::class, // NEW - replaces VerseEntity + SummaryEntity
+        BibleEntity::class,
         CommentaryEntity::class,
         HighlightEntity::class,
         NoteEntity::class,
         ChatEntity::class,
         MessageEntity::class,
-        ReadingPlanProgressEntity::class // NEW
+        ReadingPlanProgressEntity::class
     ],
-    version = 3, // KEPT AT 3 to match real DB
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -141,7 +135,6 @@ abstract class AppDatabase : RoomDatabase() {
                     "ewbible.db"
                 )
                     .createFromAsset("ewbible.db")
-                    .fallbackToDestructiveMigration(true)
                     .build()
                 INSTANCE = instance
                 instance
