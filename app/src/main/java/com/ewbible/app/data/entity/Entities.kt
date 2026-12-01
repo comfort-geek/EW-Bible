@@ -1,65 +1,90 @@
 package com.ewbible.app.data.entity
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room.*
+
+@Entity(tableName = "bible", indices = [Index(value = ["book_id", "chapter", "verse"], unique = true)])
+data class BibleEntity(
+    @PrimaryKey val id: Int,
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "text") val text: String
+)
 
 @Entity(tableName = "books")
 data class BookEntity(
     @PrimaryKey val id: Int,
-    val name: String,
-    val testament: String = "",
-    val abbreviation: String = ""
+    @ColumnInfo(name = "key") val key: String,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "testament") val testament: String
 )
 
-@Entity(tableName = "bible", primaryKeys = ["book_id", "chapter", "verse"])
-data class BibleEntity(
-    val book_id: Int,
-    val chapter: Int,
-    val verse: Int,
-    val text: String,
-    val summary: String? = null,
-    val what_happened: String? = null,
-    val application: String? = null
+@Entity(tableName = "chats")
+data class ChatEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "ref") val ref: String,
+    @ColumnInfo(name = "createdAt") val createdAt: Long
 )
+
+@Entity(tableName = "commentary", primaryKeys = ["book_id", "chapter"])
+data class CommentaryEntity(
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "html_compressed") val htmlCompressed: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CommentaryEntity) return false
+        return bookId == other.bookId && chapter == other.chapter && htmlCompressed.contentEquals(other.htmlCompressed)
+    }
+    override fun hashCode(): Int {
+        var r = bookId
+        r = 31 * r + chapter
+        r = 31 * r + htmlCompressed.contentHashCode()
+        return r
+    }
+}
 
 @Entity(tableName = "highlights", primaryKeys = ["book_id", "chapter", "verse"])
 data class HighlightEntity(
-    val book_id: Int,
-    val chapter: Int,
-    val verse: Int,
-    val color: Int = 0,
-    val timestamp: Long = 0L
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "color") val color: Int
+)
+
+@Entity(
+    tableName = "messages",
+    foreignKeys = [ForeignKey(
+        entity = ChatEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["chatId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index(value = ["chatId"])]
+)
+data class MessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    @ColumnInfo(name = "chatId") val chatId: Int,
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "isUser") val isUser: Boolean,
+    @ColumnInfo(name = "timestamp") val timestamp: Long
 )
 
 @Entity(tableName = "notes")
 data class NoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val book_id: Int,
-    val chapter: Int,
-    val verse: Int,
-    val text: String = "",
-    val timestamp: Long = 0L
-)
-
-@Entity(tableName = "chats")
-data class ChatEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val title: String = "New Chat",
-    val createdAt: Long = 0L
-)
-
-@Entity(tableName = "messages")
-data class MessageEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val chatId: Long,
-    val isUser: Boolean = true,
-    val text: String = "",
-    val timestamp: Long = 0L
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "note_text") val noteText: String,
+    @ColumnInfo(name = "timestamp") val timestamp: Long
 )
 
 @Entity(tableName = "reading_plan_progress", primaryKeys = ["planId", "day"])
 data class ReadingPlanProgressEntity(
-    val planId: String,
-    val day: Int,
-    val completedAt: Long = 0L
+    @ColumnInfo(name = "planId") val planId: String,
+    @ColumnInfo(name = "day") val day: Int,
+    @ColumnInfo(name = "completedAt") val completedAt: Long
 )
