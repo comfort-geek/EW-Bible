@@ -20,7 +20,6 @@ fun BibleTab(viewModel: BibleViewModel) {
     val listState = rememberLazyListState()
     val density = LocalDensity.current
 
-    // Reset scroll to top on chapter change
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
     }
@@ -47,8 +46,6 @@ fun BibleTab(viewModel: BibleViewModel) {
                         val isLeftEdge = startX < edgeWidthPx
                         val isRightEdge = startX > width - edgeWidthPx
 
-                        // Left edge swipe right = previous chapter
-                        // Right edge swipe left = next chapter
                         if (isLeftEdge && totalDrag > 150f) {
                             viewModel.previousChapter()
                         } else if (isRightEdge && totalDrag < -150f) {
@@ -59,7 +56,7 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
             .padding(horizontal = 16.dp)
     ) {
-        // --- Header: TEXT ONLY, NO BUTTONS ---
+        // Header: TEXT ONLY, NO BUTTONS
         item {
             Spacer(Modifier.height(16.dp))
             Text(
@@ -70,7 +67,7 @@ fun BibleTab(viewModel: BibleViewModel) {
             Spacer(Modifier.height(16.dp))
         }
 
-        // --- Summary: ALWAYS OPEN, NO BUTTONS ---
+        // Summary: ALWAYS OPEN, NO BUTTONS
         item {
             if (state.summary.isNotBlank()) {
                 Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -94,7 +91,7 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
         }
 
-        // --- Verses ---
+        // Verses
         items(state.verses, key = { it.verse }) { verse ->
             Row(Modifier.padding(bottom = 10.dp)) {
                 Text(
@@ -103,7 +100,7 @@ fun BibleTab(viewModel: BibleViewModel) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = verse.text ?: "",
+                    text = verse.text,
                     fontSize = 15.sp
                 )
             }
