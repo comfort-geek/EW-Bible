@@ -17,11 +17,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// FIX: Regex compiled ONCE, not on every stripHtml / extractVerseRef / parseRef call.
+// Old: Regex("...") inside functions = recompile on every message / every chunk.
+private val BR_REGEX = Regex("(?i)<br[^>]*>")
+private val BLOCK_END_REGEX = Regex("(?i)</(p|div|h[1-6]|li)>")
+private val TAG_REGEX = Regex("<[^>]+>")
+private val WS_REGEX = Regex("\\s+")
+private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?""")
+private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
+
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
     val isUser: Boolean,
-    val provider: String = "" // NEW - Groq / Gemini / OpenRouter
+    val provider: String = ""
 )
 
 data class ChatItem(val id: Long, val title: String, val ref: String)
@@ -51,18 +60,13 @@ class ChatViewModel(
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
 
-    // v13 - matches models.json v13 + AiRepository v13 + Worker v13
-    // Order = Groq -> Gemini -> OpenRouter LAST - NO Cloudflare
     private val availableModelsV13 = listOf(
-        // Groq - DEFAULT
         "openai/gpt-oss-120b",
         "qwen/qwen3.8-27b",
         "openai/gpt-oss-20b",
-        // Gemini - Fallback 1
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
-        // OpenRouter - LAST - NEW in v13
         "baidu/ernie-5.5-flash-preview:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "openrouter/free"
@@ -214,7 +218,10 @@ class ChatViewModel(
                 ""
             }
 
-            var aiText = ""
+            // FIX: was `var aiText = ""` + `aiText += chunk` per chunk.
+            // String += copies whole string every chunk -> O(n^2), jank on long answers.
+            // StringBuilder appends in O(1).
+            val aiBuilder = StringBuilder()
             try {
                 aiRepository.askStreaming(
                     question = q,
@@ -225,13 +232,14 @@ class ChatViewModel(
                     translation = useTranslation
                 ).collect { chunk ->
                     if (chunk.isNotEmpty()) {
-                        aiText += chunk
-                        _state.update { it.copy(streamingText = aiText) }
+                        aiBuilder.append(chunk)
+                        _state.update { it.copy(streamingText = aiBuilder.toString()) }
                     }
                 }
             } catch (e: Exception) {
-                if (aiText.isBlank()) aiText = "Sorry, I couldn't get an answer. Please try again."
+                if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.")
             }
+            val aiText = aiBuilder.toString()
 
             val aiMsg = ChatMessage(
                 text = aiText,
@@ -310,7 +318,6 @@ class ChatViewModel(
             }.joinToString("\n") { "${it.verse}: ${it.text}" }
                 .take(3500)
 
-            // FIXED: Summary is in bible on verse 1 - no summaries table anymore
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) {
                 "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}"
@@ -377,22 +384,22 @@ class ChatViewModel(
     private fun stripHtml(html: String): String {
         if (html.isBlank()) return ""
         return html
-            .replace(Regex("(?i)<br[^>]*>"), "\n")
-            .replace(Regex("(?i)</(p|div|h[1-6]|li)>"), "\n")
-            .replace(Regex("<[^>]+>"), " ")
+            .replace(BR_REGEX, "\n")
+            .replace(BLOCK_END_REGEX, "\n")
+            .replace(TAG_REGEX, " ")
             .replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"")
             .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
-            .replace(Regex("\\s+"), " ").trim()
+            .replace(WS_REGEX, " ").trim()
     }
 
     private data class ParsedRef(val bookId: Int, val bookName: String, val chapter: Int, val verseFrom: Int?, val verseTo: Int?)
 
     private fun extractVerseRef(text: String): String? {
-        return Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?""").find(text)?.value
+        return VERSE_REF_REGEX.find(text)?.value
     }
 
     private fun parseRef(ref: String): ParsedRef? {
-        val m = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""").find(ref.trim()) ?: return null
+        val m = PARSE_REF_REGEX.find(ref.trim()) ?: return null
         val prefix = m.groups[1]?.value
         val nameRaw = (if (prefix != null) "$prefix ${m.groups[2]?.value}" else m.groups[2]?.value) ?: return null
         val chapter = m.groups[3]?.value?.toIntOrNull() ?: return null
