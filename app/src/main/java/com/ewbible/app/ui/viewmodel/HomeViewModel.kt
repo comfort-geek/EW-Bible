@@ -28,10 +28,10 @@ private fun todayDateString(): String =
 
 data class HomeUiState(
     val books: List<BookEntity> = emptyList(),
-    val verses: List<BibleEntity> = emptyList(), // FIXED: VerseEntity -> BibleEntity
+    val verses: List<BibleEntity> = emptyList(),
     val highlights: Map<Int, Color> = emptyMap(),
     val notes: List<NoteEntity> = emptyList(),
-    val summary: BibleEntity? = null, // FIXED: SummaryEntity -> BibleEntity (verse 1 holds summary)
+    val summary: BibleEntity? = null,
     val summaryLoading: Boolean = false,
     val summaryText: String = "",
     val summaryWhatHappened: String = "",
@@ -85,7 +85,7 @@ data class HomeUiState(
 )
 
 private data class CommentaryState(val html: String = "", val bookId: Int = 1, val chapter: Int = 1, val error: Boolean = false)
-private data class SummaryState(val summary: BibleEntity? = null, val loading: Boolean = false) // FIXED
+private data class SummaryState(val summary: BibleEntity? = null, val loading: Boolean = false)
 private data class PrefsState(val darkMode: Boolean? = null, val appTheme: String = "light", val fontSize: Float = 18f, val userName: String = "Guest", val userEmail: String = "", val readingPlanId: String = "bible_1yr", val readingPlanDay: Int = 1, val readingPlanDone: Set<Int> = emptySet(), val readingPlanStarted: Boolean = false)
 private data class SearchState(val results: List<VerseSearchResult> = emptyList(), val filter: String = "All")
 private data class LinkedState(val text: String = "", val ref: String = "")
@@ -95,7 +95,7 @@ private data class DailyVerseState(val date: String = "", val bookId: Int = 1, v
 private data class ReminderState(val enabled: Boolean = false, val hour: Int = 7, val minute: Int = 0)
 
 private data class UiAcc(
-    val verses: List<BibleEntity> = emptyList(), // FIXED
+    val verses: List<BibleEntity> = emptyList(),
     val highlights: Map<Int, Color> = emptyMap(),
     val notes: List<NoteEntity> = emptyList(),
     val bc: Pair<Int, Int> = 1 to 1,
@@ -158,7 +158,6 @@ class HomeViewModel(
     private var pendingUploads = 0
     private val pendingLock = Any()
 
-    // FIXED: caches now hold BibleEntity
     private val summaryCache = LruCache<String, BibleEntity>(30)
     private val versesCache = LruCache<String, List<BibleEntity>>(30)
     private val commentaryHtmlCache = LruCache<String, String>(40)
@@ -198,6 +197,16 @@ class HomeViewModel(
         .catch { emit(emptyList()) }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
+    // FIXED: Reading plan checkmarks come from DB only, not DataStore
+    private val planDoneFlow: Flow<Set<Int>> = prefs.readingPlanId
+        .flatMapLatest { planId ->
+            dao.getPlanProgress(planId)
+                .map { list -> list.map { it.day }.toSet() }
+                .catch { emit(emptySet()) }
+        }
+        .distinctUntilChanged()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+
     private val prefsFlow: Flow<PrefsState> = prefs.isDarkMode
         .map { PrefsState(darkMode = it) }
         .combine(prefs.appTheme) { s, theme -> s.copy(appTheme = theme) }
@@ -206,7 +215,6 @@ class HomeViewModel(
         .combine(prefs.userEmail) { s, email -> s.copy(userEmail = email) }
         .combine(prefs.readingPlanId) { s, id -> s.copy(readingPlanId = id) }
         .combine(prefs.readingPlanDay) { s, day -> s.copy(readingPlanDay = day) }
-        .combine(prefs.readingPlanDone) { s, done -> s.copy(readingPlanDone = done) }
         .combine(prefs.readingPlanStarted) { s, started -> s.copy(readingPlanStarted = started) }
         .distinctUntilChanged()
 
@@ -227,6 +235,7 @@ class HomeViewModel(
         .combine(dialogState) { acc, v -> acc.copy(dialog = v) }
         .combine(isReadingRestored) { acc, v -> acc.copy(restored = v) }
         .combine(prefsFlow) { acc, v -> acc.copy(prefsS = v) }
+        .combine(planDoneFlow) { acc, done -> acc.copy(prefsS = acc.prefsS.copy(readingPlanDone = done)) }
         .combine(commentaryState) { acc, v -> acc.copy(comm = v) }
         .combine(syncState) { acc, v -> acc.copy(sync = v) }
         .combine(pendingScroll) { acc, v -> acc.copy(pendScroll = v) }
@@ -272,7 +281,7 @@ class HomeViewModel(
 
     val books: Flow<List<BookEntity>> = flowOf(allBooks)
     val currentBookId: StateFlow<Int> = bookChapter.map { it.first }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
-    val verses: Flow<List<BibleEntity>> = versesFlow // FIXED
+    val verses: Flow<List<BibleEntity>> = versesFlow
     val highlights: Flow<Map<Int, Color>> = highlightsFlow
     val notes: Flow<List<NoteEntity>> = notesFlow
     val summaryLoading: StateFlow<Boolean> = summaryStateInternal.map { it.loading }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -351,6 +360,11 @@ class HomeViewModel(
 
     fun setReadingPlan(planId: String) {
         viewModelScope.launch {
+            runCatching {
+                val currentPlanId = prefs.readingPlanId.first()
+                val oldDone = dao.getPlanProgress(currentPlanId).first()
+                oldDone.forEach { dao.deletePlanProgress(currentPlanId, it.day) }
+            }
             runCatching { prefs.saveReadingPlan(planId, 1, emptySet()) }
             if (isLoggedInNow()) {
                 markUnsynced()
@@ -365,13 +379,18 @@ class HomeViewModel(
     fun markReadingDayDone() {
         val cur = uiState.value
         if (cur.readingPlanDone.contains(cur.readingPlanDay)) return
-        val newDone = cur.readingPlanDone + cur.readingPlanDay
         val nextDay = cur.readingPlanDay + 1
         viewModelScope.launch {
-            runCatching { prefs.saveReadingPlan(cur.readingPlanId, nextDay, newDone) }
+            runCatching {
+                dao.savePlanProgress(
+                    ReadingPlanProgressEntity(planId = cur.readingPlanId, day = cur.readingPlanDay)
+                )
+            }
+            runCatching { prefs.saveReadingPlan(cur.readingPlanId, nextDay, emptySet()) }
             if (isLoggedInNow()) {
                 markUnsynced()
                 runCatching {
+                    val newDone = cur.readingPlanDone + cur.readingPlanDay
                     val r = syncManager?.uploadReadingPlan(cur.readingPlanId, nextDay, newDone)
                     markOneUploadDone(r?.isSuccess == true)
                 }
@@ -589,10 +608,15 @@ class HomeViewModel(
                 if (cloudPlan != null) {
                     val localPlanId = prefs.readingPlanId.first()
                     val localDay = prefs.readingPlanDay.first()
-                    val localDone = prefs.readingPlanDone.first()
+                    val localDone = dao.getPlanProgress(localPlanId).first().map { it.day }.toSet()
                     val isLocalDefault = localPlanId == "bible_1yr" && localDay == 1 && localDone.isEmpty()
                     if (isLocalDefault && (cloudPlan.currentDay != 1 || cloudPlan.doneDays.isNotEmpty() || cloudPlan.planId != "bible_1yr")) {
-                        runCatching { prefs.saveReadingPlan(cloudPlan.planId, cloudPlan.currentDay, cloudPlan.doneDays.toSet()) }
+                        runCatching {
+                            prefs.saveReadingPlan(cloudPlan.planId, cloudPlan.currentDay, emptySet())
+                            cloudPlan.doneDays.forEach { day ->
+                                dao.savePlanProgress(ReadingPlanProgressEntity(planId = cloudPlan.planId, day = day))
+                            }
+                        }
                     }
                 }
 
@@ -687,7 +711,7 @@ class HomeViewModel(
         }
     }
 
-    fun saveReadingProgress(verse: BibleEntity? = null, scrollIndex: Int? = null, scrollOffset: Int? = null, resetScroll: Boolean = false) { // FIXED
+    fun saveReadingProgress(verse: BibleEntity? = null, scrollIndex: Int? = null, scrollOffset: Int? = null, resetScroll: Boolean = false) {
         viewModelScope.launch {
             val bookId = currentBookIdValue
             val chapter = currentChapterValue
@@ -727,7 +751,6 @@ class HomeViewModel(
         }
     }
 
-    // FIXED: loadSummary - no getSummary(), use getVerse(..., 1)
     fun loadSummary(bookId: Int = currentBookIdValue, chapter: Int = currentChapterValue) {
         val key = "$bookId-$chapter"
         synchronized(summaryCache) { summaryCache.get(key) }?.let { cached ->
@@ -757,7 +780,6 @@ class HomeViewModel(
         }
     }
 
-    // FIXED: prefetchSummary - same getVerse(...,1) logic
     fun prefetchSummary(bookId: Int, chapter: Int) {
         if (bookId !in 1..66) return
         if (chapter !in 1..BookCatalog.chapters(bookId)) return
