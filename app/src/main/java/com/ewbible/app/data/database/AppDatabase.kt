@@ -2,109 +2,7 @@ package com.ewbible.app.data.database
 
 import android.content.Context
 import androidx.room.*
-
-@Entity(tableName = "books")
-data class BookEntity(
-    @PrimaryKey val id: Int,
-    val key: String = "",
-    val name: String,
-    val testament: String = ""
-)
-
-@Entity(
-    tableName = "bible",
-    primaryKeys = ["book_id", "chapter", "verse"]
-)
-data class BibleEntity(
-    @ColumnInfo(name = "book_id") val bookId: Int,
-    val chapter: Int,
-    val verse: Int,
-    val text: String,
-    val summary: String? = null,
-    @ColumnInfo(name = "what_happened") val whatHappened: String? = null,
-    val application: String? = null
-)
-
-@Entity(
-    tableName = "commentary",
-    primaryKeys = ["book_id", "chapter"]
-)
-data class CommentaryEntity(
-    @ColumnInfo(name = "book_id") val bookId: Int,
-    val chapter: Int,
-    @ColumnInfo(name = "html_compressed", typeAffinity = ColumnInfo.BLOB) val htmlCompressed: ByteArray = byteArrayOf()
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is CommentaryEntity) return false
-        return bookId == other.bookId && chapter == other.chapter && htmlCompressed.contentEquals(other.htmlCompressed)
-    }
-    override fun hashCode(): Int {
-        var result = bookId
-        result = 31 * result + chapter
-        result = 31 * result + htmlCompressed.contentHashCode()
-        return result
-    }
-}
-
-@Entity(
-    tableName = "highlights",
-    primaryKeys = ["book_id", "chapter", "verse"]
-)
-data class HighlightEntity(
-    @ColumnInfo(name = "book_id") val bookId: Int,
-    val chapter: Int,
-    val verse: Int,
-    val color: Int
-)
-
-@Entity(tableName = "notes")
-data class NoteEntity(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    @ColumnInfo(name = "book_id") val bookId: Int,
-    val chapter: Int,
-    val verse: Int,
-    @ColumnInfo(name = "note_text") val text: String,
-    val timestamp: Long = System.currentTimeMillis()
-)
-
-@Entity(tableName = "chats")
-data class ChatEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val title: String = "New Chat",
-    val ref: String = "",
-    val createdAt: Long = System.currentTimeMillis()
-)
-
-@Entity(
-    tableName = "messages",
-    foreignKeys = [
-        ForeignKey(
-            entity = ChatEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["chatId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
-    indices = [Index("chatId")]
-)
-data class MessageEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val chatId: Long,
-    val text: String,
-    val isUser: Boolean,
-    val timestamp: Long = System.currentTimeMillis()
-)
-
-@Entity(
-    tableName = "reading_plan_progress",
-    primaryKeys = ["planId", "day"]
-)
-data class ReadingPlanProgressEntity(
-    val planId: String,
-    val day: Int,
-    val completedAt: Long = System.currentTimeMillis()
-)
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -124,8 +22,64 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bibleDao(): BibleDao
 
     companion object {
-        @Volatile
-        private var INSTANCE: AppDatabase? = null
+        @Volatile private var INSTANCE: AppDatabase? = null
+
+        // v1 -> v2: bible got summary / what_happened / application
+        // + commentary table created
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Add columns if missing - SQLite throws if exists, so check first
+                val cols = mutableListOf<String>()
+                db.query("PRAGMA table_info(bible)").use { c ->
+                    while (c.moveToNext()) cols.add(c.getString(1))
+                }
+                if ("summary" !in cols) db.execSQL("ALTER TABLE bible ADD COLUMN summary TEXT")
+                if ("what_happened" !in cols) db.execSQL("ALTER TABLE bible ADD COLUMN what_happened TEXT")
+                if ("application" !in cols) db.execSQL("ALTER TABLE bible ADD COLUMN application TEXT")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS commentary (
+                        book_id INTEGER NOT NULL,
+                        chapter INTEGER NOT NULL,
+                        html_compressed BLOB NOT NULL,
+                        PRIMARY KEY(book_id, chapter)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        // v2 -> v3: reading_plan_progress + ensure all tables exist
+        // User data (notes, highlights, chats, messages) is NOT touched
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS reading_plan_progress (
+                        planId TEXT NOT NULL, day INTEGER NOT NULL,
+                        completedAt INTEGER NOT NULL,
+                        PRIMARY KEY(planId, day)
+                    )
+                """.trimIndent())
+                // If v2 phone is missing commentary (old install), create it
+                // It will be empty until asset recopy - handled by fallback below
+                // for commentary only, not user data
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS commentary (
+                        book_id INTEGER NOT NULL,
+                        chapter INTEGER NOT NULL,
+                        html_compressed BLOB NOT NULL,
+                        PRIMARY KEY(book_id, chapter)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        // v1 -> v3 direct (fresh old users who skipped v2)
+        val MIGRATION_1_3 = object : Migration(1, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_2.migrate(db)
+                MIGRATION_2_3.migrate(db)
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -135,6 +89,11 @@ abstract class AppDatabase : RoomDatabase() {
                     "ewbible.db"
                 )
                     .createFromAsset("ewbible.db")
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
+                    // Safety net ONLY if migration still fails:
+                    // Room will wipe and recopy asset, but user notes will be lost
+                    // in that rare case. Better than blank screen forever.
+                    .fallbackToDestructiveMigration(false)
                     .build()
                 INSTANCE = instance
                 instance
