@@ -197,7 +197,6 @@ class HomeViewModel(
         .catch { emit(emptyList()) }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    // FIXED: Reading plan checkmarks come from DB only, not DataStore
     private val planDoneFlow: Flow<Set<Int>> = prefs.readingPlanId
         .flatMapLatest { planId ->
             dao.getPlanProgress(planId)
@@ -216,32 +215,57 @@ class HomeViewModel(
         .combine(prefs.readingPlanId) { s, id -> s.copy(readingPlanId = id) }
         .combine(prefs.readingPlanDay) { s, day -> s.copy(readingPlanDay = day) }
         .combine(prefs.readingPlanStarted) { s, started -> s.copy(readingPlanStarted = started) }
+        .combine(planDoneFlow) { s, done -> s.copy(readingPlanDone = done) }
         .distinctUntilChanged()
 
     private val searchFlow: Flow<SearchState> = combine(searchResultsFlowInternal, searchFilterFlowInternal) { r, f -> SearchState(r, f) }.distinctUntilChanged()
 
-    private val uiAccFlow: Flow<UiAcc> = flowOf(UiAcc())
-        .combine(versesFlow) { acc, v -> acc.copy(verses = v) }
-        .combine(highlightsFlow) { acc, v -> acc.copy(highlights = v) }
-        .combine(notesFlow) { acc, v -> acc.copy(notes = v) }
-        .combine(bookChapter) { acc, v -> acc.copy(bc = v) }
-        .combine(selectedVerse) { acc, v -> acc.copy(verse = v) }
-        .combine(selectedTab) { acc, v -> acc.copy(tab = v) }
-        .combine(summaryStateInternal) { acc, v -> acc.copy(summary = v) }
-        .combine(chapterCounts) { acc, v -> acc.copy(counts = v) }
-        .combine(searchFlow) { acc, v -> acc.copy(search = v) }
-        .combine(scrollRestoreKey) { acc, v -> acc.copy(scrollKey = v) }
-        .combine(linkedState) { acc, v -> acc.copy(linked = v) }
-        .combine(dialogState) { acc, v -> acc.copy(dialog = v) }
-        .combine(isReadingRestored) { acc, v -> acc.copy(restored = v) }
-        .combine(prefsFlow) { acc, v -> acc.copy(prefsS = v) }
-        .combine(planDoneFlow) { acc, done -> acc.copy(prefsS = acc.prefsS.copy(readingPlanDone = done)) }
-        .combine(commentaryState) { acc, v -> acc.copy(comm = v) }
-        .combine(syncState) { acc, v -> acc.copy(sync = v) }
-        .combine(pendingScroll) { acc, v -> acc.copy(pendScroll = v) }
-        .combine(pendingScrollNonce) { acc, v -> acc.copy(pendNonce = v) }
-        .combine(dailyVerseState) { acc, v -> acc.copy(dailyVerse = v) }
-        .combine(reminderState) { acc, v -> acc.copy(reminder = v) }
+    private val uiAccFlow: Flow<UiAcc> = combine(
+        versesFlow,
+        highlightsFlow,
+        notesFlow,
+        bookChapter,
+        selectedVerse,
+        selectedTab,
+        summaryStateInternal,
+        chapterCounts,
+        searchFlow,
+        scrollRestoreKey,
+        linkedState,
+        dialogState,
+        isReadingRestored,
+        prefsFlow,
+        commentaryState,
+        syncState,
+        pendingScroll,
+        pendingScrollNonce,
+        dailyVerseState,
+        reminderState
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        UiAcc(
+            verses = args[0] as List<BibleEntity>,
+            highlights = args[1] as Map<Int, Color>,
+            notes = args[2] as List<NoteEntity>,
+            bc = args[3] as Pair<Int, Int>,
+            verse = args[4] as Int?,
+            tab = args[5] as String,
+            summary = args[6] as SummaryState,
+            counts = args[7] as Map<Int, Int>,
+            search = args[8] as SearchState,
+            scrollKey = args[9] as Int,
+            linked = args[10] as LinkedState,
+            dialog = args[11] as DialogState,
+            restored = args[12] as Boolean,
+            prefsS = args[13] as PrefsState,
+            comm = args[14] as CommentaryState,
+            sync = args[15] as SyncState,
+            pendScroll = args[16] as Pair<Int, Int>?,
+            pendNonce = args[17] as Int,
+            dailyVerse = args[18] as DailyVerseState,
+            reminder = args[19] as ReminderState
+        )
+    }.distinctUntilChanged()
 
     val uiState: StateFlow<HomeUiState> = uiAccFlow.map { acc ->
         val (bookId, chapter) = acc.bc
