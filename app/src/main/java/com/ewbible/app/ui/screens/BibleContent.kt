@@ -192,7 +192,8 @@ fun BibleContent(
     val summaryToShow = if (summary != null && summary.bookId == safeBookId && summary.chapter == safeChapter) summary else null
     val showSummary = summaryToShow != null && !summaryToShow.summary.isNullOrBlank()
 
-    val pairReady = versesAreForThisChapter && !summaryLoading
+    // FIXED: Don't block verses on summaryLoading - verses show instantly
+    val pairReady = versesAreForThisChapter
 
     val displayBookName = remember(safeBookId) {
         runCatching { BookCatalog.allDisplayNames()[safeBookId - 1] }.getOrDefault("Book $safeBookId")
