@@ -1,7 +1,6 @@
-# fix.py - FULL FINAL + PART 5 + PART 6 + dao. fix
+# fix.py - FULL FINAL + PART 5 + PART 6 + dao. fix + bibleDao.getChatById fix
 # Part 5: HomeViewModel/ChatViewModel bare DAO calls + CommentaryHelper
 # Part 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity
-# dao fix: HomeViewModel uses a field named "dao", not bibleDao/userDataDao/db
 import pathlib
 import re
 import shutil
@@ -258,10 +257,19 @@ data class ChapterCount(val book_id: Int, val cnt: Int)
 """,
     f"{BASE}.dao.BibleDao": """package com.ewbible.app.data.dao
 import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import com.ewbible.app.data.entity.BibleVerse
 import com.ewbible.app.data.entity.Book
 import com.ewbible.app.data.entity.ChapterCount
+import com.ewbible.app.data.entity.Chat
+import com.ewbible.app.data.entity.Highlight
+import com.ewbible.app.data.entity.Message
+import com.ewbible.app.data.entity.Note
+import com.ewbible.app.data.entity.ReadingPlanProgress
 import kotlinx.coroutines.flow.Flow
 @Dao
 interface BibleDao {
@@ -289,6 +297,54 @@ interface BibleDao {
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
     @Query("SELECT * FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
     suspend fun getCommentary(bookId: Int, chapter: Int): com.ewbible.app.data.entity.Commentary?
+    // Chat / user methods also on BibleDao so bibleDao.getChatById() etc. compile
+    // ChatViewModel uses bibleDao for everything.
+    @Query("SELECT * FROM highlights")
+    fun getHighlights(): Flow<List<Highlight>>
+    @Query("SELECT * FROM highlights WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getHighlightAt(bookId: Int, chapter: Int, verse: Int): Highlight?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveHighlight(h: Highlight)
+    @Delete
+    suspend fun deleteHighlight(h: Highlight)
+    @Query("SELECT * FROM notes ORDER BY timestamp DESC")
+    fun getAllNotes(): Flow<List<Note>>
+    @Query("SELECT * FROM notes ORDER BY timestamp DESC")
+    fun getNotes(): Flow<List<Note>>
+    @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getNoteAtVerse(bookId: Int, chapter: Int, verse: Int): Note?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveNote(n: Note)
+    @Update
+    suspend fun updateNote(n: Note)
+    @Delete
+    suspend fun deleteNote(n: Note)
+    @Query("SELECT * FROM chats ORDER BY createdAt DESC")
+    fun getChats(): Flow<List<Chat>>
+    @Query("SELECT * FROM chats WHERE id = :id LIMIT 1")
+    suspend fun getChatById(id: Int): Chat?
+    @Query("SELECT * FROM chats ORDER BY createdAt DESC")
+    suspend fun getAllChatsSync(): List<Chat>
+    @Insert
+    suspend fun insertChat(c: Chat): Long
+    @Update
+    suspend fun updateChat(c: Chat)
+    @Query("DELETE FROM chats WHERE id = :id")
+    suspend fun deleteChat(id: Int)
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
+    fun getMessages(chatId: Int): Flow<List<Message>>
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
+    suspend fun getMessagesForChatSync(chatId: Int): List<Message>
+    @Insert
+    suspend fun insertMessage(m: Message)
+    @Query("DELETE FROM messages WHERE chatId = :chatId")
+    suspend fun deleteMessagesForChat(chatId: Int)
+    @Query("SELECT * FROM reading_plan_progress")
+    fun getPlanProgress(): Flow<List<ReadingPlanProgress>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePlanProgress(p: ReadingPlanProgress)
+    @Query("DELETE FROM reading_plan_progress WHERE planId = :planId AND day = :day")
+    suspend fun deletePlanProgress(planId: String, day: Int)
 }
 """,
     f"{BASE}.dao.UserDataDao": """package com.ewbible.app.data.dao
@@ -577,7 +633,6 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
     if bible_receiver is None and "bibleDao" in t: bible_receiver = "bibleDao"
     if user_receiver is None and "userDataDao" in t: user_receiver = "userDataDao"
     if db_receiver is None and re.search(r"\bdb\b", t): db_receiver = "db"
-    # DAO FIX: HomeViewModel uses a single field named "dao" for everything
     if bible_receiver is None and re.search(r"\bdao\b", t): bible_receiver = "dao"
     if user_receiver is None and re.search(r"\bdao\b", t): user_receiver = "dao"
     if db_receiver is None and bible_receiver is None and user_receiver is None and re.search(r"\bdao\b", t):
@@ -585,6 +640,15 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
     print(f"PART5 {vm_rel} receivers: bible={bible_receiver} user={user_receiver} db={db_receiver}")
     bible_calls = ["searchVerses", "getVerse", "getVerses", "getVerseRange", "getVerseByOffset", "getVerseCount", "getRandomVerse", "getChapterCounts", "getCommentaryCompressed", "getCommentary", "getAllBooks", "getChapter", "getHtmlCommentary", "preload"]
     user_calls = ["getNoteAtVerse", "saveNote", "updateNote", "deleteNote", "getAllNotes", "getNotes", "getHighlights", "getHighlightAt", "saveHighlight", "deleteHighlight", "getPlanProgress", "getProgress", "savePlanProgress", "deletePlanProgress", "insertProgress", "getChats", "getChatById", "getAllChatsSync", "insertChat", "updateChat", "deleteChat", "getMessages", "getMessagesForChatSync", "insertMessage", "deleteMessagesForChat"]
+    # FIX WRONG RECEIVERS FIRST: e.g. bibleDao.getChatById -> userDataDao.getChatById
+    # Only rewrite if the correct receiver exists and is different.
+    # If no userDataDao exists, leave bibleDao.getChatById alone - BibleDao now has those methods.
+    if user_receiver and bible_receiver and user_receiver != bible_receiver:
+        for fn in user_calls:
+            t = re.sub(rf"\b{re.escape(bible_receiver)}\.{fn}\s*\(", f"{user_receiver}.{fn}(", t)
+    if bible_receiver and user_receiver and bible_receiver != user_receiver:
+        for fn in bible_calls:
+            t = re.sub(rf"\b{re.escape(user_receiver)}\.{fn}\s*\(", f"{bible_receiver}.{fn}(", t)
     for fn in bible_calls:
         recv = db_receiver or bible_receiver or "bibleDao"
         t = re.sub(rf"(?<![\w\.]){fn}\s*\(", f"{recv}.{fn}(", t)
