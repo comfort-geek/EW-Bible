@@ -60,6 +60,9 @@ jobs:
       - name: Auto-fix safe errors (Parts 0-7)
         run: python3 fix.py
 
+      - name: Fix8 - duplicate BookCatalog + real BookCatalog API
+        run: python3 fix8.py
+
       # Verify - WARN ONLY, never stops the job
       - name: Verify no classifier files recreated
         run: |
@@ -110,12 +113,21 @@ jobs:
           grep -n "dao\.getChatById\|dao\.insertChat\|dao\.insertMessage" app/src/main/java/com/ewbible/app/ui/viewmodel/ChatViewModel.kt && echo "WARN: dao.getChatById still in ChatViewModel!" || echo "OK: no dao.getChatById in ChatViewModel"
           echo "All Part 7 checks done - warnings do not stop build"
 
+      - name: Verify Part 8 - duplicate BookCatalog gone
+        run: |
+          echo "Checking only ONE BookCatalog.kt..."
+          find app/src/main/java -name "BookCatalog.kt" -print
+          COUNT=$(find app/src/main/java -name "BookCatalog.kt" | wc -l)
+          if [ "$COUNT" -eq 1 ]; then echo "OK: exactly 1 BookCatalog.kt"; else echo "WARN: $COUNT BookCatalog.kt files!"; fi
+          grep -q "val all: BookList" app/src/main/java/com/ewbible/app/data/entity/BookCatalog.kt && echo "OK: BookCatalog has BookList all" || echo "WARN: BookCatalog missing BookList all"
+          echo "All Part 8 checks done - warnings do not stop build"
+
       - name: Commit auto-fixes if any
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || git commit -m "Auto-fix missing imports (Parts 0-7)"
+          git diff --cached --quiet || git commit -m "Auto-fix missing imports (Parts 0-8)"
           git push || true
 
       # --continue = show ALL compile errors, not just the first one
