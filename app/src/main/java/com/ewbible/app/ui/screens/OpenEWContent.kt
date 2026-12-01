@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
+import com.ewbible.app.AppLogger
+import com.ewbible.app.CrashReporter
 import com.ewbible.app.data.database.BookCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -186,7 +190,6 @@ private fun splitIntoParagraphs(full: SpannableString): List<CharSequence> {
 
 @Composable
 private fun Modifier.swipeChapter(onNextChapter: () -> Unit, onPreviousChapter: () -> Unit): Modifier {
-    // FIX: was pointerInput(Unit) + rememberUpdatedState -> stale chapter callbacks.
     return pointerInput(onNextChapter, onPreviousChapter) {
         var totalDx = 0f
         var totalDy = 0f
@@ -222,8 +225,6 @@ fun OpenEWContent(
     onRetry: () -> Unit = {},
     onPrefetchChapter: (book: String, chapter: Int) -> Unit = { _, _ -> },
 ) {
-    // FIX: removed all rememberUpdatedState wrappers - they captured stale book/chapter
-    // inside AndroidView link clicks. Use params directly, they are fresh each recomposition.
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val cacheKey = "$bookName-$chapter"
     val textColorArgb = textColor.toArgb()
@@ -260,6 +261,24 @@ fun OpenEWContent(
         if (chapter > 1) onPrefetchChapter(bookName, chapter - 1)
     }
 
+    // NEW: log empty / error states - these were invisible before, no exception thrown
+    LaunchedEffect(cacheKey, hasError, isLoading, commentaryHtml.length, paragraphs?.size) {
+        if (isLoading) return@LaunchedEffect
+        if (hasError) {
+            val msg = "Commentary failed for $bookName $chapter - hasError=true htmlLen=${commentaryHtml.length}"
+            try { AppLogger.log("COMMENTARY", msg) } catch (_: Exception) {}
+            try { CrashReporter.recordNonFatal("OpenEWContent.error", RuntimeException(msg)) } catch (_: Exception) {}
+        } else if (commentaryHtml.isBlank() && paragraphs == null) {
+            val msg = "Commentary empty for $bookName $chapter - html blank, no cached paragraphs"
+            try { AppLogger.log("COMMENTARY", msg) } catch (_: Exception) {}
+            try { CrashReporter.recordNonFatal("OpenEWContent.empty", RuntimeException(msg)) } catch (_: Exception) {}
+        } else if (!commentaryHtml.isBlank() && paragraphs.isNullOrEmpty()) {
+            val msg = "Commentary parse returned empty for $bookName $chapter - htmlLen=${commentaryHtml.length} but 0 paragraphs"
+            try { AppLogger.log("COMMENTARY", msg) } catch (_: Exception) {}
+            try { CrashReporter.recordNonFatal("OpenEWContent.parseEmpty", RuntimeException(msg)) } catch (_: Exception) {}
+        }
+    }
+
     val chunked: List<CharSequence> = remember(paragraphs, cacheKey) {
         val list = paragraphs ?: emptyList()
         if (list.isEmpty()) emptyList()
@@ -279,12 +298,19 @@ fun OpenEWContent(
             if (chunked.isEmpty()) {
                 Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     when {
-                        isLoading -> Text("Loading commentary...", color = textColor, fontSize = 16.sp)
+                        // REMOVED: Loading commentary... - blank while waiting
+                        isLoading -> {
+                            // Blank - no text
+                        }
                         hasError -> {
                             Text("Commentary failed to load.", color = textColor, fontSize = 16.sp)
                             Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
                         }
-                        else -> Text("No commentary for $bookName $chapter yet.", color = textColor, fontSize = 16.sp)
+                        else -> {
+                            Text("No commentary for $bookName $chapter yet.", color = textColor, fontSize = 16.sp)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = onRetry) { Text("Retry") }
+                        }
                     }
                 }
             } else {
@@ -322,7 +348,6 @@ fun OpenEWContent(
                                                             val parts = it.split("=", limit = 2)
                                                             if (parts.size == 2) parts[0] to URLDecoder.decode(parts[1], "UTF-8") else parts[0] to ""
                                                         }
-                                                        // FIX: use params directly, not stale currentBookName/currentChapter
                                                         val b = params["book"]?.takeIf { it.isNotBlank() } ?: bookName
                                                         val c = params["chapter"]?.toIntOrNull() ?: chapter
                                                         val v = params["verse"]?.toIntOrNull() ?: 1
