@@ -23,8 +23,6 @@ data class VerseSearchResult(
 @Dao
 interface BibleDao {
 
-    // --- BOOKS / VERSES - NEW: bible table only ---
-
     @Query("SELECT * FROM books ORDER BY id")
     fun getAllBooks(): Flow<List<BookEntity>>
 
@@ -44,7 +42,6 @@ interface BibleDao {
     """)
     suspend fun getRandomVerse(): VerseSearchResult?
 
-    // --- DAILY VERSE: 1 ROW ONLY ---
     @Query("SELECT COUNT(*) FROM bible")
     suspend fun getVerseCount(): Int
 
@@ -71,7 +68,6 @@ interface BibleDao {
     """)
     suspend fun getChapterCounts(): List<BookChapterCount>
 
-    // FIXED: FROM bible, returns BibleEntity (includes summary on verse 1)
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
     fun getVerses(bookId: Int, chapter: Int): Flow<List<BibleEntity>>
 
@@ -87,9 +83,6 @@ interface BibleDao {
         LIMIT 100
     """)
     suspend fun searchVerses(query: String): List<VerseSearchResult>
-
-    // DELETED: getSummary() - no summaries table anymore.
-    // Use: versesList.firstOrNull()?.summary / ?.whatHappened / ?.application
 
     @Query("SELECT html_compressed FROM commentary WHERE book_id = :bookId AND chapter = :chapter")
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
@@ -111,8 +104,6 @@ interface BibleDao {
         endVerse: Int
     ): List<BibleEntity>
 
-    // --- HIGHLIGHTS ---
-
     @Query("SELECT * FROM highlights WHERE book_id = :bookId AND chapter = :chapter")
     fun getHighlights(bookId: Int, chapter: Int): Flow<List<HighlightEntity>>
 
@@ -132,8 +123,6 @@ interface BibleDao {
           AND verse = :verse
     """)
     suspend fun deleteHighlight(bookId: Int, chapter: Int, verse: Int)
-
-    // --- NOTES ---
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveNote(note: NoteEntity)
@@ -174,8 +163,6 @@ interface BibleDao {
     """)
     suspend fun deleteAllNotesForVerse(bookId: Int, chapter: Int, verse: Int)
 
-    // --- CHAT ---
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChat(chat: ChatEntity): Long
 
@@ -211,9 +198,6 @@ interface BibleDao {
 
     @Query("SELECT COUNT(*) FROM messages WHERE isUser = 1 AND date(timestamp / 1000, 'unixepoch') = date('now')")
     suspend fun getTodayUserMessageCountGlobal(): Int
-
-    // --- READING PLAN PROGRESS - NEW, tiny table for checkmarks only ---
-    // Plan content is generated in code, only checkmarks are stored here.
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePlanProgress(progress: ReadingPlanProgressEntity)
