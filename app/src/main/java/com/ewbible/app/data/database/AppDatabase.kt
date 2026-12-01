@@ -123,7 +123,7 @@ data class ReadingPlanProgressEntity(
         MessageEntity::class,
         ReadingPlanProgressEntity::class // NEW
     ],
-    version = 4, // BUMPED from 3 -> schema changed
+    version = 3, // KEPT AT 3 to match real DB
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
