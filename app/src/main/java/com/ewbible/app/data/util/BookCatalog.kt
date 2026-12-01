@@ -1,0 +1,105 @@
+package com.ewbible.app.data.util
+
+data class BookInfo(
+    val id: Int,
+    val key: String,
+    val name: String,
+    val testament: String, // "OT" or "NT"
+    val chapters: Int
+)
+
+object BookCatalog {
+
+    val books = listOf(
+        BookInfo(1, "genesis", "Genesis", "OT", 50),
+        BookInfo(2, "exodus", "Exodus", "OT", 40),
+        BookInfo(3, "leviticus", "Leviticus", "OT", 27),
+        BookInfo(4, "numbers", "Numbers", "OT", 36),
+        BookInfo(5, "deuteronomy", "Deuteronomy", "OT", 34),
+        BookInfo(6, "joshua", "Joshua", "OT", 24),
+        BookInfo(7, "judges", "Judges", "OT", 21),
+        BookInfo(8, "ruth", "Ruth", "OT", 4),
+        BookInfo(9, "1-samuel", "1 Samuel", "OT", 31),
+        BookInfo(10, "2-samuel", "2 Samuel", "OT", 24),
+        BookInfo(11, "1-kings", "1 Kings", "OT", 22),
+        BookInfo(12, "2-kings", "2 Kings", "OT", 25),
+        BookInfo(13, "1-chronicles", "1 Chronicles", "OT", 29),
+        BookInfo(14, "2-chronicles", "2 Chronicles", "OT", 36),
+        BookInfo(15, "ezra", "Ezra", "OT", 10),
+        BookInfo(16, "nehemiah", "Nehemiah", "OT", 13),
+        BookInfo(17, "esther", "Esther", "OT", 10),
+        BookInfo(18, "job", "Job", "OT", 42),
+        BookInfo(19, "psalms", "Psalms", "OT", 150),
+        BookInfo(20, "proverbs", "Proverbs", "OT", 31),
+        BookInfo(21, "ecclesiastes", "Ecclesiastes", "OT", 12),
+        BookInfo(22, "song-of-solomon", "Song of Solomon", "OT", 8),
+        BookInfo(23, "isaiah", "Isaiah", "OT", 66),
+        BookInfo(24, "jeremiah", "Jeremiah", "OT", 52),
+        BookInfo(25, "lamentations", "Lamentations", "OT", 5),
+        BookInfo(26, "ezekiel", "Ezekiel", "OT", 48),
+        BookInfo(27, "daniel", "Daniel", "OT", 12),
+        BookInfo(28, "hosea", "Hosea", "OT", 14),
+        BookInfo(29, "joel", "Joel", "OT", 3),
+        BookInfo(30, "amos", "Amos", "OT", 9),
+        BookInfo(31, "obadiah", "Obadiah", "OT", 1),
+        BookInfo(32, "jonah", "Jonah", "OT", 4),
+        BookInfo(33, "micah", "Micah", "OT", 7),
+        BookInfo(34, "nahum", "Nahum", "OT", 3),
+        BookInfo(35, "habakkuk", "Habakkuk", "OT", 3),
+        BookInfo(36, "zephaniah", "Zephaniah", "OT", 3),
+        BookInfo(37, "haggai", "Haggai", "OT", 2),
+        BookInfo(38, "zechariah", "Zechariah", "OT", 14),
+        BookInfo(39, "malachi", "Malachi", "OT", 4),
+        BookInfo(40, "matthew", "Matthew", "NT", 28),
+        BookInfo(41, "mark", "Mark", "NT", 16),
+        BookInfo(42, "luke", "Luke", "NT", 24),
+        BookInfo(43, "john", "John", "NT", 21),
+        BookInfo(44, "acts", "Acts", "NT", 28),
+        BookInfo(45, "romans", "Romans", "NT", 16),
+        BookInfo(46, "1-corinthians", "1 Corinthians", "NT", 16),
+        BookInfo(47, "2-corinthians", "2 Corinthians", "NT", 13),
+        BookInfo(48, "galatians", "Galatians", "NT", 6),
+        BookInfo(49, "ephesians", "Ephesians", "NT", 6),
+        BookInfo(50, "philippians", "Philippians", "NT", 4),
+        BookInfo(51, "colossians", "Colossians", "NT", 4),
+        BookInfo(52, "1-thessalonians", "1 Thessalonians", "NT", 5),
+        BookInfo(53, "2-thessalonians", "2 Thessalonians", "NT", 3),
+        BookInfo(54, "1-timothy", "1 Timothy", "NT", 6),
+        BookInfo(55, "2-timothy", "2 Timothy", "NT", 4),
+        BookInfo(56, "titus", "Titus", "NT", 3),
+        BookInfo(57, "philemon", "Philemon", "NT", 1),
+        BookInfo(58, "hebrews", "Hebrews", "NT", 13),
+        BookInfo(59, "james", "James", "NT", 5),
+        BookInfo(60, "1-peter", "1 Peter", "NT", 5),
+        BookInfo(61, "2-peter", "2 Peter", "NT", 3),
+        BookInfo(62, "1-john", "1 John", "NT", 5),
+        BookInfo(63, "2-john", "2 John", "NT", 1),
+        BookInfo(64, "3-john", "3 John", "NT", 1),
+        BookInfo(65, "jude", "Jude", "NT", 1),
+        BookInfo(66, "revelation", "Revelation", "NT", 22)
+    )
+
+    // For old code that used names list
+    val names: List<String> = books.map { it.name }
+
+    fun get(bookId: Int): BookInfo? = books.firstOrNull { it.id == bookId }
+
+    fun chapters(bookId: Int): Int = get(bookId)?.chapters ?: 0
+
+    fun name(bookId: Int): String = get(bookId)?.name ?: ""
+
+    fun key(bookId: Int): String = get(bookId)?.key ?: ""
+
+    fun testament(bookId: Int): String = get(bookId)?.testament ?: ""
+
+    fun isValid(bookId: Int, chapter: Int): Boolean {
+        val b = get(bookId) ?: return false
+        return chapter in 1..b.chapters
+    }
+
+    fun oldTestament(): List<BookInfo> = books.filter { it.testament == "OT" }
+
+    fun newTestament(): List<BookInfo> = books.filter { it.testament == "NT" }
+
+    fun totalBooks(): Int = 66
+}
