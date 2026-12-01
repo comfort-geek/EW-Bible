@@ -14,10 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -51,17 +48,14 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        AppLogger.log("MAIN", "Notification permission granted=$granted")
+        CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
     }
 
     private fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this, Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -73,72 +67,110 @@ class MainActivity : ComponentActivity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
+    // Holds everything that used to block onCreate
+    private data class Startup(
+        val dao: BibleDao?,
+        val syncManager: SyncManager?,
+        val preferences: AppPreferences,
+        val aiRepository: AiRepository,
+        val savedCrash: String?,
+        val dbError: String?
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         askNotificationPermission()
+        CrashReporter.breadcrumb(this, "MainActivity.onCreate")
 
-        // UI state - updated from background, never blocks UI
-        var daoState by mutableStateOf<BibleDao?>(null)
-        var syncState by mutableStateOf<SyncManager?>(null)
-        var dbErrorState by mutableStateOf<String?>(null)
-        var crashState by mutableStateOf<String?>(null)
-        var initDone by mutableStateOf(false)
+        val preferences = AppPreferences(applicationContext)
+        val aiRepository = AiRepository()
 
-        // Show UI IMMEDIATELY - no blocking work before setContent
+        var startup by mutableStateOf<Startup?>(null)
+
+        // ALL blocking work here, off main thread. UI shows Loading immediately.
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                // 1. Crash files - was ~2s on main thread, now background
+                val savedCrash = CrashReporter.getLastCrashAsync(this@MainActivity)
+                if (savedCrash != null) {
+                    CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
+                } else if (CrashReporter.getLastNonFatalAsync(this@MainActivity) != null) {
+                    CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
+                }
+
+                // 2. SyncManager - was FirebaseAuth on main thread (~572ms)
+                val sync = try {
+                    SyncManager().also { CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK") }
+                } catch (e: Throwable) {
+                    CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
+                    null
+                }
+
+                // 3. DB - was Room open on main thread
+                var dbError: String? = null
+                var dao: BibleDao? = null
+                try {
+                    dao = AppDatabase.getInstance(applicationContext).bibleDao()
+                    // DB file diagnostic - this is what will show in Debug Logs
+                    val dbFile = applicationContext.getDatabasePath("ew_bible.db")
+                    // Room name may differ - list actual db files so we see the real one
+                    val dbDir = applicationContext.getDatabasePath("x").parentFile
+                    val dbList = dbDir?.listFiles()?.filter { it.name.endsWith(".db") }
+                        ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" } ?: "(no db dir)"
+                    CrashReporter.dbLog("dao OK, dbFiles: $dbList")
+                } catch (e: Throwable) {
+                    dbError = e.toString() + "\n" + (e.cause?.toString() ?: "")
+                    CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
+                    CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                }
+                Startup(dao, sync, preferences, aiRepository, savedCrash, dbError)
+            }
+            startup = result
+        }
+
         setContent {
-            val preferences = remember { AppPreferences(applicationContext) }
             val isDarkMode by preferences.isDarkMode.collectAsState(initial = null)
             val useDarkTheme = isDarkMode ?: false
+            val current = startup
 
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
 
-            // Once crashState arrives from background, show dialog
-            LaunchedEffect(crashState) {
-                if (crashState != null) {
-                    crashText = crashState!!
+            // Show popup only once startup finishes and a fatal exists
+            LaunchedEffect(current?.savedCrash) {
+                if (current?.savedCrash != null) {
+                    crashText = current.savedCrash
                     showCrashDialog = true
                 }
             }
 
             EWBibleTheme(darkTheme = useDarkTheme) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
-                        dbErrorState != null -> {
-                            Box(Modifier.fillMaxSize().padding(16.dp), Alignment.Center) {
-                                Text("Database failed to open.\n\n${dbErrorState}\n\n${AppLogger.getAll()}")
-                            }
+                        current == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            CircularProgressIndicator()
                         }
-                        !initDone -> {
-                            // THIS is your first Loading... - now it actually shows instantly
-                            Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CircularProgressIndicator()
-                                    Spacer(Modifier.height(12.dp))
-                                    Text("Loading...")
-                                }
-                            }
+                        current.dbError != null -> Box(
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                        ) {
+                            Text(
+                                "Database failed to open.\n\n${current.dbError}\n\nTake a screenshot, or copy this from the crash report.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
-                        daoState != null && syncState != null -> {
-                            val dao = daoState!!
-                            val syncManager = syncState!!
-                            val aiRepository = remember { AiRepository() }
-
-                            val homeFactory = remember(dao) {
-                                HomeViewModelFactory(dao = dao, preferences = preferences, syncManager = syncManager)
+                        current.dao != null -> {
+                            val homeFactory = remember(current.dao) {
+                                HomeViewModelFactory(dao = current.dao!!, preferences = preferences, syncManager = current.syncManager)
                             }
-                            val chatFactory = remember(dao, aiRepository) {
+                            val chatFactory = remember(current.dao, aiRepository) {
                                 object : ViewModelProvider.Factory {
                                     @Suppress("UNCHECKED_CAST")
                                     override fun <T : ViewModel> create(modelClass: Class<T>): T {
                                         if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
-                                            return ChatViewModel(bibleDao = dao, aiRepository = aiRepository, syncManager = syncManager) as T
+                                            return ChatViewModel(bibleDao = current.dao!!, aiRepository = aiRepository, syncManager = current.syncManager) as T
                                         }
-                                        throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
+                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                                     }
                                 }
                             }
@@ -160,79 +192,20 @@ class MainActivity : ComponentActivity() {
                                 cm.registerNetworkCallback(request, callback)
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
                             }
-
                             HomeScreen(viewModel = homeViewModel, chatViewModel = chatViewModel)
                         }
                     }
-
                     if (showCrashDialog) {
                         CrashReportDialog(
                             crashText = crashText,
                             onCopy = { },
                             onClear = {
                                 CrashReporter.consumeFatal(this@MainActivity)
-                                crashText = ""
-                                showCrashDialog = false
+                                crashText = ""; showCrashDialog = false
                             },
                             onDismiss = { showCrashDialog = false }
                         )
                     }
-                }
-            }
-        }
-
-        // ALL blocking work here - background thread
-        lifecycleScope.launch(Dispatchers.IO) {
-            AppLogger.log("MAIN", "onCreate background init started")
-            try {
-                // 1. Crash check - was 2s on main thread
-                val savedCrash = CrashReporter.getLastCrash(this@MainActivity)
-                if (savedCrash != null) {
-                    AppLogger.log("MAIN", "Fatal crash found from last run")
-                    withContext(Dispatchers.Main) { crashState = savedCrash }
-                } else if (CrashReporter.getLastNonFatal(this@MainActivity) != null) {
-                    AppLogger.log("MAIN", "Non-fatal report available in Settings")
-                }
-
-                // 2. SyncManager - was FirebaseAuth on main thread
-                val sync = SyncManager()
-                AppLogger.log("MAIN", "SyncManager init OK")
-
-                // 3. DB - was Room open on main thread
-                val dao = try {
-                    AppDatabase.getInstance(applicationContext).bibleDao()
-                } catch (e: Throwable) {
-                    AppLogger.log("DB", "INIT FAILED: ${e.message}")
-                    withContext(Dispatchers.Main) { dbErrorState = e.toString() + "\n" + (e.cause?.toString() ?: "") }
-                    CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
-                    null
-                }
-
-                if (dao != null) {
-                    // THE TRUTH TEST - this is what your Debug Logs will show
-                    try {
-                        val testVerses = dao.getVerses(1, 1) // Genesis 1
-                        AppLogger.log("DB", "Genesis 1 -> ${testVerses.size} verses")
-                        if (testVerses.isEmpty()) {
-                            AppLogger.log("DB", "FAIL: Genesis 1 empty - DB copied but no rows, or wrong bookId mapping")
-                        } else {
-                            AppLogger.log("DB", "OK: Gen 1:1 = ${testVerses.firstOrNull()?.text?.take(60)}")
-                        }
-                    } catch (e: Throwable) {
-                        AppLogger.log("DB", "getVerses(1,1) THREW: ${e.message}")
-                    }
-                }
-
-                withContext(Dispatchers.Main) {
-                    daoState = dao
-                    syncState = sync
-                    initDone = true
-                }
-            } catch (e: Throwable) {
-                AppLogger.log("MAIN", "Init FAILED: ${e.message}")
-                withContext(Dispatchers.Main) {
-                    dbErrorState = e.toString()
-                    initDone = true
                 }
             }
         }
