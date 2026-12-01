@@ -76,6 +76,7 @@ jobs:
           ls app/src/main/java/com/ewbible/app/data/database/BibleEntity.kt && echo "FAIL: BibleEntity.kt still exists!" && exit 1 || echo "OK: no BibleEntity.kt"
 
       # Verify Part 5: CommentaryHelper exists, ViewModels have receivers
+      # FIXED: dao. is now a valid receiver - HomeViewModel uses dao.searchVerses()
       - name: Verify Part 5 - CommentaryHelper + DAO receivers
         run: |
           echo "Checking CommentaryHelper (Part 5)..."
@@ -83,9 +84,9 @@ jobs:
           echo "OK: CommentaryHelper.kt exists"
           grep -q "object CommentaryHelper" app/src/main/java/com/ewbible/app/data/database/CommentaryHelper.kt || { echo "FAIL: CommentaryHelper has no object!"; exit 1; }
           echo "Checking HomeViewModel has no bare searchVerses()..."
-          grep -n "searchVerses(" app/src/main/java/com/ewbible/app/ui/viewmodel/HomeViewModel.kt | grep -v "bibleDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare searchVerses() still in HomeViewModel!" && exit 1 || echo "OK: no bare searchVerses() in HomeViewModel"
+          grep -n "searchVerses(" app/src/main/java/com/ewbible/app/ui/viewmodel/HomeViewModel.kt | grep -v "dao\." | grep -v "bibleDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare searchVerses() still in HomeViewModel!" && exit 1 || echo "OK: no bare searchVerses() in HomeViewModel"
           echo "Checking ChatViewModel has no bare getChatById()..."
-          grep -n "getChatById(" app/src/main/java/com/ewbible/app/ui/viewmodel/ChatViewModel.kt | grep -v "userDataDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare getChatById() still in ChatViewModel!" && exit 1 || echo "OK: no bare getChatById() in ChatViewModel"
+          grep -n "getChatById(" app/src/main/java/com/ewbible/app/ui/viewmodel/ChatViewModel.kt | grep -v "dao\." | grep -v "userDataDao\." | grep -v "db\." | grep -v "fun " && echo "FAIL: bare getChatById() still in ChatViewModel!" && exit 1 || echo "OK: no bare getChatById() in ChatViewModel"
 
       # Verify Part 6: no wrong-package imports left, VerseSearchResult exists, reminders fixed
       - name: Verify Part 6 - wrong-package imports + VerseSearchResult
