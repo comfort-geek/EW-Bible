@@ -37,9 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ewbible.app.data.database.BibleEntity
 import com.ewbible.app.data.database.BookCatalog
-import com.ewbible.app.data.database.SummaryEntity
-import com.ewbible.app.data.database.VerseEntity
 import kotlin.math.abs
 
 @Composable
@@ -71,7 +70,7 @@ private fun Modifier.swipeChapter(
 
 @Composable
 private fun VerseRow(
-    verse: VerseEntity,
+    verse: BibleEntity,
     highlight: Color,
     fontSizeSp: TextUnit,
     lineHeight: TextUnit,
@@ -126,8 +125,8 @@ private fun VerseRow(
 fun BibleContent(
     selectedBook: String,
     selectedChapter: Int,
-    summary: SummaryEntity?,
-    versesList: List<VerseEntity>,
+    summary: BibleEntity?,
+    versesList: List<BibleEntity>,
     currentHighlightMap: Map<Int, Color>,
     fontSize: Float,
     gold: Color,
@@ -164,8 +163,8 @@ fun BibleContent(
 fun BibleContent(
     selectedBookId: Int,
     selectedChapter: Int,
-    summary: SummaryEntity?,
-    versesList: List<VerseEntity>,
+    summary: BibleEntity?,
+    versesList: List<BibleEntity>,
     currentHighlightMap: Map<Int, Color>,
     fontSize: Float,
     gold: Color,
@@ -191,11 +190,8 @@ fun BibleContent(
         firstVerse.bookId == safeBookId && firstVerse.chapter == safeChapter
 
     val summaryToShow = if (summary != null && summary.bookId == safeBookId && summary.chapter == safeChapter) summary else null
-    val showSummary = summaryToShow != null
+    val showSummary = summaryToShow != null && !summaryToShow.summary.isNullOrBlank()
 
-    // PAIRED: Summary + Verses walk together.
-    // Verses wait for summary, summary waits for verses.
-    // No one shows first. No push-down. No flash.
     val pairReady = versesAreForThisChapter && !summaryLoading
 
     val displayBookName = remember(safeBookId) {
@@ -210,7 +206,6 @@ fun BibleContent(
         val horizontalPadding = 18.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Title stays always - it never flashes
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,7 +227,6 @@ fun BibleContent(
                     .widthIn(max = 720.dp)
             ) {
                 if (!pairReady) {
-                    // ONE loading state for BOTH. Not two.
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -240,7 +234,6 @@ fun BibleContent(
                         Text("Loading...", color = textColor.copy(alpha = 0.6f), fontSize = 16.sp)
                     }
                 } else {
-                    // Both ready - show together, in ONE LazyColumn
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
@@ -255,7 +248,8 @@ fun BibleContent(
                                     Column(modifier = Modifier.padding(16.dp)) {
                                         Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        Text(summaryToShow!!.summary, color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
+                                        // FIXED: BibleEntity.summary is String? not String
+                                        Text(summaryToShow!!.summary ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         Text(summaryToShow.whatHappened ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
