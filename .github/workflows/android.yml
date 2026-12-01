@@ -57,11 +57,10 @@ jobs:
           find app/src/main/java -type d | sort
           git status --porcelain || true
 
-      - name: Auto-fix safe errors (Parts 0-6)
+      - name: Auto-fix safe errors (Parts 0-7)
         run: python3 fix.py
 
-      # Verify - WARN ONLY, never stops the job now
-      # So Part 6 and Build always run, and we see ALL errors in one run
+      # Verify - WARN ONLY, never stops the job
       - name: Verify no classifier files recreated
         run: |
           echo "Checking for classifier files..."
@@ -97,12 +96,26 @@ jobs:
           grep -r "Notification.Builder(" app/src/main/java --include="*.kt" | grep -v "NotificationCompat" && echo "WARN: Notification.Builder still exists!" || echo "OK: no Notification.Builder"
           echo "All Part 5 + Part 6 checks done - warnings do not stop build"
 
+      - name: Verify Part 7 - BookCatalog + reminder fix + dao fix
+        run: |
+          echo "Checking BookCatalog (Part 7)..."
+          test -f app/src/main/java/com/ewbible/app/data/entity/BookCatalog.kt && echo "OK: BookCatalog.kt exists" || echo "WARN: BookCatalog.kt missing!"
+          grep -q "object BookCatalog" app/src/main/java/com/ewbible/app/data/entity/BookCatalog.kt && echo "OK: BookCatalog has object" || echo "WARN: BookCatalog has no object!"
+          grep -q "fun bookName" app/src/main/java/com/ewbible/app/data/entity/BookCatalog.kt && echo "OK: BookCatalog.bookName exists" || echo "WARN: BookCatalog.bookName missing!"
+          grep -q "fun chapterCount" app/src/main/java/com/ewbible/app/data/entity/BookCatalog.kt && echo "OK: BookCatalog.chapterCount exists" || echo "WARN: BookCatalog.chapterCount missing!"
+          echo "Checking no bogus NotificationCompatChannel / NotificationCompatManager..."
+          grep -r "NotificationCompatChannel" app/src/main/java --include="*.kt" && echo "WARN: NotificationCompatChannel still exists!" || echo "OK: no NotificationCompatChannel"
+          grep -r "NotificationCompatManager" app/src/main/java --include="*.kt" && echo "WARN: NotificationCompatManager still exists!" || echo "OK: no NotificationCompatManager"
+          echo "Checking no bare dao. in ChatViewModel where dao does not exist..."
+          grep -n "dao\.getChatById\|dao\.insertChat\|dao\.insertMessage" app/src/main/java/com/ewbible/app/ui/viewmodel/ChatViewModel.kt && echo "WARN: dao.getChatById still in ChatViewModel!" || echo "OK: no dao.getChatById in ChatViewModel"
+          echo "All Part 7 checks done - warnings do not stop build"
+
       - name: Commit auto-fixes if any
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || git commit -m "Auto-fix missing imports (Parts 0-6)"
+          git diff --cached --quiet || git commit -m "Auto-fix missing imports (Parts 0-7)"
           git push || true
 
       # --continue = show ALL compile errors, not just the first one
