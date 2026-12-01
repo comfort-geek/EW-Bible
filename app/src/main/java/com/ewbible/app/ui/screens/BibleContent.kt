@@ -20,11 +20,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,8 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ewbible.app.AppLogger
+import com.ewbible.app.CrashReporter
 import com.ewbible.app.data.database.BibleEntity
 import com.ewbible.app.data.database.BookCatalog
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
@@ -45,8 +53,6 @@ private fun Modifier.swipeChapter(
     onNextChapter: () -> Unit,
     onPreviousChapter: () -> Unit
 ): Modifier {
-    // FIX: was pointerInput(Unit) + rememberUpdatedState -> stale callbacks after chapter change.
-    // Key on the lambdas themselves so swipe always calls current chapter.
     return pointerInput(onNextChapter, onPreviousChapter) {
         var totalDx = 0f
         var totalDy = 0f
@@ -80,9 +86,6 @@ private fun VerseRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val isHighlighted = highlight != Color.Transparent
-
-    // FIX: was pointerInput(verse.verse) -> same verse number in different book/chapter
-    // reused old gesture detector. Key on full identity.
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -137,6 +140,7 @@ fun BibleContent(
     onNextChapter: () -> Unit = {},
     onPreviousChapter: () -> Unit = {},
     summaryLoading: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     val bookId = remember(selectedBook) { BookCatalog.id(selectedBook) }
     BibleContent(
@@ -154,7 +158,8 @@ fun BibleContent(
         onVerseLongClick = onVerseLongClick,
         onNextChapter = onNextChapter,
         onPreviousChapter = onPreviousChapter,
-        summaryLoading = summaryLoading
+        summaryLoading = summaryLoading,
+        onRetry = onRetry
     )
 }
 
@@ -175,6 +180,7 @@ fun BibleContent(
     onNextChapter: () -> Unit = {},
     onPreviousChapter: () -> Unit = {},
     summaryLoading: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     val effectiveFontSize = fontSize.coerceIn(12f, 20f)
     val fontSizeSp = effectiveFontSize.sp
@@ -195,6 +201,43 @@ fun BibleContent(
 
     val displayBookName = remember(safeBookId) {
         runCatching { BookCatalog.allDisplayNames()[safeBookId - 1] }.getOrDefault("Book $safeBookId")
+    }
+
+    var showStuckError by remember(safeBookId, safeChapter) { mutableStateOf(false) }
+    var stuckDetail by remember(safeBookId, safeChapter) { mutableStateOf("") }
+
+    LaunchedEffect(safeBookId, safeChapter, pairReady, versesList.size) {
+        if (pairReady) {
+            showStuckError = false
+            return@LaunchedEffect
+        }
+        showStuckError = false
+        delay(8000)
+        if (!pairReady) {
+            val gotBook = firstVerse?.bookId
+            val gotChapter = firstVerse?.chapter
+            val detail = "Stuck: wanted book=$safeBookId chapter=$safeChapter " +
+                "got size=${versesList.size} firstVerse book=$gotBook chapter=$gotChapter " +
+                "summaryPresent=${summary != null} summaryMatches=${summaryToShow != null}"
+            stuckDetail = detail
+            showStuckError = true
+            try { AppLogger.log("BIBLE", detail) } catch (_: Exception) {}
+            try {
+                CrashReporter.recordNonFatal(
+                    "BibleContent.stuck",
+                    RuntimeException(detail)
+                )
+            } catch (_: Exception) {}
+            try { CrashReporter.breadcrumb(detail) } catch (_: Exception) {}
+        }
+    }
+
+    LaunchedEffect(safeBookId, safeChapter, versesList) {
+        if (versesList.isEmpty()) {
+            try { AppLogger.log("BIBLE", "Verses empty for book=$safeBookId chapter=$safeChapter - ViewModel sent empty list") } catch (_: Exception) {}
+        } else if (!versesAreForThisChapter) {
+            try { AppLogger.log("BIBLE", "Verses mismatch: wanted book=$safeBookId chapter=$safeChapter got book=${firstVerse?.bookId} chapter=${firstVerse?.chapter} size=${versesList.size} - stale chapter data") } catch (_: Exception) {}
+        }
     }
 
     Box(
@@ -226,11 +269,32 @@ fun BibleContent(
                     .widthIn(max = 720.dp)
             ) {
                 if (!pairReady) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Loading...", color = textColor.copy(alpha = 0.6f), fontSize = 16.sp)
+                    // REMOVED: Loading... text. Shows blank until stuck, then error + retry.
+                    if (showStuckError) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            ) {
+                                Text("Failed to load $displayBookName $safeChapter", color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(stuckDetail, color = textColor.copy(alpha = 0.6f), fontSize = 12.sp)
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(onClick = {
+                                    showStuckError = false
+                                    try { AppLogger.log("BIBLE", "Retry tapped for book=$safeBookId chapter=$safeChapter") } catch (_: Exception) {}
+                                    onRetry()
+                                }) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    } else {
+                        // Blank while waiting - no Loading text
+                        Box(modifier = Modifier.fillMaxSize())
                     }
                 } else {
                     LazyColumn(
