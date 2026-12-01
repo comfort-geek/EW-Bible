@@ -1,8 +1,9 @@
-# fix.py - FINAL FIXED: Forces DB to match REAL ewbible.db
-# Fix 1: dotted-folder bug fixed - uses nested com/ewbible/app/...
-# Fix 2: deletes dotted folders + old *Entity duplicates
-# Fix 3: DAOs expanded with ALL methods your ViewModels call
-# Fix 4: Aliases so old BibleEntity / HighlightEntity code still compiles
+# fix.py - FINAL FIXED
+# - Nested paths only: com/ewbible/app/... never com.ewbible.app...
+# - Deletes dotted folders + old *Entity duplicates
+# - Forces DB to match REAL ewbible.db
+# - AppDatabase.getInstance() added
+# - Fixes wrong BibleDao import (data.database -> data.dao)
 import pathlib
 import re
 import shutil
@@ -95,17 +96,33 @@ print("--- Cleanup dotted folders ---")
 java_dir = pathlib.Path("app/src/main/java")
 if java_dir.exists():
     for p in list(java_dir.rglob("*")):
-        # folder literally named "com.ewbible.app..." with dots
         if p.is_dir() and "com.ewbible" in p.name:
             print(f"DELETING dotted folder {p}")
             shutil.rmtree(p, ignore_errors=True)
-    # Old duplicate Entity files in data/database/
     OLD_NAMES = ["BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper"]
     for f in list(java_dir.rglob("*.kt")):
         if f.stem in OLD_NAMES and "data/database" in str(f).replace("\\", "/"):
             print(f"DELETING old duplicate {f}")
             try: f.unlink()
             except: pass
+    # Delete broken getAllPlans.kt (wrong @Module file)
+    for f in list(java_dir.rglob("getAllPlans.kt")):
+        print(f"DELETING broken {f}")
+        try: f.unlink()
+        except: pass
+
+# ---------- PART 0b: FIX WRONG IMPORTS THAT CAUSE Unresolved reference ----------
+for f in all_kt():
+    try:
+        t = f.read_text(errors="ignore")
+    except:
+        continue
+    orig = t
+    t = t.replace("import com.ewbible.app.data.database.BibleDao", "import com.ewbible.app.data.dao.BibleDao")
+    t = t.replace("import android.os.Message", "import com.ewbible.app.data.entity.Message")
+    if t != orig:
+        f.write_text(t)
+        print(f"Fixed wrong import in {f.name}")
 
 # ---------- PART 3: FORCE REAL DB STRUCTURE ----------
 BASE = "com.ewbible.app.data"
@@ -252,6 +269,8 @@ interface BibleDao {
     suspend fun getChapterCounts(): List<ChapterCount>
     @Query("SELECT html_compressed FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
+    @Query("SELECT * FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
+    suspend fun getCommentary(bookId: Int, chapter: Int): com.ewbible.app.data.entity.Commentary?
 }
 """,
     f"{BASE}.dao.UserDataDao": """package com.ewbible.app.data.dao
@@ -328,13 +347,24 @@ import com.ewbible.app.data.entity.*
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bibleDao(): BibleDao
     abstract fun userDataDao(): UserDataDao
+    companion object {
+        @Volatile private var INSTANCE: AppDatabase? = null
+        fun getInstance(context: android.content.Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: androidx.room.Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java, "ewbible.db"
+                ).createFromAsset("databases/ewbible.db").build().also { INSTANCE = it }
+            }
+        }
+    }
 }
 """,
 }
 
-# FIXED PATH: split fqcn into nested folders, not one dotted folder
+# FIXED PATH: split fqcn into nested folders, NEVER use "/ rel"
 for fqcn, content in DB_FILES.items():
-    parts = fqcn.split(".")  # [com, ewbible, app, data, entity, BibleVerse]
+    parts = fqcn.split(".")
     path = SRC / pathlib.Path(*parts[:-1]) / f"{parts[-1]}.kt"
     write(path, content)
 
