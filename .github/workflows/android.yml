@@ -25,6 +25,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.11.1'
+
+      # NEW - 1. Throw away stale cache
+      - name: Clean stale cache
+        run: gradle clean --no-daemon
+
+      # NEW - 2. Fix missing Migration import if you forgot it
+      - name: Auto-fix safe errors
+        run: python3 scripts/auto_fix.py
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Upload APK
