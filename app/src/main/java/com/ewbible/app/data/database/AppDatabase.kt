@@ -7,23 +7,23 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
-import com.ewbible.app.data.entity.BibleVerse
-import com.ewbible.app.data.entity.Book
-import com.ewbible.app.data.entity.Chat
-import com.ewbible.app.data.entity.Highlight
-import com.ewbible.app.data.entity.Message
-import com.ewbible.app.data.entity.Note
-import com.ewbible.app.data.entity.ReadingPlanProgress
+import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.BookEntity
+import com.ewbible.app.data.entity.ChatEntity
+import com.ewbible.app.data.entity.HighlightEntity
+import com.ewbible.app.data.entity.MessageEntity
+import com.ewbible.app.data.entity.NoteEntity
+import com.ewbible.app.data.entity.ReadingPlanProgressEntity
 
 @Database(
     entities = [
-        Book::class,
-        BibleVerse::class,
-        Highlight::class,
-        Note::class,
-        Chat::class,
-        Message::class,
-        ReadingPlanProgress::class
+        BookEntity::class,
+        BibleEntity::class,
+        HighlightEntity::class,
+        NoteEntity::class,
+        ChatEntity::class,
+        MessageEntity::class,
+        ReadingPlanProgressEntity::class
     ],
     version = 3,
     exportSchema = false
