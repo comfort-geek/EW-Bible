@@ -1,5 +1,6 @@
 package com.ewbible.app.bible
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,15 +14,28 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ewbible.app.ui.components.BookDrawer
 
 @Composable
 fun BibleTab(viewModel: BibleViewModel) {
     val state by viewModel.state.collectAsState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    var showDrawer by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
+    }
+
+    if (showDrawer) {
+        BookDrawer(
+            currentBookId = state.bookId,
+            currentChapter = state.chapter,
+            onDismiss = { showDrawer = false },
+            onBookChapterSelected = { bookId, chapter ->
+                viewModel.loadChapter(bookId, chapter)
+            }
+        )
     }
 
     LazyColumn(
@@ -62,7 +76,8 @@ fun BibleTab(viewModel: BibleViewModel) {
             Text(
                 text = "${state.bookName} ${state.chapter}",
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { showDrawer = true }
             )
             Spacer(Modifier.height(16.dp))
         }
