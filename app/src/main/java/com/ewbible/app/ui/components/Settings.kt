@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -53,11 +53,12 @@ import java.util.Calendar
 
 enum class AppTheme { Light, Sepia, Dark }
 
-// ---------- WIRED SCREEN - use this one in your Nav / Main ----------
+// ---------- THIS IS THE SETTINGS SCREEN - call this one ----------
 @Composable
 fun SettingsScreen(
     onReminderClick: () -> Unit = {},
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
+    onAskAiClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,7 +73,6 @@ fun SettingsScreen(
     var appTheme by remember { mutableStateOf(AppTheme.Light) }
     var keepScreenOn by remember { mutableStateOf(false) }
 
-    // --- WIRED: Reminder + Reading Plan ---
     var showReminderDialog by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
 
@@ -121,6 +121,7 @@ fun SettingsScreen(
             showReminderDialog = true
         },
         onReadingPlanClick = { showPlans = true },
+        onAskAiClick = onAskAiClick,
         modifier = modifier
     )
 
@@ -129,7 +130,7 @@ fun SettingsScreen(
     }
 }
 
-// ---------- UI ONLY - no logic here ----------
+// ---------- UI ONLY ----------
 @Composable
 fun SettingsTab(
     isSignedIn: Boolean,
@@ -146,13 +147,14 @@ fun SettingsTab(
     onSyncClick: () -> Unit,
     onReminderClick: () -> Unit,
     onReadingPlanClick: () -> Unit = {},
+    onAskAiClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. ACCOUNT - TOP - NO EMAIL
+        // 1. ACCOUNT
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 if (!isSignedIn) {
@@ -188,22 +190,42 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (isOnline) "Sync now" else "Not yet synced",
-                        modifier = Modifier.weight(1f)
+                // SYNC - CLEAN TEXT ONLY, TAPPABLE
+                Text(
+                    text = if (isOnline) "Sync now" else "Not yet synced",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isOnline) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable(enabled = isOnline) { onSyncClick() }
+                        .padding(vertical = 4.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // ASK AI - JUST A CARD BELOW SYNC, CLICKABLE, NO AI LOGIC YET
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
-                    OutlinedButton(
-                        onClick = onSyncClick,
-                        enabled = isOnline && isSignedIn
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (isOnline) "Sync now" else "Offline")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Ask anything about the Bible", fontSize = 13.sp)
+                        }
+                        Text(">", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                 }
             }
         }
 
-        // 2. FONT SIZE - A- slider A+
+        // 2. FONT SIZE
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Font size", fontWeight = FontWeight.Bold)
@@ -266,7 +288,7 @@ fun SettingsTab(
             }
         }
 
-        // 6. READING PLAN - WIRED
+        // 6. READING PLAN
         Card(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Reading Plan", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -276,7 +298,7 @@ fun SettingsTab(
     }
 }
 
-// ---------- REMINDER DIALOG - WIRED TO ReminderManager ----------
+// ---------- REMINDER DIALOG ----------
 @Composable
 fun ReminderDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -318,7 +340,7 @@ fun ReminderDialog(onDismiss: () -> Unit) {
     )
 }
 
-// ---------- READING PLAN SCREEN - WIRED TO ReadingPlan + PlanProgress ----------
+// ---------- READING PLAN SCREEN ----------
 @Composable
 fun ReadingPlanScreen(
     onBack: () -> Unit,
