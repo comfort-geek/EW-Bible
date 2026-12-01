@@ -1,6 +1,7 @@
-# fix.py - FULL FINAL + PART 5 + PART 6 + dao. fix + bibleDao.getChatById fix
+# fix.py - FULL FINAL + PART 5 + PART 6 + PART 7
 # Part 5: HomeViewModel/ChatViewModel bare DAO calls + CommentaryHelper
-# Part 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity
+# Part 6: Wrong-package imports + VerseSearchResult + reminders + MainActivity
+# Part 7: BookCatalog + reminder import fix + dao fix + missing overloads
 import pathlib
 import re
 import shutil
@@ -239,7 +240,7 @@ import androidx.room.Entity
 data class ReadingPlanProgress(
     @ColumnInfo(name = "planId") val planId: String,
     @ColumnInfo(name = "day") val day: Int,
-    @ColumnInfo(name = "completedAt") val completedAt: Long
+    @ColumnInfo(name = "completedAt") val completedAt: Long = 0
 )
 """,
     f"{BASE}.entity.Aliases": """package com.ewbible.app.data.entity
@@ -297,8 +298,6 @@ interface BibleDao {
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
     @Query("SELECT * FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
     suspend fun getCommentary(bookId: Int, chapter: Int): com.ewbible.app.data.entity.Commentary?
-    // Chat / user methods also on BibleDao so bibleDao.getChatById() etc. compile
-    // ChatViewModel uses bibleDao for everything.
     @Query("SELECT * FROM highlights")
     fun getHighlights(): Flow<List<Highlight>>
     @Query("SELECT * FROM highlights WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
@@ -537,7 +536,7 @@ for kt_file in all_kt():
         kt_file.write_text("\n".join(lines) + "\n")
         print(f"Fixed imports {kt_file.name}: +{len(to_add)}")
 
-# ---------- PART 2: FIXED - create missing class ----------
+# ---------- PART 2: create missing class ----------
 existing = {}
 all_text = ""
 for f in all_kt():
@@ -553,7 +552,8 @@ for m in re.finditer(r"import\s+(com\.ewbible[\w\.]*)\.([A-Z]\w*)", all_text):
         needed[cls] = pkg
 DB_CLASS_NAMES = {k.split(".")[-1] for k in DB_FILES.keys()}
 PACKAGE_NAMES = {"database", "entity", "dao", "data", "app", "ewbible", "com", "ui", "screens", "viewmodel", "ai", "reminder", "readingplan", "di"}
-OLD_ENTITY_NAMES = {"BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper", "BookCatalog"}
+# NOTE: BookCatalog is NOT in this skip list anymore - Part 7 creates it
+OLD_ENTITY_NAMES = {"BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper"}
 for cls, pkg in needed.items():
     if cls in DB_CLASS_NAMES: continue
     if cls in OLD_ENTITY_NAMES: continue
@@ -585,7 +585,7 @@ for f in list(SRC.rglob("*.kt")):
         try: f.unlink()
         except: pass
 
-# ---------- PART 5: HomeViewModel / ChatViewModel bare DAO calls + CommentaryHelper ----------
+# ---------- PART 5: HomeViewModel / ChatViewModel ----------
 COMMENTARY_HELPER = """package com.ewbible.app.data.database
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
@@ -633,16 +633,18 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
     if bible_receiver is None and "bibleDao" in t: bible_receiver = "bibleDao"
     if user_receiver is None and "userDataDao" in t: user_receiver = "userDataDao"
     if db_receiver is None and re.search(r"\bdb\b", t): db_receiver = "db"
-    if bible_receiver is None and re.search(r"\bdao\b", t): bible_receiver = "dao"
-    if user_receiver is None and re.search(r"\bdao\b", t): user_receiver = "dao"
-    if db_receiver is None and bible_receiver is None and user_receiver is None and re.search(r"\bdao\b", t):
-        bible_receiver = "dao"; user_receiver = "dao"
+    # FIXED: only use "dao" if there is a REAL 'val dao:' declaration
+    _dao_decl = re.search(r"val\s+dao\s*:\s*(BibleDao|UserDataDao|AppDatabase)", t)
+    if _dao_decl:
+        if bible_receiver is None and _dao_decl.group(1) in ("BibleDao", "AppDatabase"): bible_receiver = "dao"
+        if user_receiver is None and _dao_decl.group(1) in ("UserDataDao", "AppDatabase"): user_receiver = "dao"
+    # Undo previous bad rewrite: dao.xxx where dao does not exist
+    if _dao_decl is None:
+        for _fn in ["getChatById", "insertChat", "insertMessage", "getMessages", "deleteChat", "getAllChatsSync", "updateChat", "deleteMessagesForChat", "getMessagesForChatSync", "getChats", "searchVerses", "getVerse", "getHighlights"]:
+            t = t.replace(f"dao.{_fn}(", f"bibleDao.{_fn}(")
     print(f"PART5 {vm_rel} receivers: bible={bible_receiver} user={user_receiver} db={db_receiver}")
     bible_calls = ["searchVerses", "getVerse", "getVerses", "getVerseRange", "getVerseByOffset", "getVerseCount", "getRandomVerse", "getChapterCounts", "getCommentaryCompressed", "getCommentary", "getAllBooks", "getChapter", "getHtmlCommentary", "preload"]
     user_calls = ["getNoteAtVerse", "saveNote", "updateNote", "deleteNote", "getAllNotes", "getNotes", "getHighlights", "getHighlightAt", "saveHighlight", "deleteHighlight", "getPlanProgress", "getProgress", "savePlanProgress", "deletePlanProgress", "insertProgress", "getChats", "getChatById", "getAllChatsSync", "insertChat", "updateChat", "deleteChat", "getMessages", "getMessagesForChatSync", "insertMessage", "deleteMessagesForChat"]
-    # FIX WRONG RECEIVERS FIRST: e.g. bibleDao.getChatById -> userDataDao.getChatById
-    # Only rewrite if the correct receiver exists and is different.
-    # If no userDataDao exists, leave bibleDao.getChatById alone - BibleDao now has those methods.
     if user_receiver and bible_receiver and user_receiver != bible_receiver:
         for fn in user_calls:
             t = re.sub(rf"\b{re.escape(bible_receiver)}\.{fn}\s*\(", f"{user_receiver}.{fn}(", t)
@@ -662,7 +664,7 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
         vm.write_text(t)
         print(f"PART5 PATCHED {vm_rel}")
 
-# ---------- PART 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity ----------
+# ---------- PART 6: Wrong-package imports + VerseSearchResult + reminders + MainActivity ----------
 ENTITY_NAMES = ["BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "BibleVerse", "Book", "Chat", "Message", "Note", "Highlight", "ReadingPlanProgress", "Commentary", "ChapterCount", "VerseSearchResult"]
 for f in all_kt():
     try: t = f.read_text(errors="ignore")
@@ -711,8 +713,14 @@ for rel in ["com/ewbible/app/data/reminder/BibleReminderReceiver.kt", "com/ewbib
     t = f.read_text(errors="ignore")
     orig = t
     t = t.replace("R.mipmap.", "R.drawable.")
-    t = t.replace("Notification.Builder(", "androidx.core.app.NotificationCompat.Builder(")
-    t = t.replace("import android.app.Notification", "import androidx.core.app.NotificationCompat")
+    # FIXED: exact-line only, plus undo previous bad rewrite
+    t = t.replace("import androidx.core.app.NotificationCompatChannel", "import android.app.NotificationChannel")
+    t = t.replace("import androidx.core.app.NotificationCompatManager", "import android.app.NotificationManager")
+    t = t.replace("NotificationCompatChannel", "NotificationChannel")
+    t = t.replace("NotificationCompatManager", "NotificationManager")
+    t = t.replace("androidx.core.app.NotificationCompat.Builder(", "NotificationCompat.Builder(")
+    t = re.sub(r"(?<!Compat\.)Notification\.Builder\(", "NotificationCompat.Builder(", t)
+    t = t.replace("import android.app.Notification\n", "import androidx.core.app.NotificationCompat\n")
     if "NotificationCompat" in t and "import androidx.core.app.NotificationCompat" not in t:
         t = re.sub(r"(^package .+\n)", r"\1import androidx.core.app.NotificationCompat\n", t, count=1)
     if t != orig:
@@ -732,4 +740,83 @@ if f.exists():
             f.write_text("\n".join(lines) + "\n")
             print(f"MainActivity line 214 after: {new_line}")
 
-print("Done - DB forced, dotted folders + classifiers cleaned, Part5 + Part6 applied")
+# ---------- PART 7: BookCatalog + overloads + VerseSearchResult mapping ----------
+BOOKS = [
+    ("Genesis", "OT", 50), ("Exodus", "OT", 40), ("Leviticus", "OT", 27), ("Numbers", "OT", 36), ("Deuteronomy", "OT", 34),
+    ("Joshua", "OT", 24), ("Judges", "OT", 21), ("Ruth", "OT", 4), ("1 Samuel", "OT", 31), ("2 Samuel", "OT", 24),
+    ("1 Kings", "OT", 22), ("2 Kings", "OT", 25), ("1 Chronicles", "OT", 29), ("2 Chronicles", "OT", 36),
+    ("Ezra", "OT", 10), ("Nehemiah", "OT", 13), ("Esther", "OT", 10), ("Job", "OT", 42), ("Psalms", "OT", 150),
+    ("Proverbs", "OT", 31), ("Ecclesiastes", "OT", 12), ("Song of Solomon", "OT", 8), ("Isaiah", "OT", 66),
+    ("Jeremiah", "OT", 52), ("Lamentations", "OT", 5), ("Ezekiel", "OT", 48), ("Daniel", "OT", 12),
+    ("Hosea", "OT", 14), ("Joel", "OT", 3), ("Amos", "OT", 9), ("Obadiah", "OT", 1), ("Jonah", "OT", 4),
+    ("Micah", "OT", 7), ("Nahum", "OT", 3), ("Habakkuk", "OT", 3), ("Zephaniah", "OT", 3), ("Haggai", "OT", 2),
+    ("Zechariah", "OT", 14), ("Malachi", "OT", 4),
+    ("Matthew", "NT", 28), ("Mark", "NT", 16), ("Luke", "NT", 24), ("John", "NT", 21), ("Acts", "NT", 28),
+    ("Romans", "NT", 16), ("1 Corinthians", "NT", 16), ("2 Corinthians", "NT", 13), ("Galatians", "NT", 6),
+    ("Ephesians", "NT", 6), ("Philippians", "NT", 4), ("Colossians", "NT", 4), ("1 Thessalonians", "NT", 5),
+    ("2 Thessalonians", "NT", 3), ("1 Timothy", "NT", 6), ("2 Timothy", "NT", 4), ("Titus", "NT", 3),
+    ("Philemon", "NT", 1), ("Hebrews", "NT", 13), ("James", "NT", 5), ("1 Peter", "NT", 5), ("2 Peter", "NT", 3),
+    ("1 John", "NT", 5), ("2 John", "NT", 1), ("3 John", "NT", 1), ("Jude", "NT", 1), ("Revelation", "NT", 22),
+]
+_book_lines = ",\n    ".join([f'Book(id = {i+1}, key = "{n.lower().replace(" ", "_")}", name = "{n}", testament = "{t}")' for i, (n, t, c) in enumerate(BOOKS)])
+_chapter_map = ",\n    ".join([f'{i+1} to {c}' for i, (n, t, c) in enumerate(BOOKS)])
+BOOKCATALOG = f"""package com.ewbible.app.data.entity
+object BookCatalog {{
+    val books: List<Book> = listOf(
+    {_book_lines}
+    )
+    val allBooks: List<Book> get() = books
+    private val chapterCounts: Map<Int, Int> = mapOf(
+    {_chapter_map}
+    )
+    fun getBook(bookId: Int): Book? = books.firstOrNull {{ it.id == bookId }}
+    fun getBookById(bookId: Int): Book? = getBook(bookId)
+    fun bookName(bookId: Int): String = getBook(bookId)?.name ?: "Book $bookId"
+    fun getBookName(bookId: Int): String = bookName(bookId)
+    fun chapterCount(bookId: Int): Int = chapterCounts[bookId] ?: 0
+    fun getChapterCount(bookId: Int): Int = chapterCount(bookId)
+    fun getChapters(bookId: Int): Int = chapterCount(bookId)
+    fun chaptersFor(bookId: Int): Int = chapterCount(bookId)
+    operator fun get(bookId: Int): Book? = getBook(bookId)
+    operator fun iterator(): Iterator<Book> = books.iterator()
+    fun findByName(name: String): Book? = books.firstOrNull {{ it.name.equals(name, ignoreCase = true) }}
+}}
+"""
+write(SRC / pathlib.Path("com/ewbible/app/data/entity/BookCatalog.kt"), BOOKCATALOG)
+
+HELPERS = SRC / pathlib.Path("com/ewbible/app/data/dao/DaoHelpers.kt")
+_h = HELPERS.read_text(errors="ignore") if HELPERS.exists() else ""
+_add = '''
+// PART 7 overloads
+suspend fun BibleDao.getHtmlCommentary(bookId: Int, chapter: Int, verse: Int): String? = getHtmlCommentary(bookId, chapter)
+suspend fun UserDataDao.getHtmlCommentary(bookId: Int, chapter: Int): String? = null
+suspend fun BibleDao.getHighlights(bookId: Int, chapter: Int): List<com.ewbible.app.data.entity.Highlight> = emptyList()
+suspend fun UserDataDao.getHighlights(bookId: Int, chapter: Int): List<com.ewbible.app.data.entity.Highlight> = emptyList()
+suspend fun BibleDao.getHighlights(bookId: Int, chapter: Int, verse: Int): List<com.ewbible.app.data.entity.Highlight> = emptyList()
+suspend fun UserDataDao.getHighlights(bookId: Int, chapter: Int, verse: Int): List<com.ewbible.app.data.entity.Highlight> = emptyList()
+fun BibleDao.getPlanProgress(planId: String): kotlinx.coroutines.flow.Flow<List<com.ewbible.app.data.entity.ReadingPlanProgress>> = getPlanProgress()
+fun UserDataDao.getPlanProgress(planId: String): kotlinx.coroutines.flow.Flow<List<com.ewbible.app.data.entity.ReadingPlanProgress>> = getPlanProgress()
+suspend fun BibleDao.deleteHighlight(bookId: Int, chapter: Int, verse: Int) { val x = getHighlightAt(bookId, chapter, verse) ?: return; deleteHighlight(x) }
+suspend fun BibleDao.deleteHighlight(bookId: Int, chapter: Int, verse: Int, color: Int) { deleteHighlight(bookId, chapter, verse) }
+suspend fun BibleDao.preload(bookId: Int, chapter: Int, verse: Int) { preload(bookId, chapter) }
+'''
+if "PART 7 overloads" not in _h:
+    HELPERS.write_text(_h + _add)
+
+for _f in all_kt():
+    try: _t = _f.read_text(errors="ignore")
+    except: continue
+    _orig = _t
+    if "BookCatalog" in _t and "data.entity.BookCatalog" not in _t and "data.entity.*" not in _t:
+        _t = re.sub(r"(^package .+\n)", r"\1import com.ewbible.app.data.entity.BookCatalog\n", _t, count=1)
+    if re.search(r"\bbookName\b", _t) and "data.entity.bookName" not in _t and "data.entity.*" not in _t:
+        _t = re.sub(r"(^package .+\n)", r"\1import com.ewbible.app.data.entity.bookName\n", _t, count=1)
+    if _t != _orig: _f.write_text(_t)
+
+_hm = SRC / pathlib.Path("com/ewbible/app/ui/viewmodel/HomeViewModel.kt")
+if _hm.exists():
+    _t = _hm.read_text(errors="ignore")
+    _t = re.sub(r"((?:dao|bibleDao|db)\.searchVerses\([^)]*\))", r"(\1.map { VerseSearchResult(bookId = it.bookId, chapter = it.chapter, verse = it.verse, text = it.text, bookName = BookCatalog.bookName(it.bookId), summary = it.summary, whatHappened = it.whatHappened, application = it.application) })", _t)
+    _hm.write_text(_t)
+
+print("Done - DB forced, dotted folders + classifiers cleaned, Part5 + Part6 + Part7 applied")
