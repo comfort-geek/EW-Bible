@@ -1,5 +1,6 @@
 package com.ewbible.app.ui.components
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,20 +25,85 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.util.NetworkMonitor
+import com.ewbible.app.data.util.SyncManager
+import kotlinx.coroutines.launch
 
 enum class AppTheme { Light, Sepia, Dark }
 
+// ---------- WIRED SCREEN - use this one in your Nav / Main ----------
+@Composable
+fun SettingsScreen(
+    onReminderClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = context as Activity
+    val scope = rememberCoroutineScope()
+    val googleAuth = remember { GoogleAuth(context) }
+
+    val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
+    val isOnline by NetworkMonitor.isOnline.collectAsState()
+
+    var fontSize by remember { mutableStateOf(18f) }
+    var appTheme by remember { mutableStateOf(AppTheme.Light) }
+    var keepScreenOn by remember { mutableStateOf(false) }
+
+    SettingsTab(
+        isSignedIn = firebaseUser != null,
+        userName = firebaseUser?.displayName,
+        isOnline = isOnline,
+        fontSize = fontSize,
+        onFontSizeChange = { fontSize = it },
+        appTheme = appTheme,
+        onThemeChange = { appTheme = it },
+        keepScreenOn = keepScreenOn,
+        onKeepScreenOnChange = { keepScreenOn = it },
+        onSignInClick = {
+            scope.launch {
+                val result = googleAuth.signInWithGoogle(activity)
+                if (result.isSuccess) {
+                    // Pull saved settings back after sign-in
+                    val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
+                    loaded?.let {
+                        (it["fontSize"] as? Number)?.let { v -> fontSize = v.toFloat() }
+                        (it["theme"] as? String)?.let { t -> appTheme = AppTheme.valueOf(t) }
+                        (it["keepScreenOn"] as? Boolean)?.let { k -> keepScreenOn = k }
+                    }
+                }
+                // If UserCancelled -> do nothing
+            }
+        },
+        onSignOutClick = { scope.launch { googleAuth.signOut() } },
+        onSyncClick = {
+            scope.launch {
+                SyncManager.syncNow(googleAuth, fontSize, appTheme.name, keepScreenOn)
+            }
+        },
+        onReminderClick = onReminderClick,
+        modifier = modifier
+    )
+}
+
+// ---------- UI ONLY - no logic here ----------
 @Composable
 fun SettingsTab(
     isSignedIn: Boolean,
-    userName: String?, // e.g. "Comfort Chatuwa"
-    userEmail: String?, // e.g. Google account email
+    userName: String?,
     isOnline: Boolean,
     fontSize: Float,
     onFontSizeChange: (Float) -> Unit,
@@ -55,13 +121,11 @@ fun SettingsTab(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-
-        // 1. ACCOUNT - TOP
+        // 1. ACCOUNT - TOP - NO EMAIL
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 if (!isSignedIn) {
                     Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("Sign in to sync your notes and highlights.")
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = onSignInClick, modifier = Modifier.fillMaxWidth()) {
                         Text("Sign in with Google")
@@ -81,21 +145,19 @@ fun SettingsTab(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(userName ?: "Comfort Chatuwa", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            Text(userEmail ?: "", fontSize = 13.sp)
-                        }
+                        Text(
+                            userName ?: "Comfort Chatuwa",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
                         TextButton(onClick = onSignOutClick) { Text("Sign out") }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // SYNC STATUS
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (isOnline) "Sync now" else "Not yet synced",
                         modifier = Modifier.weight(1f)
@@ -107,8 +169,6 @@ fun SettingsTab(
                         Text(if (isOnline) "Sync now" else "Offline")
                     }
                 }
-                if (!isOnline) Text("Connect to internet to sync.", fontSize = 12.sp)
-                if (isOnline && !isSignedIn) Text("Sign in to enable sync.", fontSize = 12.sp)
             }
         }
 
@@ -130,13 +190,13 @@ fun SettingsTab(
             }
         }
 
-        // 3. APP THEME - Light, Sepia, Dark
+        // 3. APP THEME
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("App theme", fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppTheme.values().forEach { theme ->
+                    AppTheme.entries.forEach { theme ->
                         val selected = theme == appTheme
                         Box(
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
@@ -161,30 +221,16 @@ fun SettingsTab(
 
         // 4. KEEP SCREEN ON
         Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Keep the screen on", fontWeight = FontWeight.Bold)
-                    Text("Screen won't sleep while reading", fontSize = 13.sp)
-                }
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep the screen on", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
             }
         }
 
-        // 5. REMINDER - goes to your Reminders.kt
-        Card(
-            modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Reminder", fontWeight = FontWeight.Bold)
-                    Text("Daily reading reminder", fontSize = 13.sp)
-                }
+        // 5. REMINDER
+        Card(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Reminder", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text(">")
             }
         }
