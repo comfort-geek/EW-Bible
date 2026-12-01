@@ -1,6 +1,7 @@
-# fix.py - FULL FINAL + PART 5 + PART 6
+# fix.py - FULL FINAL + PART 5 + PART 6 + dao. fix
 # Part 5: HomeViewModel/ChatViewModel bare DAO calls + CommentaryHelper
 # Part 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity
+# dao fix: HomeViewModel uses a field named "dao", not bibleDao/userDataDao/db
 import pathlib
 import re
 import shutil
@@ -411,6 +412,20 @@ abstract class AppDatabase : RoomDatabase() {
     suspend fun saveHighlight(bookId: Int, chapter: Int, verse: Int, color: Int) {
         userDataDao().saveHighlight(Highlight(bookId = bookId, chapter = chapter, verse = verse, color = color))
     }
+    suspend fun getChatById(id: Int) = userDataDao().getChatById(id)
+    suspend fun getAllChatsSync() = userDataDao().getAllChatsSync()
+    fun getChats(): Flow<List<Chat>> = userDataDao().getChats()
+    suspend fun insertChat(c: Chat) = userDataDao().insertChat(c)
+    suspend fun updateChat(c: Chat) = userDataDao().updateChat(c)
+    suspend fun deleteChat(id: Int) = userDataDao().deleteChat(id)
+    fun getMessages(chatId: Int): Flow<List<Message>> = userDataDao().getMessages(chatId)
+    suspend fun getMessagesForChatSync(chatId: Int) = userDataDao().getMessagesForChatSync(chatId)
+    suspend fun insertMessage(m: Message) = userDataDao().insertMessage(m)
+    suspend fun deleteMessagesForChat(chatId: Int) = userDataDao().deleteMessagesForChat(chatId)
+    suspend fun getHighlightAt(bookId: Int, chapter: Int, verse: Int) = userDataDao().getHighlightAt(bookId, chapter, verse)
+    suspend fun saveNote(n: Note) = userDataDao().saveNote(n)
+    suspend fun deleteNote(n: Note) = userDataDao().deleteNote(n)
+    suspend fun deleteHighlight(h: Highlight) = userDataDao().deleteHighlight(h)
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
         fun getInstance(context: android.content.Context): AppDatabase {
@@ -562,6 +577,11 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
     if bible_receiver is None and "bibleDao" in t: bible_receiver = "bibleDao"
     if user_receiver is None and "userDataDao" in t: user_receiver = "userDataDao"
     if db_receiver is None and re.search(r"\bdb\b", t): db_receiver = "db"
+    # DAO FIX: HomeViewModel uses a single field named "dao" for everything
+    if bible_receiver is None and re.search(r"\bdao\b", t): bible_receiver = "dao"
+    if user_receiver is None and re.search(r"\bdao\b", t): user_receiver = "dao"
+    if db_receiver is None and bible_receiver is None and user_receiver is None and re.search(r"\bdao\b", t):
+        bible_receiver = "dao"; user_receiver = "dao"
     print(f"PART5 {vm_rel} receivers: bible={bible_receiver} user={user_receiver} db={db_receiver}")
     bible_calls = ["searchVerses", "getVerse", "getVerses", "getVerseRange", "getVerseByOffset", "getVerseCount", "getRandomVerse", "getChapterCounts", "getCommentaryCompressed", "getCommentary", "getAllBooks", "getChapter", "getHtmlCommentary", "preload"]
     user_calls = ["getNoteAtVerse", "saveNote", "updateNote", "deleteNote", "getAllNotes", "getNotes", "getHighlights", "getHighlightAt", "saveHighlight", "deleteHighlight", "getPlanProgress", "getProgress", "savePlanProgress", "deletePlanProgress", "insertProgress", "getChats", "getChatById", "getAllChatsSync", "insertChat", "updateChat", "deleteChat", "getMessages", "getMessagesForChatSync", "insertMessage", "deleteMessagesForChat"]
@@ -573,7 +593,7 @@ for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app
         recv = db_receiver or user_receiver or "userDataDao"
         t = re.sub(rf"(?<![\w\.]){fn}\s*\(", f"{recv}.{fn}(", t)
         t = t.replace(f"{recv}.{recv}.{fn}(", f"{recv}.{fn}(")
-    t = re.sub(r"fun\s+(?:bibleDao|userDataDao|db)\.(\w+)\s*\(", r"fun \1(", t)
+    t = re.sub(r"fun\s+(?:bibleDao|userDataDao|db|dao)\.(\w+)\s*\(", r"fun \1(", t)
     if t != orig:
         vm.write_text(t)
         print(f"PART5 PATCHED {vm_rel}")
