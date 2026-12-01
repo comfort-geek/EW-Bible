@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,39 +39,63 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// FIX: Regex was created on EVERY call / EVERY recomposition in clean* + LinkText.
+// Hoist to constants - compiled once.
+private val SOURCE_NUM_REGEX = Regex("(?m)^Source\\s*\\d+\\s*[-:.]\\s*")
+private val SOURCE_NUM2_REGEX = Regex("(?m)^\\d+\\.\\s*Source\\s*[-:.]\\s*")
+private val NUM_BEFORE_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)")
+private val NUM_PAREN_BEFORE_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\)\\s*(?=\\[)")
+private val QUOTE_REGEX = Regex("(?m)^\\s*>\\s*")
+private val HEADING_MD_REGEX = Regex("(?m)^#{1,6}\\s*(.+)$")
+private val BOLD_MD_REGEX = Regex("\\*\\*(.+?)\\*\\*")
+private val BOLD_COUNT_REGEX = Regex("\\*\\*")
+private val UNDER_BOLD_REGEX = Regex("__(.+?)__")
+private val BULLET_REGEX = Regex("(?m)^\\s*\\*\\s+")
+private val ITALIC_STAR_REGEX = Regex("(?<!\\*)\\*([^\\*\\n]+?)\\*(?!\\*)")
+private val ITALIC_UNDER_REGEX = Regex("_(.+?)_")
+private val HR_REGEX = Regex("(?m)^---\\s*$")
+private val TRAILING_HASH_REGEX = Regex("#+\\s*$")
+private val LINK_MD_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""")
+private val RAW_URL_REGEX = Regex("""https?://[^\s)]+""")
+private val SOURCES_HEADING_REGEX = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
+private val SOURCE_EXTRACT_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
+private val LINK_TEXT_REGEX = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
+private val BOLD_CLEAN_REGEX = Regex("\\*\\*(.+?)\\*\\*")
+private val UNDER_CLEAN_REGEX = Regex("__(.+?)__")
+
 private fun cleanSourceNumbering(text: String): String {
     return text
-        .replace(Regex("(?m)^Source\\s*\\d+\\s*[-:.]\\s*"), "")
-        .replace(Regex("(?m)^\\d+\\.\\s*Source\\s*[-:.]\\s*"), "")
-        .replace(Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)"), "")
-        .replace(Regex("(?m)^\\s*\\d+\\)\\s*(?=\\[)"), "")
+        .replace(SOURCE_NUM_REGEX, "")
+        .replace(SOURCE_NUM2_REGEX, "")
+        .replace(NUM_BEFORE_BRACKET_REGEX, "")
+        .replace(NUM_PAREN_BEFORE_BRACKET_REGEX, "")
 }
 
 private fun cleanMarkdownForDisplay(text: String): String {
     var t = cleanSourceNumbering(text)
-    t = t.replace(Regex("(?m)^\\s*>\\s*"), "")
+    t = t.replace(QUOTE_REGEX, "")
     t = t.replace(">", "")
-    t = t.replace(Regex("(?m)^#{1,6}\\s*(.+)$"), "**$1**")
+    t = t.replace(HEADING_MD_REGEX, "**$1**")
     t = t.replace("```", "")
-    t = t.replace(Regex("(?m)^---\\s*$"), "")
-    val boldCount = Regex("\\*\\*").findAll(t).count()
+    t = t.replace(HR_REGEX, "")
+    val boldCount = BOLD_COUNT_REGEX.findAll(t).count()
     if (boldCount % 2 == 1) {
         val last = t.lastIndexOf("**")
         if (last >= 0) t = t.removeRange(last, last + 2)
     }
     val bolds = mutableListOf<String>()
-    t = Regex("\\*\\*(.+?)\\*\\*").replace(t) { match ->
+    t = BOLD_MD_REGEX.replace(t) { match ->
         bolds.add(match.groupValues[1])
         "\u0000BOLD${bolds.size - 1}\u0000"
     }
     val bolds2 = mutableListOf<String>()
-    t = Regex("__(.+?)__").replace(t) { match ->
+    t = UNDER_BOLD_REGEX.replace(t) { match ->
         bolds2.add(match.groupValues[1])
         "\u0000BOLD2${bolds2.size - 1}\u0000"
     }
-    t = t.replace(Regex("(?m)^\\s*\\*\\s+"), "• ")
-    t = Regex("(?<!\\*)\\*([^\\*\\n]+?)\\*(?!\\*)").replace(t) { "**${it.groupValues[1]}**" }
-    t = Regex("_(.+?)_").replace(t) { "**${it.groupValues[1]}**" }
+    t = t.replace(BULLET_REGEX, "• ")
+    t = ITALIC_STAR_REGEX.replace(t) { "**${it.groupValues[1]}**" }
+    t = ITALIC_UNDER_REGEX.replace(t) { "**${it.groupValues[1]}**" }
     t = t.replace("`", "")
     bolds.forEachIndexed { index, bold ->
         t = t.replace("\u0000BOLD$index\u0000", "**$bold**")
@@ -78,14 +103,14 @@ private fun cleanMarkdownForDisplay(text: String): String {
     bolds2.forEachIndexed { index, bold ->
         t = t.replace("\u0000BOLD2$index\u0000", "**$bold**")
     }
-    t = t.replace(Regex("#+\\s*$"), "")
+    t = t.replace(TRAILING_HASH_REGEX, "")
     return t.trim()
 }
 
 private fun cleanForCopy(text: String): String {
     return cleanMarkdownForDisplay(text)
-        .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
-        .replace(Regex("__(.+?)__"), "$1")
+        .replace(BOLD_CLEAN_REGEX, "$1")
+        .replace(UNDER_CLEAN_REGEX, "$1")
         .replace("*", "")
 }
 
@@ -103,25 +128,22 @@ private fun userAskedForSources(query: String): Boolean {
 }
 
 private fun stripSourcesSection(text: String): String {
-    val regexHeading = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
-    val match = regexHeading.find(text) ?: return text
+    val match = SOURCES_HEADING_REGEX.find(text) ?: return text
     return text.substring(0, match.range.first).trim()
 }
 
 private fun stripInlineLinks(text: String): String {
-    var t = text.replace(Regex("""\[([^\]]+)\]\((https?://[^)]+)\)"""), "$1")
-    t = t.replace(Regex("""https?://[^\s)]+"""), "")
+    var t = text.replace(LINK_MD_REGEX, "$1")
+    t = t.replace(RAW_URL_REGEX, "")
     return t
 }
 
 private fun splitSources(text: String): Pair<String, List<SourceItem>> {
-    val regexHeading = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
-    val match = regexHeading.find(text) ?: return text to emptyList()
+    val match = SOURCES_HEADING_REGEX.find(text) ?: return text to emptyList()
     val main = text.substring(0, match.range.first).trim()
     val raw = text.substring(match.range.last + 1).trim()
     val sources = mutableListOf<SourceItem>()
-    val regex = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
-    regex.findAll(raw).forEach { m ->
+    SOURCE_EXTRACT_REGEX.findAll(raw).forEach { m ->
         val url = m.groups[2]?.value ?: m.groups[3]?.value ?: return@forEach
         val domain = domainOf(url)
         sources.add(SourceItem(domain, url))
@@ -145,9 +167,8 @@ private fun LinkText(
     val cleanText = remember(text, isUser) { if (isUser) text else cleanMarkdownForDisplay(text) }
     val annotated = remember(cleanText, color) {
         buildAnnotatedString {
-            val regex = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
             var lastIndex = 0
-            regex.findAll(cleanText).forEach { match ->
+            LINK_TEXT_REGEX.findAll(cleanText).forEach { match ->
                 if (match.range.first > lastIndex) {
                     append(cleanText.substring(lastIndex, match.range.first))
                 }
@@ -291,7 +312,6 @@ fun AiChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val latestRef by rememberUpdatedState(currentRef)
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
@@ -356,8 +376,9 @@ fun AiChatScreen(
     }
 
     val totalItems = state.messages.size + if (state.isLoading) 1 else 0
-    val scrollTrigger = state.messages.size to (state.streamingText.length / 500)
-    LaunchedEffect(scrollTrigger, state.isLoading) {
+    // FIX: was streamingText.length / 500 as scroll trigger - recomposed + scrolled on every 500 chars.
+    // Now scroll on message count + loading change only, streaming TextView updates in place.
+    LaunchedEffect(state.messages.size, state.isLoading) {
         if (totalItems == 0) return@LaunchedEffect
         if (!userAtBottom) return@LaunchedEffect
         runCatching { listState.scrollToItem(totalItems - 1) }
@@ -436,7 +457,9 @@ fun AiChatScreen(
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-                    IconButton(onClick = { viewModel.startNewChat(latestRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
+                    // FIX: was latestRef via rememberUpdatedState - stale after ref change.
+                    // Use currentRef directly.
+                    IconButton(onClick = { viewModel.startNewChat(currentRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     translations.forEach { t ->
@@ -457,10 +480,6 @@ fun AiChatScreen(
             }
         }
     ) { innerPadding ->
-        // FIX 1: Removed .imePadding() from here.
-        // Old: whole Column got imePadding -> messages + input both pushed up,
-        // message area looked small / squeezed like in your screenshot.
-        // New: only the input Row gets imePadding, messages just use weight(1f).
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
             LazyColumn(
                 state = listState,
@@ -499,11 +518,6 @@ fun AiChatScreen(
                     TextButton(onClick = { selectedImage = null }) { Text("Remove") }
                 }
             }
-            // FIX 2: .navigationBarsPadding() -> .imePadding()
-            // Old: navigationBarsPadding added a gap even when keyboard was up,
-            // so input floated above keyboard.
-            // New: imePadding = 0 when keyboard closed, = keyboard height when open,
-            // so input sits exactly on top of keyboard, no gap.
             Row(modifier = Modifier.fillMaxWidth().background(background).imePadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Image, null, tint = gold) }
                 OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1) }, modifier = Modifier.weight(1f), maxLines = 4, enabled = true)
@@ -511,7 +525,8 @@ fun AiChatScreen(
                     onClick = {
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
-                        val refToSend = state.currentBibleRef.ifBlank { latestRef }
+                        // FIX: was latestRef (rememberUpdatedState) - stale. Use fresh state / currentRef.
+                        val refToSend = state.currentBibleRef.ifBlank { currentRef }
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
                         selectedImage = null
