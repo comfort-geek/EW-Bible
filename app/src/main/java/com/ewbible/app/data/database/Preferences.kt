@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ewbible.app.data.database.BookCatalog
 import kotlinx.coroutines.flow.Flow
@@ -41,11 +40,10 @@ class AppPreferences(context: Context) {
         val LAST_SCROLL_INDEX = intPreferencesKey("last_scroll_index")
         val LAST_SCROLL_OFFSET = intPreferencesKey("last_scroll_offset")
 
-        // --- Reading Plan ---
+        // --- Reading Plan: only id/day/started here ---
+        // Checkmarks live ONLY in DB: reading_plan_progress via BibleDao
         val READING_PLAN_ID = stringPreferencesKey("reading_plan_id")
         val READING_PLAN_DAY = intPreferencesKey("reading_plan_day")
-        val READING_PLAN_DONE = stringSetPreferencesKey("reading_plan_done")
-        // NEW: true after first tap on Start, for Start -> Continue
         val READING_PLAN_STARTED = booleanPreferencesKey("reading_plan_started")
 
         const val MIN_FONT_SIZE = 12f
@@ -66,14 +64,12 @@ class AppPreferences(context: Context) {
     val appTheme: Flow<String> = data.map { prefs ->
         val saved = prefs[APP_THEME]
         if (!saved.isNullOrBlank()) {
-            // FIX: Midnight removed - migrate old users to Dark
             when (saved) {
                 "midnight" -> "dark"
                 "light", "sepia", "dark" -> saved
                 else -> "light"
             }
         } else {
-            // Migrate old Dark Mode users: dark -> "dark", light/null -> "light"
             if (prefs[IS_DARK_MODE] == true) "dark" else "light"
         }
     }
@@ -88,10 +84,6 @@ class AppPreferences(context: Context) {
     // --- Reading Plan Flows ---
     val readingPlanId: Flow<String> = data.map { it[READING_PLAN_ID] ?: "bible_1yr" }
     val readingPlanDay: Flow<Int> = data.map { (it[READING_PLAN_DAY] ?: 1).coerceAtLeast(1) }
-    val readingPlanDone: Flow<Set<Int>> = data.map { prefs ->
-        (prefs[READING_PLAN_DONE] ?: emptySet()).mapNotNull { it.toIntOrNull() }.toSet()
-    }
-    // NEW: false = never started this plan, true = Start was tapped once
     val readingPlanStarted: Flow<Boolean> = data.map { it[READING_PLAN_STARTED] ?: false }
 
     suspend fun saveReadingPosition(
@@ -182,8 +174,6 @@ class AppPreferences(context: Context) {
     }
 
     suspend fun setAppTheme(theme: String) {
-        // FIX: Midnight removed - only light / sepia / dark
-        // Old "midnight" calls are auto-converted to "dark"
         val safe = when (theme) {
             "midnight" -> "dark"
             "light", "sepia", "dark" -> theme
@@ -192,7 +182,6 @@ class AppPreferences(context: Context) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 prefs[APP_THEME] = safe
-                // Keep old key in sync so nothing else breaks
                 prefs[IS_DARK_MODE] = safe == "dark"
             }
         }
@@ -229,14 +218,13 @@ class AppPreferences(context: Context) {
     suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
 
     // --- Reading Plan Save ---
+    // done is now stored in DB via BibleDao.savePlanProgress / deletePlanProgress
+    // This only stores id/day/started here
     suspend fun saveReadingPlan(planId: String, day: Int = 1, done: Set<Int> = emptySet()) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs ->
                 prefs[READING_PLAN_ID] = planId
                 prefs[READING_PLAN_DAY] = day.coerceAtLeast(1)
-                prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet()
-                // NEW: Fresh plan (Day 1, nothing done) = not started yet -> button goes back to Start
-                // If day > 1 or something done, keep started = true
                 if (day <= 1 && done.isEmpty()) {
                     prefs[READING_PLAN_STARTED] = false
                 } else {
@@ -252,13 +240,6 @@ class AppPreferences(context: Context) {
         }
     }
 
-    suspend fun saveReadingPlanDone(done: Set<Int>) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_DONE] = done.map { it.toString() }.toSet() }
-        }
-    }
-
-    // NEW: Called when Start is tapped first time
     suspend fun saveReadingPlanStarted(started: Boolean = true) {
         writeMutex.withLock {
             appContext.dataStore.edit { prefs -> prefs[READING_PLAN_STARTED] = started }
