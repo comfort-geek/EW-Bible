@@ -1,4 +1,4 @@
-package com.example.app.bible
+package com.ewbible.app.bible
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
