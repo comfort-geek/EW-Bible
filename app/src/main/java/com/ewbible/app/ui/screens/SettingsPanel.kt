@@ -95,7 +95,6 @@ data class SettingsPanelState(
     val readingPlanId: String = "bible_1yr",
     val readingPlanDay: Int = 1,
     val readingPlanDone: Set<Int> = emptySet(),
-    // NEW: true after first tap on Start, survives app restart
     val readingPlanStarted: Boolean = false,
     val dailyVerseText: String = "",
     val dailyVerseRef: String = "",
@@ -110,7 +109,6 @@ data class SettingsPanelActions(
     val onSetReadingPlan: (String) -> Unit = {},
     val onMarkReadingDayDone: () -> Unit = {},
     val onOpenReadingPlanDay: () -> Unit = {},
-    // NEW: called when Start is tapped first time, to save "started"
     val onReadingPlanStarted: () -> Unit = {},
     val onDailyVerseRead: () -> Unit = {},
     val onDailyVerseFavorite: () -> Unit = {},
@@ -124,6 +122,17 @@ data class SettingsPanelActions(
     val onSignOut: () -> Unit,
     val onOpenAiChat: () -> Unit = {},
 )
+
+// FIX: pure function, no SharedPreferences, no Context. Safe in composition.
+private fun formatReminder(hour: Int, minute: Int): String {
+    val h12 = when {
+        hour == 0 -> 12
+        hour > 12 -> hour - 12
+        else -> hour
+    }
+    val amPm = if (hour < 12) "AM" else "PM"
+    return String.format("%d:%02d %s", h12, minute, amPm)
+}
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -181,22 +190,15 @@ fun SettingsPanel(
     var dailyVerseExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    var reminderText by remember { mutableStateOf(ReminderManager.getReminderText(context)) }
-    LaunchedEffect(reminderEnabled, reminderHour, reminderMinute, visible) {
-        if (reminderEnabled) {
-            val h = if (reminderHour == 0) 12 else if (reminderHour > 12) reminderHour - 12 else reminderHour
-            val ampm = if (reminderHour < 12) "AM" else "PM"
-            reminderText = String.format("%d:%02d %s", h, reminderMinute, ampm)
-        } else {
-            val local = ReminderManager.getReminder(context)
-            reminderText = if (local == null) ReminderManager.getReminderText(context) else ReminderManager.getReminderText(context)
-        }
-    }
+
+    // FIX: was LaunchedEffect + ReminderManager.getReminder(context) on every recompose.
+    // Now derived from state only. No disk read.
+    val reminderText = if (reminderEnabled) formatReminder(reminderHour, reminderMinute) else "Set Reminder"
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
-        while (visible) {
+        while (true) {
             delay(30000)
             now = System.currentTimeMillis()
         }
@@ -219,14 +221,12 @@ fun SettingsPanel(
     fun saveReminder(hour: Int, minute: Int) {
         ReminderManager.requestExactAlarmPermission(context)
         ReminderManager.setReminder(context, hour, minute)
-        reminderText = ReminderManager.getReminderText(context)
         onReminderChanged(true, hour, minute)
-        Toast.makeText(context, "Reminder set for $reminderText daily", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Reminder set for ${formatReminder(hour, minute)} daily", Toast.LENGTH_SHORT).show()
     }
 
     fun cancelReminder() {
         ReminderManager.cancelReminder(context)
-        reminderText = ReminderManager.getReminderText(context)
         onReminderChanged(false, reminderHour, reminderMinute)
         Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
     }
@@ -261,11 +261,10 @@ fun SettingsPanel(
     if (!visible) return
 
     if (showTimePicker) {
-        val nowCal = Calendar.getInstance()
-        val saved = ReminderManager.getReminder(context)
+        // FIX: was ReminderManager.getReminder(context) here. Use state.
         val timePickerState = rememberTimePickerState(
-            initialHour = saved?.first ?: reminderHour,
-            initialMinute = saved?.second ?: reminderMinute,
+            initialHour = reminderHour,
+            initialMinute = reminderMinute,
             is24Hour = false
         )
         AlertDialog(
@@ -290,11 +289,11 @@ fun SettingsPanel(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    if (ReminderManager.getReminder(context) != null || reminderEnabled) {
+                    if (reminderEnabled) {
                         cancelReminder()
                     }
                     showTimePicker = false
-                }) { Text(if (ReminderManager.getReminder(context) != null || reminderEnabled) "Cancel Reminder" else "Close", color = Color.Red) }
+                }) { Text(if (reminderEnabled) "Cancel Reminder" else "Close", color = Color.Red) }
             },
             containerColor = background
         )
@@ -483,7 +482,6 @@ fun SettingsPanel(
             val isFinished = readingPlanDay > plan.totalDays
             var showPlanPicker by remember { mutableStateOf(false) }
 
-            // Start vs Continue: started flag OR any progress OR past Day 1
             val hasStarted = readingPlanStarted || readingPlanDay > 1 || readingPlanDone.isNotEmpty()
 
             Column(
@@ -617,7 +615,8 @@ fun SettingsPanel(
                 Icon(Icons.Default.Alarm, contentDescription = null, tint = gold, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (!reminderEnabled && ReminderManager.getReminder(context) == null) "Reminder" else "Reminder - $reminderText",
+                    // FIX: was ReminderManager.getReminder(context) == null here, every recompose
+                    text = if (!reminderEnabled) "Reminder" else "Reminder - $reminderText",
                     color = textColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
