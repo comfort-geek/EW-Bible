@@ -8,7 +8,6 @@ import com.ewbible.app.data.util.CommentaryHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 data class OpenEWState(
@@ -27,7 +26,7 @@ class OpenEWViewModel(
     private val _state = MutableStateFlow(OpenEWState())
     val state: StateFlow<OpenEWState> = _state
 
-    private var collectJob: Job? = null
+    private var loadJob: Job? = null
 
     init {
         loadChapter(1, 1)
@@ -35,37 +34,42 @@ class OpenEWViewModel(
 
     fun loadChapter(bookId: Int, chapter: Int) {
         if (!BookCatalog.isValid(bookId, chapter)) return
-        collectJob?.cancel()
-        collectJob = viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             val bookName = BookCatalog.name(bookId)
             val totalChapters = BookCatalog.chapters(bookId)
 
-            dao.getCommentary(bookId, chapter).collectLatest { entity ->
-                // YOUR HELPER — cached, ZLIB decompress, cleanHtml
-                val html = CommentaryHelper.getHtmlCommentary(
-                    bookId,
-                    chapter,
-                    entity?.htmlCompressed
-                )
+            _state.value = _state.value.copy(
+                bookId = bookId,
+                bookName = bookName,
+                chapter = chapter,
+                totalChapters = totalChapters,
+                isLoading = true
+            )
 
-                _state.value = OpenEWState(
-                    bookId = bookId,
-                    bookName = bookName,
-                    chapter = chapter,
-                    totalChapters = totalChapters,
-                    html = html,
-                    isLoading = false
-                )
+            // YOUR DAO — only method that exists
+            val compressed = dao.getCommentaryCompressed(bookId, chapter)
 
-                // YOUR PRELOAD — next + prev chapter, no BookCatalog inside
-                CommentaryHelper.preloadNext(
-                    scope = viewModelScope,
-                    currentBookId = bookId,
-                    currentChapter = chapter,
-                    totalChapters = totalChapters,
-                    loader = { b, c -> dao.getCommentaryBytes(b, c) }
-                )
-            }
+            // YOUR HELPER — cached, ZLIB, cleanHtml, start from A.
+            val html = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
+
+            _state.value = OpenEWState(
+                bookId = bookId,
+                bookName = bookName,
+                chapter = chapter,
+                totalChapters = totalChapters,
+                html = html,
+                isLoading = false
+            )
+
+            // YOUR PRELOAD — uses same DAO method
+            CommentaryHelper.preloadNext(
+                scope = viewModelScope,
+                currentBookId = bookId,
+                currentChapter = chapter,
+                totalChapters = totalChapters,
+                loader = { b, c -> dao.getCommentaryCompressed(b, c) }
+            )
         }
     }
 
