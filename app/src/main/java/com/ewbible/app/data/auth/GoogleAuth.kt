@@ -2,6 +2,7 @@ package com.ewbible.app.data.auth
 
 import android.app.Activity
 import android.content.Context
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -21,8 +22,6 @@ import kotlinx.coroutines.tasks.await
 
 class GoogleAuth(context: Context) {
 
-    // FIX 1: Use applicationContext for CredentialManager - prevents Activity leak
-    // Your old code stored whatever Context was passed in (could be an Activity)
     private val appContext = context.applicationContext
     private val auth = FirebaseAuth.getInstance()
     private val credentialManager = CredentialManager.create(appContext)
@@ -35,19 +34,14 @@ class GoogleAuth(context: Context) {
             trySend(firebaseAuth.currentUser)
         }
         auth.addAuthStateListener(listener)
-        awaitClose {
-            auth.removeAuthStateListener(listener)
-        }
+        awaitClose { auth.removeAuthStateListener(listener) }
     }
 
     fun currentUser(): FirebaseUser? = auth.currentUser
-
     fun isLoggedIn(): Boolean = auth.currentUser != null
+    // Only name, NO email for UI
+    fun userName(): String = auth.currentUser?.displayName ?: "Guest"
 
-    // FIX 2: Require Activity, not just Context
-    // CredentialManager.getCredential() needs an Activity to show the bottom-sheet UI.
-    // Passing LocalContext.current (which is an Activity in Compose) worked by luck.
-    // Now it's explicit - compiler will stop you passing the wrong Context.
     suspend fun signInWithGoogle(activity: Activity): Result<String> {
         return try {
             val googleIdOption = GetGoogleIdOption.Builder()
@@ -59,39 +53,21 @@ class GoogleAuth(context: Context) {
                 .addCredentialOption(googleIdOption)
                 .build()
 
-            val result = credentialManager.getCredential(
-                context = activity,
-                request = request
-            )
-
+            val result = credentialManager.getCredential(context = activity, request = request)
             val credential = result.credential
 
-            if (credential is CustomCredential &&
-                credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-            ) {
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
-
-                val firebaseCredential = GoogleAuthProvider.getCredential(
-                    googleCredential.idToken,
-                    null
-                )
-
+                val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
                 val authResult = auth.signInWithCredential(firebaseCredential).await()
-                val user = authResult.user
-
-                val name = user?.displayName ?: "User"
-                val email = user?.email ?: ""
-
-                Result.success("$name|$email")
+                val name = authResult.user?.displayName ?: "User"
+                Result.success(name) // <-- only name, no email
             } else {
                 Result.failure(IllegalStateException("Unexpected credential type"))
             }
         } catch (e: GetCredentialCancellationException) {
-            // FIX 3: User pressed back / dismissed sheet - not a real error
-            // Old code returned this as a generic failure, UI would show "Sign-in failed"
             Result.failure(UserCancelledException())
         } catch (e: NoCredentialException) {
-            // FIX 4: No Google account on device / no saved credential
             Result.failure(IllegalStateException("No Google account found on this device. Add a Google account in Settings first."))
         } catch (e: GetCredentialException) {
             Result.failure(e)
@@ -100,10 +76,15 @@ class GoogleAuth(context: Context) {
         }
     }
 
-    fun signOut() {
-        auth.signOut()
+    // FIXED: also clears Google credential so next sign-in shows picker again
+    suspend fun signOut() {
+        try {
+            auth.signOut()
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
-    // So UI can check: if (e is UserCancelledException) -> just do nothing, don't show error toast
     class UserCancelledException : Exception("Sign-in cancelled")
 }
