@@ -121,31 +121,17 @@ object CrashReporter {
         addBreadcrumbDirect(lineRaw)
     }
 
-    fun dbLog(message: String) {
-        val clean = redact(message)
-        Log.d("EW-DB", clean)
-        pushDebug("DB: $clean")
-    }
-    fun bibleLog(message: String) {
-        val clean = redact(message)
-        Log.d("EW-BIBLE", clean)
-        pushDebug("BIBLE: $clean")
-    }
-    fun commentaryLog(message: String) {
-        val clean = redact(message)
-        Log.d("EW-COMMENTARY", clean)
-        pushDebug("COMMENTARY: $clean")
-    }
-    fun searchLog(message: String) {
-        val clean = redact(message)
-        Log.d("EW-SEARCH", clean)
-        pushDebug("SEARCH: $clean")
-    }
-    fun appLog(tag: String, message: String) {
+    // --- Generic loggers: use for ANY component / ANY error ---
+    fun genericLog(tag: String, message: String) {
         val clean = redact(message)
         Log.d("EW-$tag", clean)
         pushDebug("$tag: $clean")
     }
+    fun dbLog(message: String) = genericLog("DB", message)
+    fun bibleLog(message: String) = genericLog("BIBLE", message)
+    fun commentaryLog(message: String) = genericLog("COMMENTARY", message)
+    fun searchLog(message: String) = genericLog("SEARCH", message)
+    fun appLog(tag: String, message: String) = genericLog(tag, message)
 
     private fun snapshotBreadcrumbs(): List<String> = synchronized(breadcrumbLock) { breadcrumbDeque.toList() }
     private fun snapshotGeminiLogs(): List<String> = synchronized(geminiLock) { geminiDeque.toList() }
@@ -357,6 +343,40 @@ object CrashReporter {
     fun getDebugLogs(): List<String> = synchronized(debugLock) { debugDeque.toList() }
     fun clearDebugLogs() { synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() } }
 
+    // --- Generic Debug Logs API used by SettingsPanel / any Debug screen ---
+    fun getLogsForDebug(): String {
+        return buildString {
+            val ctx = appContext
+            if (ctx != null) {
+                try {
+                    val fileLogs = AppLogger.getFromFile(ctx)
+                    if (fileLogs.isNotBlank()) append("=== APP LOGGER FILE ===\n$fileLogs\n\n")
+                } catch (_: Exception) {}
+            }
+            val dbg = getDebugLogs()
+            if (dbg.isNotEmpty()) append("=== DEBUG LOGS ===\n${dbg.joinToString("\n")}\n\n")
+            val crumbs = snapshotBreadcrumbs()
+            if (crumbs.isNotEmpty()) append("=== BREADCRUMBS ===\n${crumbs.joinToString("\n")}\n\n")
+            val lc = snapshotLogcat()
+            if (lc.isNotEmpty()) append("=== LOGCAT (best-effort, may be empty without READ_LOGS) ===\n${lc.takeLast(200).joinToString("\n")}\n\n")
+            if (isEmpty()) append("(no logs captured yet)")
+        }
+    }
+    fun getLastCrashText(): String {
+        return try {
+            val ctx = appContext ?: return ""
+            val f = ctx.filesDir.resolve(FILE_NAME)
+            if (f.exists()) { val t = f.readText(); if (t.isNotBlank()) return t }
+            val nf = ctx.filesDir.resolve(NONFATAL_FILE)
+            if (nf.exists()) { val t = nf.readText(); if (t.isNotBlank()) return "=== LAST NON-FATAL ===\n$t" }
+            ""
+        } catch (_: Exception) { "" }
+    }
+    fun clearLogs(context: Context) {
+        try { clearAll(context) } catch (_: Exception) {}
+        try { AppLogger.clear(context) } catch (_: Exception) {}
+    }
+
     fun setState(context: Context, book: String, chapter: Int, tab: String, verse: Int = -1) {
         lastBook = book; lastChapter = chapter; lastTab = tab; lastVerse = verse
         lastState = "book=$book chapter=$chapter tab=$tab verse=$verse"
@@ -375,9 +395,6 @@ object CrashReporter {
         }
         val appCtx = context.applicationContext
         appContext = appCtx
-
-        // FIX: Only enable StrictMode in debug, and only penaltyLog, not penaltyDeath.
-        // Before this spammed logcat and hid the real Bible error.
         try {
             if (BuildConfig.DEBUG) {
                 StrictMode.setThreadPolicy(
@@ -441,7 +458,6 @@ object CrashReporter {
         ioExecutor.execute { checkDiskAndMemory() }
     }
 
-    // FIX: Logcat logic - filter to OUR pid only, auto-restart on failure, skip StrictMode spam
     private fun startLogcatCapture() {
         if (!logcatStarted.compareAndSet(false, true)) return
         ioExecutor.execute {
@@ -450,17 +466,20 @@ object CrashReporter {
                 var process: java.lang.Process? = null
                 try {
                     attempt++
-                    // Clear old buffer once, then stream only this pid
                     val pid = android.os.Process.myPid()
-                    // -v time gives timestamp, --pid filters to us, *:V keeps our EW- logs
-                    process = Runtime.getRuntime().exec("logcat -v time --pid=$pid")
+                    process = try {
+                        Runtime.getRuntime().exec("logcat -v time --pid=$pid")
+                    } catch (_: Exception) {
+                        Runtime.getRuntime().exec("logcat -v time")
+                    }
                     val reader = BufferedReader(InputStreamReader(process.inputStream))
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
                         val raw = line ?: continue
-                        // Skip StrictMode spam - it was hiding real errors
-                        if (raw.contains("StrictMode") && raw.contains("DiskReadViolation")) continue
-                        if (raw.contains("StrictMode") && raw.contains("DiskWriteViolation")) continue
+                        if (raw.contains("StrictMode") && raw.contains("Violation")) continue
+                        if (!raw.contains(" $pid ") && !raw.contains("EW-") && !raw.contains("CrashReporter") && !raw.contains("Gemini") && !raw.contains("Groq")) {
+                            if (!raw.contains(" E ")) continue
+                        }
                         val clean = redact(raw)
                         synchronized(logcatLock) {
                             logcatDeque.addLast(clean)
@@ -468,7 +487,6 @@ object CrashReporter {
                         }
                         scheduleFlush(logcatDirty, LOGCAT_FILE, ::snapshotLogcat)
                     }
-                    // Stream ended - wait and restart (logcat dies on rotation / process kill)
                     Thread.sleep(1000)
                 } catch (_: Exception) {
                     try { Thread.sleep(2000) } catch (_: InterruptedException) { return@execute }
@@ -590,7 +608,6 @@ object CrashReporter {
     fun consumeFatal(context: Context): String? {
         val text = getLastCrash(context); clear(context); return text
     }
-    // FIX: was doing double withContext + main-thread IO. Now single IO block.
     suspend fun consumeFatalAsync(context: Context): String? = withContext(Dispatchers.IO) {
         val text = getLastCrashAsync(context)
         try { context.filesDir.resolve(FILE_NAME).delete() } catch (_: Exception) { }
@@ -687,7 +704,7 @@ object CrashReporter {
         try {
             val lines = snapshotLogcat().takeLast(200)
             if (lines.isNotEmpty()) lines.forEach { sb.append(it).append("\n") }
-            else sb.append("(logcat empty - READ_LOGS not granted on this device)\n")
+            else sb.append("(logcat empty - READ_LOGS not granted. See APP LOGGER FILE + BREADCRUMBS above, they do not need permission)\n")
         } catch (e: Exception) { sb.append("Logcat unavailable: ${e.message}\n") }
         return sb.toString()
     }
