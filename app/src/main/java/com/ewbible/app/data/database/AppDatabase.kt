@@ -11,28 +11,24 @@ data class BookEntity(
     val testament: String = ""
 )
 
+// NEW: Replaces VerseEntity + SummaryEntity
+// Matches clean DB: bible(book_id, chapter, verse, text, summary, what_happened, application)
 @Entity(
-    tableName = "verses",
+    tableName = "bible",
     primaryKeys = ["book_id", "chapter", "verse"]
 )
-data class VerseEntity(
+data class BibleEntity(
     @ColumnInfo(name = "book_id") val bookId: Int,
     val chapter: Int,
     val verse: Int,
-    val text: String
+    val text: String,
+    val summary: String? = null,
+    @ColumnInfo(name = "what_happened") val whatHappened: String? = null,
+    val application: String? = null
 )
 
-@Entity(
-    tableName = "summaries",
-    primaryKeys = ["book_id", "chapter"]
-)
-data class SummaryEntity(
-    @ColumnInfo(name = "book_id") val bookId: Int,
-    val chapter: Int,
-    val summary: String,
-    @ColumnInfo(name = "what_happened") val whatHappened: String = "",
-    val application: String = ""
-)
+// DELETED: VerseEntity - table verses deleted from DB
+// DELETED: SummaryEntity - table summaries deleted from DB
 
 @Entity(
     tableName = "commentary",
@@ -105,18 +101,29 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+// NEW: Reading Plan checkmarks only
+@Entity(
+    tableName = "reading_plan_progress",
+    primaryKeys = ["planId", "day"]
+)
+data class ReadingPlanProgressEntity(
+    val planId: String, // "bible_1yr" or "bible_6mo"
+    val day: Int,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
 @Database(
     entities = [
         BookEntity::class,
-        VerseEntity::class,
-        SummaryEntity::class,
+        BibleEntity::class, // NEW - replaces VerseEntity + SummaryEntity
         CommentaryEntity::class,
         HighlightEntity::class,
         NoteEntity::class,
         ChatEntity::class,
-        MessageEntity::class
+        MessageEntity::class,
+        ReadingPlanProgressEntity::class // NEW
     ],
-    version = 3,
+    version = 4, // BUMPED from 3 -> schema changed
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -134,6 +141,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "ewbible.db"
                 )
                     .createFromAsset("ewbible.db")
+                    .fallbackToDestructiveMigration(true)
                     .build()
                 INSTANCE = instance
                 instance
