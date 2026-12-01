@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,9 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,9 +45,9 @@ private fun Modifier.swipeChapter(
     onNextChapter: () -> Unit,
     onPreviousChapter: () -> Unit
 ): Modifier {
-    val nextState by rememberUpdatedState(onNextChapter)
-    val prevState by rememberUpdatedState(onPreviousChapter)
-    return pointerInput(Unit) {
+    // FIX: was pointerInput(Unit) + rememberUpdatedState -> stale callbacks after chapter change.
+    // Key on the lambdas themselves so swipe always calls current chapter.
+    return pointerInput(onNextChapter, onPreviousChapter) {
         var totalDx = 0f
         var totalDy = 0f
         var fired = false
@@ -59,7 +58,7 @@ private fun Modifier.swipeChapter(
                 totalDy += abs(change.position.y - change.previousPosition.y)
                 if (abs(totalDx) > 90 * density && abs(totalDx) > abs(totalDy) * 1.5f) {
                     fired = true
-                    if (totalDx < 0) nextState() else prevState()
+                    if (totalDx < 0) onNextChapter() else onPreviousChapter()
                 }
             },
             onDragEnd = { totalDx = 0f; totalDy = 0f; fired = false },
@@ -81,20 +80,20 @@ private fun VerseRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val isHighlighted = highlight != Color.Transparent
-    val clickState by rememberUpdatedState(onVerseClick)
-    val longClickState by rememberUpdatedState(onVerseLongClick)
 
-    androidx.compose.foundation.layout.Row(
+    // FIX: was pointerInput(verse.verse) -> same verse number in different book/chapter
+    // reused old gesture detector. Key on full identity.
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .then(if (isHighlighted) Modifier.clip(RoundedCornerShape(8.dp)).background(highlight, RoundedCornerShape(8.dp)) else Modifier)
-            .pointerInput(verse.verse) {
+            .pointerInput(verse.bookId, verse.chapter, verse.verse, onVerseClick, onVerseLongClick) {
                 detectTapGestures(
-                    onTap = { clickState(verse.verse) },
+                    onTap = { onVerseClick(verse.verse) },
                     onLongPress = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        longClickState(verse.verse)
+                        onVerseLongClick(verse.verse)
                     },
                     onPress = {
                         tryAwaitRelease()
@@ -192,7 +191,6 @@ fun BibleContent(
     val summaryToShow = if (summary != null && summary.bookId == safeBookId && summary.chapter == safeChapter) summary else null
     val showSummary = summaryToShow != null && !summaryToShow.summary.isNullOrBlank()
 
-    // FIXED: Don't block verses on summaryLoading - verses show instantly
     val pairReady = versesAreForThisChapter
 
     val displayBookName = remember(safeBookId) {
@@ -249,7 +247,6 @@ fun BibleContent(
                                     Column(modifier = Modifier.padding(16.dp)) {
                                         Text("Summary", color = gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        // FIXED: BibleEntity.summary is String? not String
                                         Text(summaryToShow!!.summary ?: "", color = textColor, fontSize = fontSizeSp, lineHeight = lineHeight)
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text("What happened", color = gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
