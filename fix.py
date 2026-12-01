@@ -1,9 +1,11 @@
-# fix.py - FINAL: Forces DB to match REAL ewbible.db (Pydroid scan)
-# Part 1: missing imports (any .kt, any path)
-# Part 2: create ANY missing class (any path)
-# Part 3: FORCE DB structure - overwrite DB classes to match real DB
+# fix.py - FINAL FIXED: Forces DB to match REAL ewbible.db
+# Fix 1: dotted-folder bug fixed - uses nested com/ewbible/app/...
+# Fix 2: deletes dotted folders + old *Entity duplicates
+# Fix 3: DAOs expanded with ALL methods your ViewModels call
+# Fix 4: Aliases so old BibleEntity / HighlightEntity code still compiles
 import pathlib
 import re
+import shutil
 
 FIXES = {
     "Migration(": "import androidx.room.migration.Migration",
@@ -88,12 +90,27 @@ def write(path, content):
     path.write_text(content)
     print(f"FORCED {path}")
 
-# ---------- PART 3 FIRST: FORCE REAL DB STRUCTURE ----------
-# This runs FIRST so Part 1/2 don't create wrong generic DB classes
+# ---------- PART 0: CLEANUP DOTTED FOLDERS + OLD DUPLICATES ----------
+print("--- Cleanup dotted folders ---")
+java_dir = pathlib.Path("app/src/main/java")
+if java_dir.exists():
+    for p in list(java_dir.rglob("*")):
+        # folder literally named "com.ewbible.app..." with dots
+        if p.is_dir() and "com.ewbible" in p.name:
+            print(f"DELETING dotted folder {p}")
+            shutil.rmtree(p, ignore_errors=True)
+    # Old duplicate Entity files in data/database/
+    OLD_NAMES = ["BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper"]
+    for f in list(java_dir.rglob("*.kt")):
+        if f.stem in OLD_NAMES and "data/database" in str(f).replace("\\", "/"):
+            print(f"DELETING old duplicate {f}")
+            try: f.unlink()
+            except: pass
+
+# ---------- PART 3: FORCE REAL DB STRUCTURE ----------
 BASE = "com.ewbible.app.data"
 DB_FILES = {
-    # Entities - exact columns / PKs from Pydroid scan of ewbible.db
-    f"{BASE}.entity.BibleVerse": (f"{BASE}/entity/BibleVerse.kt", """package com.ewbible.app.data.entity
+    f"{BASE}.entity.BibleVerse": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 @Entity(tableName = "bible", primaryKeys = ["book_id", "chapter", "verse"])
@@ -106,8 +123,8 @@ data class BibleVerse(
     @ColumnInfo(name = "what_happened") val whatHappened: String? = null,
     @ColumnInfo(name = "application") val application: String? = null
 )
-"""),
-    f"{BASE}.entity.Book": (f"{BASE}/entity/Book.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Book": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -118,8 +135,8 @@ data class Book(
     @ColumnInfo(name = "name") val name: String,
     @ColumnInfo(name = "testament") val testament: String
 )
-"""),
-    f"{BASE}.entity.Commentary": (f"{BASE}/entity/Commentary.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Commentary": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 @Entity(tableName = "commentary", primaryKeys = ["book_id", "chapter"])
@@ -128,8 +145,8 @@ data class Commentary(
     @ColumnInfo(name = "chapter") val chapter: Int,
     @ColumnInfo(name = "html_compressed") val htmlCompressed: ByteArray
 )
-"""),
-    f"{BASE}.entity.Highlight": (f"{BASE}/entity/Highlight.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Highlight": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 @Entity(tableName = "highlights", primaryKeys = ["book_id", "chapter", "verse"])
@@ -139,8 +156,8 @@ data class Highlight(
     @ColumnInfo(name = "verse") val verse: Int,
     @ColumnInfo(name = "color") val color: Int
 )
-"""),
-    f"{BASE}.entity.Note": (f"{BASE}/entity/Note.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Note": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -153,8 +170,8 @@ data class Note(
     @ColumnInfo(name = "note_text") val noteText: String,
     @ColumnInfo(name = "timestamp") val timestamp: Long
 )
-"""),
-    f"{BASE}.entity.Chat": (f"{BASE}/entity/Chat.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Chat": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -165,13 +182,14 @@ data class Chat(
     @ColumnInfo(name = "ref") val ref: String,
     @ColumnInfo(name = "createdAt") val createdAt: Long
 )
-"""),
-    f"{BASE}.entity.Message": (f"{BASE}/entity/Message.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.Message": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
-@Entity(tableName = "messages", foreignKeys = [ForeignKey(entity = Chat::class, parentColumns = ["id"], childColumns = ["chatId"], onDelete = ForeignKey.CASCADE)])
+@Entity(tableName = "messages", indices = [Index(value = ["chatId"])], foreignKeys = [ForeignKey(entity = Chat::class, parentColumns = ["id"], childColumns = ["chatId"], onDelete = ForeignKey.CASCADE)])
 data class Message(
     @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Int = 0,
     @ColumnInfo(name = "chatId") val chatId: Int,
@@ -179,8 +197,8 @@ data class Message(
     @ColumnInfo(name = "isUser") val isUser: Boolean,
     @ColumnInfo(name = "timestamp") val timestamp: Long
 )
-"""),
-    f"{BASE}.entity.ReadingPlanProgress": (f"{BASE}/entity/ReadingPlanProgress.kt", """package com.ewbible.app.data.entity
+""",
+    f"{BASE}.entity.ReadingPlanProgress": """package com.ewbible.app.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 @Entity(tableName = "reading_plan_progress", primaryKeys = ["planId", "day"])
@@ -189,13 +207,26 @@ data class ReadingPlanProgress(
     @ColumnInfo(name = "day") val day: Int,
     @ColumnInfo(name = "completedAt") val completedAt: Long
 )
-"""),
-    # DAOs - queries use REAL table names: bible, books, commentary, etc.
-    f"{BASE}.dao.BibleDao": (f"{BASE}/dao/BibleDao.kt", """package com.ewbible.app.data.dao
+""",
+    f"{BASE}.entity.Aliases": """package com.ewbible.app.data.entity
+typealias BibleEntity = BibleVerse
+typealias HighlightEntity = Highlight
+typealias ReadingPlanProgressEntity = ReadingPlanProgress
+typealias NoteEntity = Note
+typealias ChatEntity = Chat
+typealias MessageEntity = Message
+typealias BookEntity = Book
+typealias CommentaryEntity = Commentary
+""",
+    f"{BASE}.entity.ChapterCount": """package com.ewbible.app.data.entity
+data class ChapterCount(val book_id: Int, val cnt: Int)
+""",
+    f"{BASE}.dao.BibleDao": """package com.ewbible.app.data.dao
 import androidx.room.Dao
 import androidx.room.Query
 import com.ewbible.app.data.entity.BibleVerse
 import com.ewbible.app.data.entity.Book
+import com.ewbible.app.data.entity.ChapterCount
 import kotlinx.coroutines.flow.Flow
 @Dao
 interface BibleDao {
@@ -203,11 +234,27 @@ interface BibleDao {
     fun getAllBooks(): Flow<List<Book>>
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
     fun getChapter(bookId: Int, chapter: Int): Flow<List<BibleVerse>>
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse")
+    suspend fun getVerses(bookId: Int, chapter: Int): List<BibleVerse>
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
     suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): BibleVerse?
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse BETWEEN :start AND :end ORDER BY verse")
+    suspend fun getVerseRange(bookId: Int, chapter: Int, start: Int, end: Int): List<BibleVerse>
+    @Query("SELECT * FROM bible LIMIT 1 OFFSET :offset")
+    suspend fun getVerseByOffset(offset: Int): BibleVerse?
+    @Query("SELECT COUNT(*) FROM bible")
+    suspend fun getVerseCount(): Int
+    @Query("SELECT * FROM bible ORDER BY RANDOM() LIMIT 1")
+    suspend fun getRandomVerse(): BibleVerse?
+    @Query("SELECT * FROM bible WHERE text LIKE '%' || :q || '%' LIMIT 100")
+    suspend fun searchVerses(q: String): List<BibleVerse>
+    @Query("SELECT book_id, COUNT(*) as cnt FROM bible GROUP BY book_id")
+    suspend fun getChapterCounts(): List<ChapterCount>
+    @Query("SELECT html_compressed FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
+    suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
 }
-"""),
-    f"{BASE}.dao.UserDataDao": (f"{BASE}/dao/UserDataDao.kt", """package com.ewbible.app.data.dao
+""",
+    f"{BASE}.dao.UserDataDao": """package com.ewbible.app.data.dao
 import androidx.room.*
 import com.ewbible.app.data.entity.*
 import kotlinx.coroutines.flow.Flow
@@ -215,30 +262,63 @@ import kotlinx.coroutines.flow.Flow
 interface UserDataDao {
     @Query("SELECT * FROM highlights")
     fun getHighlights(): Flow<List<Highlight>>
+    @Query("SELECT * FROM highlights WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getHighlightAt(bookId: Int, chapter: Int, verse: Int): Highlight?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveHighlight(h: Highlight)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHighlight(h: Highlight)
     @Delete
     suspend fun deleteHighlight(h: Highlight)
     @Query("SELECT * FROM notes ORDER BY timestamp DESC")
+    fun getAllNotes(): Flow<List<Note>>
+    @Query("SELECT * FROM notes ORDER BY timestamp DESC")
     fun getNotes(): Flow<List<Note>>
-    @Insert suspend fun insertNote(n: Note)
-    @Delete suspend fun deleteNote(n: Note)
+    @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getNoteAtVerse(bookId: Int, chapter: Int, verse: Int): Note?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveNote(n: Note)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNote(n: Note)
+    @Update
+    suspend fun updateNote(n: Note)
+    @Delete
+    suspend fun deleteNote(n: Note)
     @Query("SELECT * FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
     suspend fun getCommentary(bookId: Int, chapter: Int): Commentary?
     @Query("SELECT * FROM chats ORDER BY createdAt DESC")
     fun getChats(): Flow<List<Chat>>
-    @Insert suspend fun insertChat(c: Chat): Long
+    @Query("SELECT * FROM chats WHERE id = :id LIMIT 1")
+    suspend fun getChatById(id: Int): Chat?
+    @Query("SELECT * FROM chats ORDER BY createdAt DESC")
+    suspend fun getAllChatsSync(): List<Chat>
+    @Insert
+    suspend fun insertChat(c: Chat): Long
+    @Update
+    suspend fun updateChat(c: Chat)
+    @Query("DELETE FROM chats WHERE id = :id")
+    suspend fun deleteChat(id: Int)
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
     fun getMessages(chatId: Int): Flow<List<Message>>
-    @Insert suspend fun insertMessage(m: Message)
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
+    suspend fun getMessagesForChatSync(chatId: Int): List<Message>
+    @Insert
+    suspend fun insertMessage(m: Message)
+    @Query("DELETE FROM messages WHERE chatId = :chatId")
+    suspend fun deleteMessagesForChat(chatId: Int)
     @Query("SELECT * FROM reading_plan_progress")
     fun getProgress(): Flow<List<ReadingPlanProgress>>
+    @Query("SELECT * FROM reading_plan_progress")
+    fun getPlanProgress(): Flow<List<ReadingPlanProgress>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePlanProgress(p: ReadingPlanProgress)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProgress(p: ReadingPlanProgress)
+    @Query("DELETE FROM reading_plan_progress WHERE planId = :planId AND day = :day")
+    suspend fun deletePlanProgress(planId: String, day: Int)
 }
-"""),
-    # AppDatabase - ALL 8 real tables, version 1
-    f"{BASE}.database.AppDatabase": (f"{BASE}/database/AppDatabase.kt", """package com.ewbible.app.data.database
+""",
+    f"{BASE}.database.AppDatabase": """package com.ewbible.app.data.database
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.ewbible.app.data.dao.BibleDao
@@ -249,29 +329,31 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bibleDao(): BibleDao
     abstract fun userDataDao(): UserDataDao
 }
-"""),
+""",
 }
 
-for fqcn, (rel, content) in DB_FILES.items():
-    path = SRC / pathlib.Path(*rel.split("/")[3:]) if False else pathlib.Path("app/src/main/java") / pathlib.Path(*fqcn.split(".")[:-1]) / f"{fqcn.split('.')[-1]}.kt"
-    # Actually simpler: use rel path as-is (rel already starts with com/...)
-    path = pathlib.Path("app/src/main/java") / rel
+# FIXED PATH: split fqcn into nested folders, not one dotted folder
+for fqcn, content in DB_FILES.items():
+    parts = fqcn.split(".")  # [com, ewbible, app, data, entity, BibleVerse]
+    path = SRC / pathlib.Path(*parts[:-1]) / f"{parts[-1]}.kt"
     write(path, content)
 
-# Delete any WRONG duplicate DB files in other paths (e.g. data/AppDatabase.kt, model/BibleVerse.kt)
+# Delete any WRONG duplicate DB files in other paths
 for f in all_kt():
     text = f.read_text(errors="ignore")
-    # If file defines a DB class but is NOT in the forced path, delete it
-    for fqcn, (rel, _) in DB_FILES.items():
+    for fqcn in DB_FILES.keys():
         cls = fqcn.split(".")[-1]
-        correct = pathlib.Path("app/src/main/java") / rel
-        if re.search(rf"(class|interface)\s+{cls}\b", text) and f.resolve() != correct.resolve():
-            # Only delete if it's a DB class (Entity/Dao/Database)
-            if "@Entity" in text or "@Dao" in text or "@Database" in text or cls == "AppDatabase":
-                print(f"DELETING duplicate/wrong {cls} at {f} (correct is {correct})")
-                f.unlink()
+        parts = fqcn.split(".")
+        correct = SRC / pathlib.Path(*parts[:-1]) / f"{cls}.kt"
+        if re.search(rf"(class|interface)\s+{cls}\b", text):
+            try:
+                if f.resolve() != correct.resolve():
+                    if "@Entity" in text or "@Dao" in text or "@Database" in text or cls == "AppDatabase":
+                        print(f"DELETING duplicate/wrong {cls} at {f}")
+                        f.unlink()
+            except: pass
 
-# ---------- PART 1: missing imports (any .kt, any path) ----------
+# ---------- PART 1: missing imports ----------
 for kt_file in all_kt():
     text = kt_file.read_text(errors="ignore")
     to_add = []
@@ -292,8 +374,7 @@ for kt_file in all_kt():
         kt_file.write_text("\n".join(lines) + "\n")
         print(f"Fixed imports {kt_file.name}: +{len(to_add)}")
 
-# ---------- PART 2: create ANY missing class (any path) - SKIP DB classes ----------
-# DB classes already forced above, so skip them here to avoid overwriting with generic template
+# ---------- PART 2: create ANY missing class - SKIP DB classes ----------
 existing = {}
 all_text = ""
 for f in all_kt():
@@ -312,7 +393,7 @@ for m in re.finditer(r"import\s+(com\.ewbible[\w\.]*)\.(\w+)", all_text):
 DB_CLASS_NAMES = {k.split(".")[-1] for k in DB_FILES.keys()}
 for cls, pkg in needed.items():
     if cls in DB_CLASS_NAMES:
-        continue  # already forced, never create generic version
+        continue
     path = SRC / pathlib.Path(*pkg.split(".")) / f"{cls}.kt"
     if path.exists():
         continue
@@ -333,4 +414,4 @@ for cls, pkg in needed.items():
     path.write_text(content)
     print(f"Created missing class {cls} -> {path}")
 
-print("Done - DB forced to real ewbible.db")
+print("Done - DB forced to real ewbible.db, dotted folders cleaned")
