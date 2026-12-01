@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -17,8 +18,9 @@ import androidx.compose.ui.unit.sp
 fun BibleTab(viewModel: BibleViewModel) {
     val state by viewModel.state.collectAsState()
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
 
-    // Reset scroll to top when chapter changes
+    // Reset scroll to top on chapter change
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
     }
@@ -30,6 +32,8 @@ fun BibleTab(viewModel: BibleViewModel) {
             .pointerInput(state.bookId, state.chapter) {
                 var totalDrag = 0f
                 var startX = -1f
+                val edgeWidthPx = with(density) { 48.dp.toPx() }
+
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         startX = offset.x
@@ -40,11 +44,11 @@ fun BibleTab(viewModel: BibleViewModel) {
                     },
                     onDragEnd = {
                         val width = size.width.toFloat()
-                        val isLeftEdge = startX < 48.dp.toPx()
-                        val isRightEdge = startX > width - 48.dp.toPx()
+                        val isLeftEdge = startX < edgeWidthPx
+                        val isRightEdge = startX > width - edgeWidthPx
 
-                        // Swipe from LEFT edge to the right = previous chapter
-                        // Swipe from RIGHT edge to the left = next chapter
+                        // Left edge swipe right = previous chapter
+                        // Right edge swipe left = next chapter
                         if (isLeftEdge && totalDrag > 150f) {
                             viewModel.previousChapter()
                         } else if (isRightEdge && totalDrag < -150f) {
@@ -55,7 +59,7 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
             .padding(horizontal = 16.dp)
     ) {
-        // --- Header: text only, NO buttons ---
+        // --- Header: TEXT ONLY, NO BUTTONS ---
         item {
             Spacer(Modifier.height(16.dp))
             Text(
@@ -66,33 +70,42 @@ fun BibleTab(viewModel: BibleViewModel) {
             Spacer(Modifier.height(16.dp))
         }
 
-        // --- Summary: ALWAYS OPEN, NO buttons ---
+        // --- Summary: ALWAYS OPEN, NO BUTTONS ---
         item {
-            Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(state.summary, fontSize = 15.sp)
-            Spacer(Modifier.height(16.dp))
+            if (state.summary.isNotBlank()) {
+                Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(state.summary, fontSize = 15.sp)
+                Spacer(Modifier.height(16.dp))
+            }
 
-            Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(state.whatHappened, fontSize = 15.sp)
-            Spacer(Modifier.height(16.dp))
+            if (state.whatHappened.isNotBlank()) {
+                Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(state.whatHappened, fontSize = 15.sp)
+                Spacer(Modifier.height(16.dp))
+            }
 
-            Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(state.application, fontSize = 15.sp)
-            Spacer(Modifier.height(24.dp))
+            if (state.application.isNotBlank()) {
+                Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(state.application, fontSize = 15.sp)
+                Spacer(Modifier.height(24.dp))
+            }
         }
 
         // --- Verses ---
-        items(state.verses) { verse ->
+        items(state.verses, key = { it.verse }) { verse ->
             Row(Modifier.padding(bottom = 10.dp)) {
                 Text(
                     text = "${verse.verse}  ",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(text = verse.text, fontSize = 15.sp)
+                Text(
+                    text = verse.text ?: "",
+                    fontSize = 15.sp
+                )
             }
         }
 
