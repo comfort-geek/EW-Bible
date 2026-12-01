@@ -1,11 +1,6 @@
-# fix.py - FULL FINAL
-# Fixes:
-# 1. Nested paths only: com/ewbible/app/... never com.ewbible.app...
-# 2. Deletes dotted folders + old *Entity duplicates
-# 3. Deletes classifier files (database.kt / entity.kt / dao.kt) that caused
-#    "Package conflicts with classifier" - Part 2 used to create them from star imports
-# 4. Part 2 now only creates Capitalised classes, counts typealias as existing, skips old Entity names
-# 5. Forces DB to match REAL ewbible.db, expanded DAOs, AppDatabase.getInstance() + delegates
+# fix.py - FULL FINAL + PART 5 + PART 6
+# Part 5: HomeViewModel/ChatViewModel bare DAO calls + CommentaryHelper
+# Part 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity
 import pathlib
 import re
 import shutil
@@ -97,13 +92,10 @@ def write(path, content):
 print("--- Cleanup dotted folders + classifiers + old duplicates ---")
 java_dir = pathlib.Path("app/src/main/java")
 if java_dir.exists():
-    # 0a. Dotted folders: one folder literally named "com.ewbible.app..."
     for p in list(java_dir.rglob("*")):
         if p.is_dir() and "com.ewbible" in p.name:
             print(f"DELETING dotted folder {p}")
             shutil.rmtree(p, ignore_errors=True)
-    # 0b. Classifier files: class database/entity/dao in package com.ewbible.app.data
-    # These cause "Package conflicts with classifier" - delete them
     for bad in [
         "com/ewbible/app/data/database.kt",
         "com/ewbible/app/data/entity.kt",
@@ -116,20 +108,17 @@ if java_dir.exists():
         if f.exists():
             print(f"DELETING classifier {f}")
             f.unlink()
-    # 0c. Any .kt file whose class name is lowercase = package, not class
     for f in list(java_dir.rglob("*.kt")):
         if f.stem.islower():
             print(f"DELETING lowercase classifier {f}")
             try: f.unlink()
             except: pass
-    # 0d. Old duplicate Entity files in data/database/
     OLD_NAMES = ["BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper"]
     for f in list(java_dir.rglob("*.kt")):
         if f.stem in OLD_NAMES and "data/database" in str(f).replace("\\", "/"):
             print(f"DELETING old duplicate {f}")
             try: f.unlink()
             except: pass
-    # 0e. Broken getAllPlans.kt
     for f in list(java_dir.rglob("getAllPlans.kt")):
         print(f"DELETING broken {f}")
         try: f.unlink()
@@ -400,7 +389,6 @@ import kotlinx.coroutines.flow.Flow
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bibleDao(): BibleDao
     abstract fun userDataDao(): UserDataDao
-    // Delegates so db.xxx works for callers that use AppDatabase directly
     suspend fun getNoteAtVerse(bookId: Int, chapter: Int, verse: Int) = userDataDao().getNoteAtVerse(bookId, chapter, verse)
     suspend fun updateNote(n: Note) = userDataDao().updateNote(n)
     suspend fun getCommentaryCompressed(bookId: Int, chapter: Int) = bibleDao().getCommentaryCompressed(bookId, chapter)
@@ -438,13 +426,11 @@ abstract class AppDatabase : RoomDatabase() {
 """,
 }
 
-# FIXED PATH: split fqcn into nested folders, NEVER use "/ rel"
 for fqcn, content in DB_FILES.items():
     parts = fqcn.split(".")
     path = SRC / pathlib.Path(*parts[:-1]) / f"{parts[-1]}.kt"
     write(path, content)
 
-# Delete any WRONG duplicate DB files in other paths
 for f in all_kt():
     text = f.read_text(errors="ignore")
     for fqcn in DB_FILES.keys():
@@ -481,9 +467,6 @@ for kt_file in all_kt():
         print(f"Fixed imports {kt_file.name}: +{len(to_add)}")
 
 # ---------- PART 2: FIXED - create missing class ----------
-# - Only Capitalised names: never creates database/entity/dao from star imports
-# - typealias counts as existing: never recreates BibleEntity etc.
-# - Old Entity names skipped: Aliases.kt covers them
 existing = {}
 all_text = ""
 for f in all_kt():
@@ -492,28 +475,21 @@ for f in all_kt():
     pkg = re.search(r"package\s+([\w\.]+)", t)
     for m in re.finditer(r"(?:class|interface|object|data class|typealias)\s+(\w+)", t):
         existing[m.group(1)] = pkg.group(1) if pkg else ""
-
 needed = {}
 for m in re.finditer(r"import\s+(com\.ewbible[\w\.]*)\.([A-Z]\w*)", all_text):
     pkg, cls = m.group(1), m.group(2)
     if cls not in existing:
         needed[cls] = pkg
-
 DB_CLASS_NAMES = {k.split(".")[-1] for k in DB_FILES.keys()}
 PACKAGE_NAMES = {"database", "entity", "dao", "data", "app", "ewbible", "com", "ui", "screens", "viewmodel", "ai", "reminder", "readingplan", "di"}
 OLD_ENTITY_NAMES = {"BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "VerseSearchResult", "CommentaryHelper", "BookCatalog"}
 for cls, pkg in needed.items():
-    if cls in DB_CLASS_NAMES:
-        continue
-    if cls in OLD_ENTITY_NAMES:
-        continue
-    if cls.lower() in PACKAGE_NAMES:
-        continue
-    if not cls[0].isupper():
-        continue
+    if cls in DB_CLASS_NAMES: continue
+    if cls in OLD_ENTITY_NAMES: continue
+    if cls.lower() in PACKAGE_NAMES: continue
+    if not cls[0].isupper(): continue
     path = SRC / pathlib.Path(*pkg.split(".")) / f"{cls}.kt"
-    if path.exists():
-        continue
+    if path.exists(): continue
     path.parent.mkdir(parents=True, exist_ok=True)
     lower_pkg = pkg.lower()
     if "dao" in lower_pkg or cls.endswith("Dao"):
@@ -531,11 +507,145 @@ for cls, pkg in needed.items():
     path.write_text(content)
     print(f"Created missing class {cls} -> {path}")
 
-# ---------- PART 4: FINAL SWEEP - delete any classifier that slipped back in ----------
+# ---------- PART 4: FINAL SWEEP ----------
 for f in list(SRC.rglob("*.kt")):
     if f.stem.islower():
         print(f"FINAL SWEEP deleting lowercase classifier {f}")
         try: f.unlink()
         except: pass
 
-print("Done - DB forced to real ewbible.db, dotted folders + classifiers cleaned")
+# ---------- PART 5: HomeViewModel / ChatViewModel bare DAO calls + CommentaryHelper ----------
+COMMENTARY_HELPER = """package com.ewbible.app.data.database
+import java.io.ByteArrayInputStream
+import java.util.zip.GZIPInputStream
+object CommentaryHelper {
+    fun decompress(bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return try { GZIPInputStream(ByteArrayInputStream(bytes)).readBytes().toString(Charsets.UTF_8) }
+        catch (e: Exception) { try { bytes.toString(Charsets.UTF_8) } catch (e2: Exception) { null } }
+    }
+    fun getHtmlCommentary(bytes: ByteArray?): String? = decompress(bytes)
+    fun decompressToHtml(bytes: ByteArray?): String? = decompress(bytes)
+}
+"""
+write(SRC / pathlib.Path("com/ewbible/app/data/database/CommentaryHelper.kt"), COMMENTARY_HELPER)
+
+for vm_rel in ["com/ewbible/app/ui/viewmodel/HomeViewModel.kt", "com/ewbible/app/ui/viewmodel/ChatViewModel.kt"]:
+    vm = SRC / pathlib.Path(vm_rel)
+    if not vm.exists(): continue
+    t = vm.read_text(errors="ignore")
+    orig = t
+    for imp in [
+        "import com.ewbible.app.data.entity.*",
+        "import com.ewbible.app.data.dao.BibleDao",
+        "import com.ewbible.app.data.dao.UserDataDao",
+        "import com.ewbible.app.data.database.CommentaryHelper",
+    ]:
+        if imp not in t:
+            t = re.sub(r"(^package .+\n)", r"\1" + imp + "\n", t, count=1)
+    t = t.replace("BibleEntity", "BibleVerse")
+    t = t.replace("NoteEntity", "Note")
+    t = t.replace("HighlightEntity", "Highlight")
+    t = t.replace("ReadingPlanProgressEntity", "ReadingPlanProgress")
+    t = t.replace("ChatEntity", "Chat")
+    t = t.replace("MessageEntity", "Message")
+    t = t.replace("BookEntity", "Book")
+    t = t.replace("CommentaryEntity", "Commentary")
+    t = re.sub(r"(Note\s*\([^)]*?)\btext\s*=", r"\1noteText =", t)
+    t = t.replace("existingNote.text", "existingNote.noteText")
+    bible_receiver = None; user_receiver = None; db_receiver = None
+    for m in re.finditer(r"val\s+(\w+)\s*:\s*(BibleDao|UserDataDao|AppDatabase)", t):
+        name, typ = m.group(1), m.group(2)
+        if typ == "BibleDao": bible_receiver = name
+        elif typ == "UserDataDao": user_receiver = name
+        elif typ == "AppDatabase": db_receiver = name
+    if bible_receiver is None and "bibleDao" in t: bible_receiver = "bibleDao"
+    if user_receiver is None and "userDataDao" in t: user_receiver = "userDataDao"
+    if db_receiver is None and re.search(r"\bdb\b", t): db_receiver = "db"
+    print(f"PART5 {vm_rel} receivers: bible={bible_receiver} user={user_receiver} db={db_receiver}")
+    bible_calls = ["searchVerses", "getVerse", "getVerses", "getVerseRange", "getVerseByOffset", "getVerseCount", "getRandomVerse", "getChapterCounts", "getCommentaryCompressed", "getCommentary", "getAllBooks", "getChapter", "getHtmlCommentary", "preload"]
+    user_calls = ["getNoteAtVerse", "saveNote", "updateNote", "deleteNote", "getAllNotes", "getNotes", "getHighlights", "getHighlightAt", "saveHighlight", "deleteHighlight", "getPlanProgress", "getProgress", "savePlanProgress", "deletePlanProgress", "insertProgress", "getChats", "getChatById", "getAllChatsSync", "insertChat", "updateChat", "deleteChat", "getMessages", "getMessagesForChatSync", "insertMessage", "deleteMessagesForChat"]
+    for fn in bible_calls:
+        recv = db_receiver or bible_receiver or "bibleDao"
+        t = re.sub(rf"(?<![\w\.]){fn}\s*\(", f"{recv}.{fn}(", t)
+        t = t.replace(f"{recv}.{recv}.{fn}(", f"{recv}.{fn}(")
+    for fn in user_calls:
+        recv = db_receiver or user_receiver or "userDataDao"
+        t = re.sub(rf"(?<![\w\.]){fn}\s*\(", f"{recv}.{fn}(", t)
+        t = t.replace(f"{recv}.{recv}.{fn}(", f"{recv}.{fn}(")
+    t = re.sub(r"fun\s+(?:bibleDao|userDataDao|db)\.(\w+)\s*\(", r"fun \1(", t)
+    if t != orig:
+        vm.write_text(t)
+        print(f"PART5 PATCHED {vm_rel}")
+
+# ---------- PART 6: Wrong-package imports in ALL files + VerseSearchResult + reminders + MainActivity ----------
+ENTITY_NAMES = ["BibleEntity", "BookEntity", "ChatEntity", "MessageEntity", "NoteEntity", "HighlightEntity", "ReadingPlanProgressEntity", "CommentaryEntity", "BibleVerse", "Book", "Chat", "Message", "Note", "Highlight", "ReadingPlanProgress", "Commentary", "ChapterCount", "VerseSearchResult"]
+for f in all_kt():
+    try: t = f.read_text(errors="ignore")
+    except: continue
+    orig = t
+    for name in ENTITY_NAMES:
+        t = t.replace(f"import com.ewbible.app.data.database.{name}", f"import com.ewbible.app.data.entity.{name}")
+    t = t.replace("import com.ewbible.app.data.database.BibleDao", "import com.ewbible.app.data.dao.BibleDao")
+    t = t.replace("import com.ewbible.app.data.database.UserDataDao", "import com.ewbible.app.data.dao.UserDataDao")
+    t = t.replace("import com.ewbible.app.data.entity.CommentaryHelper", "import com.ewbible.app.data.database.CommentaryHelper")
+    t = t.replace("import com.ewbible.app.data.dao.CommentaryHelper", "import com.ewbible.app.data.database.CommentaryHelper")
+    uses_entity = any(re.search(rf"\b{name}\b", t) for name in ENTITY_NAMES)
+    if uses_entity and "com.ewbible.app.data.entity" not in t:
+        t = re.sub(r"(^package .+\n)", r"\1import com.ewbible.app.data.entity.*\n", t, count=1)
+    if re.search(r"\bBibleDao\b", t) and "data.dao.BibleDao" not in t and "data.dao" not in t:
+        t = re.sub(r"(^package .+\n)", r"\1import com.ewbible.app.data.dao.BibleDao\n", t, count=1)
+    if re.search(r"\bUserDataDao\b", t) and "data.dao.UserDataDao" not in t:
+        t = re.sub(r"(^package .+\n)", r"\1import com.ewbible.app.data.dao.UserDataDao\n", t, count=1)
+    if t != orig:
+        f.write_text(t)
+        print(f"PART6 fixed imports in {f.name}")
+
+VERSE = """package com.ewbible.app.data.entity
+data class VerseSearchResult(
+    val bookId: Int = 0,
+    val chapter: Int = 0,
+    val verse: Int = 0,
+    val text: String = "",
+    val bookName: String = "",
+    val summary: String? = null,
+    val whatHappened: String? = null,
+    val application: String? = null
+)
+"""
+write(SRC / pathlib.Path("com/ewbible/app/data/entity/VerseSearchResult.kt"), VERSE)
+
+BOOKNAME_EXT = """package com.ewbible.app.data.entity
+val BibleVerse.bookName: String
+    get() = "Book $bookId"
+"""
+write(SRC / pathlib.Path("com/ewbible/app/data/entity/BibleVerseExtensions.kt"), BOOKNAME_EXT)
+
+for rel in ["com/ewbible/app/data/reminder/BibleReminderReceiver.kt", "com/ewbible/app/data/reminder/DailyVerseNotifier.kt"]:
+    f = SRC / pathlib.Path(rel)
+    if not f.exists(): continue
+    t = f.read_text(errors="ignore")
+    orig = t
+    t = t.replace("R.mipmap.", "R.drawable.")
+    t = t.replace("Notification.Builder(", "androidx.core.app.NotificationCompat.Builder(")
+    t = t.replace("import android.app.Notification", "import androidx.core.app.NotificationCompat")
+    if "NotificationCompat" in t and "import androidx.core.app.NotificationCompat" not in t:
+        t = re.sub(r"(^package .+\n)", r"\1import androidx.core.app.NotificationCompat\n", t, count=1)
+    if t != orig:
+        f.write_text(t)
+        print(f"PART6 fixed reminder {rel}")
+
+f = SRC / pathlib.Path("com/ewbible/app/MainActivity.kt")
+if f.exists():
+    t = f.read_text(errors="ignore")
+    lines = t.splitlines()
+    if len(lines) >= 214:
+        line = lines[213]
+        print(f"MainActivity line 214 before: {line}")
+        new_line = line.replace("syncManager)", "syncManager!!)").replace("syncManager,", "syncManager!!,").replace("SyncManager)", "SyncManager!!)")
+        if new_line != line:
+            lines[213] = new_line
+            f.write_text("\n".join(lines) + "\n")
+            print(f"MainActivity line 214 after: {new_line}")
+
+print("Done - DB forced, dotted folders + classifiers cleaned, Part5 + Part6 applied")
