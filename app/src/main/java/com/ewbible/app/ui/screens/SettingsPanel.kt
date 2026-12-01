@@ -1,6 +1,9 @@
 package com.ewbible.app.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -61,6 +64,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,10 +75,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.ewbible.app.AppLogger
 import com.ewbible.app.CrashReportDialog
+import com.ewbible.app.CrashReporter
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 data class SettingsPanelState(
@@ -123,7 +130,6 @@ data class SettingsPanelActions(
     val onOpenAiChat: () -> Unit = {},
 )
 
-// FIX: pure function, no SharedPreferences, no Context. Safe in composition.
 private fun formatReminder(hour: Int, minute: Int): String {
     val h12 = when {
         hour == 0 -> 12
@@ -132,6 +138,13 @@ private fun formatReminder(hour: Int, minute: Int): String {
     }
     val amPm = if (hour < 12) "AM" else "PM"
     return String.format("%d:%02d %s", h12, minute, amPm)
+}
+
+// Generic helper: log ANY error from this screen to all log sinks.
+// Never throws.
+private fun logScreenError(tag: String, action: String, e: Throwable) {
+    try { AppLogger.log(tag, "$action failed: ${e.message}") } catch (_: Exception) {}
+    try { CrashReporter.recordNonFatal("SettingsPanel.$action", e) } catch (_: Exception) {}
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -186,13 +199,13 @@ fun SettingsPanel(
 
     var sliderValue by remember(fontSize) { mutableFloatStateOf(fontSize.coerceIn(12f, 20f)) }
     var showLogs by remember { mutableStateOf(false) }
+    var logsText by remember { mutableStateOf("Loading logs...") }
     var showTimePicker by remember { mutableStateOf(false) }
     var dailyVerseExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    // FIX: was LaunchedEffect + ReminderManager.getReminder(context) on every recompose.
-    // Now derived from state only. No disk read.
     val reminderText = if (reminderEnabled) formatReminder(reminderHour, reminderMinute) else "Set Reminder"
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -201,6 +214,27 @@ fun SettingsPanel(
         while (true) {
             delay(30000)
             now = System.currentTimeMillis()
+        }
+    }
+
+    // Generic: load ALL logs on demand. No filter by feature/screen.
+    fun reloadLogs() {
+        scope.launch {
+            try {
+                val fileLogs = try { AppLogger.getFromFile(context) } catch (e: Exception) { "AppLogger file error: ${e.message}" }
+                val reporterLogs = try { CrashReporter.getLogsForDebug() } catch (e: Exception) { "CrashReporter error: ${e.message}" }
+                val lastCrash = try { CrashReporter.getLastCrashText() } catch (e: Exception) { "" }
+                logsText = buildString {
+                    if (lastCrash.isNotBlank()) append("=== LAST CRASH ===\n$lastCrash\n\n")
+                    append("=== APP LOGGER (file, survives restart) ===\n")
+                    append(if (fileLogs.isBlank()) "(empty)\n" else "$fileLogs\n")
+                    append("\n=== CRASH REPORTER (in-memory) ===\n")
+                    append(if (reporterLogs.isBlank()) "(empty)\n" else reporterLogs)
+                }
+                if (logsText.isBlank()) logsText = "(no logs captured yet)"
+            } catch (e: Exception) {
+                logsText = "Failed to load logs: ${e.message}\n${e.stackTraceToString().take(2000)}"
+            }
         }
     }
 
@@ -219,30 +253,45 @@ fun SettingsPanel(
     var pendingReminderMinute by remember { mutableStateOf<Int?>(null) }
 
     fun saveReminder(hour: Int, minute: Int) {
-        ReminderManager.requestExactAlarmPermission(context)
-        ReminderManager.setReminder(context, hour, minute)
-        onReminderChanged(true, hour, minute)
-        Toast.makeText(context, "Reminder set for ${formatReminder(hour, minute)} daily", Toast.LENGTH_SHORT).show()
+        try {
+            ReminderManager.requestExactAlarmPermission(context)
+            ReminderManager.setReminder(context, hour, minute)
+            onReminderChanged(true, hour, minute)
+            Toast.makeText(context, "Reminder set for ${formatReminder(hour, minute)} daily", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            logScreenError("REMINDER", "saveReminder", e)
+            Toast.makeText(context, "Reminder failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     fun cancelReminder() {
-        ReminderManager.cancelReminder(context)
-        onReminderChanged(false, reminderHour, reminderMinute)
-        Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
+        try {
+            ReminderManager.cancelReminder(context)
+            onReminderChanged(false, reminderHour, reminderMinute)
+            Toast.makeText(context, "Reminder cancelled", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            logScreenError("REMINDER", "cancelReminder", e)
+            Toast.makeText(context, "Cancel reminder failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Generic safe wrapper for any callback from parent - if parent crashes, log it here
+    fun safeRun(actionName: String, block: () -> Unit) {
+        try { block() } catch (e: Exception) { logScreenError("SETTINGS", actionName, e) }
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            val h = pendingReminderHour
-            val m = pendingReminderMinute
-            if (h != null && m != null) {
-                saveReminder(h, m)
+        try {
+            if (granted) {
+                val h = pendingReminderHour
+                val m = pendingReminderMinute
+                if (h != null && m != null) saveReminder(h, m)
+            } else {
+                Toast.makeText(context, "Allow notifications to get reminders", Toast.LENGTH_LONG).show()
             }
-        } else {
-            Toast.makeText(context, "Allow notifications to get reminders", Toast.LENGTH_LONG).show()
-        }
+        } catch (e: Exception) { logScreenError("REMINDER", "permissionResult", e) }
         pendingReminderHour = null
         pendingReminderMinute = null
     }
@@ -251,17 +300,30 @@ fun SettingsPanel(
     val scrollState = rememberScrollState()
 
     if (showLogs) {
+        LaunchedEffect(showLogs) { if (showLogs) reloadLogs() }
         CrashReportDialog(
-            crashText = "",
-            onCopy = {},
-            onClear = {},
+            crashText = logsText,
+            onCopy = {
+                try {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("App Logs", logsText))
+                    Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { logScreenError("SETTINGS", "copyLogs", e) }
+            },
+            onClear = {
+                try {
+                    AppLogger.clear(context)
+                    CrashReporter.clearLogs(context)
+                    logsText = "(cleared)"
+                    Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { logScreenError("SETTINGS", "clearLogs", e) }
+            },
             onDismiss = { showLogs = false }
         )
     }
     if (!visible) return
 
     if (showTimePicker) {
-        // FIX: was ReminderManager.getReminder(context) here. Use state.
         val timePickerState = rememberTimePickerState(
             initialHour = reminderHour,
             initialMinute = reminderMinute,
@@ -273,26 +335,28 @@ fun SettingsPanel(
             text = { TimePicker(state = timePickerState) },
             confirmButton = {
                 TextButton(onClick = {
-                    val hour = timePickerState.hour
-                    val minute = timePickerState.minute
-                    showTimePicker = false
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        pendingReminderHour = hour
-                        pendingReminderMinute = minute
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        saveReminder(hour, minute)
-                    }
+                    try {
+                        val hour = timePickerState.hour
+                        val minute = timePickerState.minute
+                        showTimePicker = false
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingReminderHour = hour
+                            pendingReminderMinute = minute
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            saveReminder(hour, minute)
+                        }
+                    } catch (e: Exception) { logScreenError("REMINDER", "confirmTimePicker", e) }
                 }) { Text("Set Reminder", color = gold) }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    if (reminderEnabled) {
-                        cancelReminder()
-                    }
-                    showTimePicker = false
+                    try {
+                        if (reminderEnabled) cancelReminder()
+                        showTimePicker = false
+                    } catch (e: Exception) { logScreenError("REMINDER", "dismissTimePicker", e) }
                 }) { Text(if (reminderEnabled) "Cancel Reminder" else "Close", color = Color.Red) }
             },
             containerColor = background
@@ -363,11 +427,11 @@ fun SettingsPanel(
                     )
                 }
                 if (isLoggedIn) {
-                    TextButton(onClick = onSignOut, modifier = Modifier.height(32.dp)) {
+                    TextButton(onClick = { safeRun("onSignOut", onSignOut) }, modifier = Modifier.height(32.dp)) {
                         Text("Log Out", color = Color.Red, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 } else {
-                    TextButton(onClick = onGoogleSignIn, modifier = Modifier.height(32.dp)) {
+                    TextButton(onClick = { safeRun("onGoogleSignIn", onGoogleSignIn) }, modifier = Modifier.height(32.dp)) {
                         Text("Log In", color = gold, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
@@ -381,10 +445,7 @@ fun SettingsPanel(
                     .padding(vertical = 10.dp)
                     .background(panel, RoundedCornerShape(10.dp))
                     .combinedClickable(
-                        onClick = {
-                            onOpenAiChat()
-                            onClose()
-                        },
+                        onClick = { safeRun("onOpenAiChat") { onOpenAiChat(); onClose() } },
                         onLongClick = { showLogs = true }
                     )
                     .padding(10.dp)
@@ -445,7 +506,7 @@ fun SettingsPanel(
                         Text("\"$dailyVerseText\"", color = textColor, fontSize = 13.sp)
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                             Text(dailyVerseRef, color = gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            IconButton(onClick = onDailyVerseFavorite, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { safeRun("onDailyVerseFavorite", onDailyVerseFavorite) }, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     if (dailyVerseIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                     contentDescription = "Favorite",
@@ -456,11 +517,11 @@ fun SettingsPanel(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { onOpenDailyVerse(); onClose() },
+                                onClick = { safeRun("onOpenDailyVerse") { onOpenDailyVerse(); onClose() } },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = gold)
                             ) { Text("Open", color = Color.White, fontSize = 13.sp) }
-                            OutlinedButton(onClick = onDailyVerseRead, modifier = Modifier.weight(1f), enabled = !dailyVerseIsRead) {
+                            OutlinedButton(onClick = { safeRun("onDailyVerseRead", onDailyVerseRead) }, modifier = Modifier.weight(1f), enabled = !dailyVerseIsRead) {
                                 Text(if (dailyVerseIsRead) "Read ✓" else "Mark Read", fontSize = 13.sp, maxLines = 1)
                             }
                         }
@@ -501,9 +562,9 @@ fun SettingsPanel(
                 Text(plan.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
                 if (showPlanPicker) {
                     plans.forEach { p ->
-                        Row(Modifier.fillMaxWidth().clickable { onSetReadingPlan(p.id); showPlanPicker = false }.padding(vertical = 4.dp),
+                        Row(Modifier.fillMaxWidth().clickable { safeRun("onSetReadingPlan") { onSetReadingPlan(p.id); showPlanPicker = false } }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RadioButton(selected = p.id == readingPlanId, onClick = { onSetReadingPlan(p.id); showPlanPicker = false })
+                            RadioButton(selected = p.id == readingPlanId, onClick = { safeRun("onSetReadingPlan") { onSetReadingPlan(p.id); showPlanPicker = false } })
                             Column {
                                 Text(p.title, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 Text(p.subtitle, color = textColor.copy(alpha = 0.6f), fontSize = 11.sp)
@@ -523,16 +584,18 @@ fun SettingsPanel(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                if (!hasStarted) onReadingPlanStarted()
-                                onOpenReadingPlanDay()
-                                onClose()
+                                safeRun("onOpenReadingPlanDay") {
+                                    if (!hasStarted) onReadingPlanStarted()
+                                    onOpenReadingPlanDay()
+                                    onClose()
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = gold)
                         ) {
                             Text(if (hasStarted) "Continue" else "Start", color = Color.White, fontSize = 13.sp)
                         }
-                        OutlinedButton(onClick = onMarkReadingDayDone, modifier = Modifier.weight(1f), enabled = !isDoneToday) {
+                        OutlinedButton(onClick = { safeRun("onMarkReadingDayDone", onMarkReadingDayDone) }, modifier = Modifier.weight(1f), enabled = !isDoneToday) {
                             Text(if (isDoneToday) "Done ✓" else "Mark", fontSize = 13.sp, maxLines = 1)
                         }
                     }
@@ -550,7 +613,7 @@ fun SettingsPanel(
             Slider(
                 value = sliderValue,
                 onValueChange = { sliderValue = it },
-                onValueChangeFinished = { onFontSizeChange(sliderValue) },
+                onValueChangeFinished = { safeRun("onFontSizeChange") { onFontSizeChange(sliderValue) } },
                 valueRange = 12f..20f,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -578,7 +641,7 @@ fun SettingsPanel(
                                 if (selected) gold else panel,
                                 RoundedCornerShape(18.dp)
                             )
-                            .clickable { onAppThemeChange(value) },
+                            .clickable { safeRun("onAppThemeChange") { onAppThemeChange(value) } },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -596,7 +659,7 @@ fun SettingsPanel(
             HorizontalDivider()
 
             Button(
-                onClick = onShowNotes,
+                onClick = { safeRun("onShowNotes", onShowNotes) },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(40.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = panel),
                 shape = RoundedCornerShape(20.dp)
@@ -615,7 +678,6 @@ fun SettingsPanel(
                 Icon(Icons.Default.Alarm, contentDescription = null, tint = gold, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    // FIX: was ReminderManager.getReminder(context) == null here, every recompose
                     text = if (!reminderEnabled) "Reminder" else "Reminder - $reminderText",
                     color = textColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
