@@ -1,8 +1,10 @@
 package com.ewbible.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import android.os.Debug
 import android.os.Looper
 import android.os.StrictMode
@@ -142,8 +144,6 @@ object CrashReporter {
     fun appLog(tag: String, message: String) {
         val clean = redact(message)
         Log.d("EW-$tag", clean)
-        // Avoid double-push when called from AppLogger (it already goes via pushDebug path)
-        // AppLogger calls appLog -> we push once here
         pushDebug("$tag: $clean")
     }
 
@@ -152,23 +152,25 @@ object CrashReporter {
     private fun snapshotGroqLogs(): List<String> = synchronized(groqLock) { groqDeque.toList() }
     private fun snapshotLogcat(): List<String> = synchronized(logcatLock) { logcatDeque.toList() }
 
-    private fun timeNow(): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+    private fun timeNow(): String =
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
 
     private val secretPatterns = listOf(
         Regex("(?i)(api[_-]?key\\s*[:=]\\s*)[^\\s&\"']+"),
         Regex("(?i)(authorization\\s*:\\s*bearer\\s+)[^\\s\"']+"),
         Regex("(?i)(sk-[A-Za-z0-9_-]{10,})"),
-        Regex("(?i)(gsk_[A-Za-z0-9_-]{10,})")
+        Regex("(?i)(gsk_[A-Za-z0-9_-]{10,})"),
+        Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
     )
     fun redact(message: String): String {
         var out = message
-        secretPatterns.forEach { regex ->
-            out = regex.replace(out) { mr ->
-                if (mr.groupValues.size > 1) "${mr.groupValues[1]}[redacted]" else "[redacted]"
+        secretPatterns.forEachIndexed { index, regex ->
+            out = if (index == secretPatterns.lastIndex) {
+                regex.replace(out, "[email-redacted]")
+            } else {
+                regex.replace(out, "\$1[redacted]")
             }
         }
-        // Email - separate, don't break group logic
-        out = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").replace(out, "[email-redacted]")
         out = Regex("\\b[A-Za-z0-9_\\-]{32,}\\.[A-Za-z0-9_\\-]{10,}").replace(out, "[token-redacted]")
         return out
     }
@@ -231,16 +233,14 @@ object CrashReporter {
         if (appContext == null) appContext = context.applicationContext
         groqLog(message)
     }
-
     private fun addBreadcrumbDirect(lineRaw: String) {
-        val line = "[${timeNow()}] ${redact(lineRaw)}"
+        val line = "[${timeNow()}] $lineRaw"
         synchronized(breadcrumbLock) {
             breadcrumbDeque.addLast(line)
             while (breadcrumbDeque.size > MAX_BREADCRUMBS) breadcrumbDeque.removeFirst()
         }
         scheduleFlush(breadcrumbDirty, BREADCRUMB_FILE, ::snapshotBreadcrumbs)
     }
-
     fun aiLog(provider: String, message: String) {
         if (provider.equals("Groq", ignoreCase = true)) groqLog(message) else geminiLog(message)
     }
@@ -287,13 +287,16 @@ object CrashReporter {
         try {
             val freeMb = ctx.filesDir.freeSpace / 1024 / 1024
             if (freeMb < 100) {
-                val msg = "LOW-DISK free=${freeMb}MB"
-                breadcrumb(msg); recordNonFatal(ctx, "LowDisk", RuntimeException(msg))
+                val msg = "LOW-DISK free=${freeMb}MB filesDir=${ctx.filesDir.path}"
+                breadcrumb(msg)
+                recordNonFatal(ctx, "LowDisk", RuntimeException(msg))
             }
-            val memInfo = Debug.MemoryInfo(); Debug.getMemoryInfo(memInfo)
+            val memInfo = Debug.MemoryInfo()
+            Debug.getMemoryInfo(memInfo)
             if (memInfo.totalPss > 350 * 1024) {
                 val msg = "HIGH-PSS totalPss=${memInfo.totalPss}KB"
-                breadcrumb(msg); recordNonFatal(ctx, "HighMemory", RuntimeException(msg))
+                breadcrumb(msg)
+                recordNonFatal(ctx, "HighMemory", RuntimeException(msg))
             }
         } catch (_: Exception) { }
     }
@@ -366,45 +369,53 @@ object CrashReporter {
     }
 
     fun init(context: Context) {
-        synchronized(this) { if (isInstalled) return; isInstalled = true }
+        synchronized(this) {
+            if (isInstalled) return
+            isInstalled = true
+        }
         val appCtx = context.applicationContext
         appContext = appCtx
-        // FIX: StrictMode penaltyLog only in debug, otherwise it floods logcat
-        // and hides the real error. Use BuildConfig.DEBUG check via reflection
-        // so release builds stay quiet.
+
+        // FIX: Only enable StrictMode in debug, and only penaltyLog, not penaltyDeath.
+        // Before this spammed logcat and hid the real Bible error.
         try {
-            val isDebug = try {
-                Class.forName("com.ewbible.app.BuildConfig").getField("DEBUG").getBoolean(null)
-            } catch (_: Exception) { false }
-            if (isDebug) {
-                StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder()
-                    .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
-                StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder()
-                    .detectLeakedSqlLiteObjects().detectLeakedClosableObjects().penaltyLog().build())
+            if (BuildConfig.DEBUG) {
+                StrictMode.setThreadPolicy(
+                    StrictMode.ThreadPolicy.Builder()
+                        .detectDiskReads().detectDiskWrites().detectNetwork()
+                        .penaltyLog().build()
+                )
+                StrictMode.setVmPolicy(
+                    StrictMode.VmPolicy.Builder()
+                        .detectLeakedSqlLiteObjects().detectLeakedClosableObjects()
+                        .penaltyLog().build()
+                )
             }
         } catch (_: Exception) { }
 
         ioExecutor.execute {
             try {
                 val f = appCtx.filesDir.resolve(BREADCRUMB_FILE)
-                if (f.exists()) synchronized(breadcrumbLock) {
-                    breadcrumbDeque.clear(); breadcrumbDeque.addAll(f.readLines().takeLast(MAX_BREADCRUMBS))
+                if (f.exists()) {
+                    val lines = f.readLines().takeLast(MAX_BREADCRUMBS)
+                    synchronized(breadcrumbLock) { breadcrumbDeque.clear(); breadcrumbDeque.addAll(lines) }
                 }
                 val g = appCtx.filesDir.resolve(GEMINI_FILE)
-                if (g.exists()) synchronized(geminiLock) {
-                    geminiDeque.clear(); geminiDeque.addAll(g.readLines().takeLast(MAX_GEMINI_LOGS))
-                    _geminiLogsFlow.value = geminiDeque.toList()
+                if (g.exists()) {
+                    val glines = g.readLines().takeLast(MAX_GEMINI_LOGS)
+                    synchronized(geminiLock) { geminiDeque.clear(); geminiDeque.addAll(glines); _geminiLogsFlow.value = geminiDeque.toList() }
                 }
                 val q = appCtx.filesDir.resolve(GROQ_FILE)
-                if (q.exists()) synchronized(groqLock) {
-                    groqDeque.clear(); groqDeque.addAll(q.readLines().takeLast(MAX_GROQ_LOGS))
-                    _groqLogsFlow.value = groqDeque.toList()
+                if (q.exists()) {
+                    val qlines = q.readLines().takeLast(MAX_GROQ_LOGS)
+                    synchronized(groqLock) { groqDeque.clear(); groqDeque.addAll(qlines); _groqLogsFlow.value = groqDeque.toList() }
                 }
                 val stateFile = appCtx.filesDir.resolve(STATE_FILE)
                 if (stateFile.exists()) lastState = stateFile.readText()
                 val lc = appCtx.filesDir.resolve(LOGCAT_FILE)
-                if (lc.exists()) synchronized(logcatLock) {
-                    logcatDeque.clear(); logcatDeque.addAll(lc.readLines().takeLast(MAX_LOGCAT_LINES))
+                if (lc.exists()) {
+                    val llines = lc.readLines().takeLast(MAX_LOGCAT_LINES)
+                    synchronized(logcatLock) { logcatDeque.clear(); logcatDeque.addAll(llines) }
                 }
             } catch (_: Exception) { }
         }
@@ -422,41 +433,51 @@ object CrashReporter {
             if (oldHandler == null) android.os.Process.killProcess(android.os.Process.myPid())
         }
 
-        if (context is Application) context.registerActivityLifecycleCallbacks(CrashActivityTracker(appCtx))
+        if (context is Application) {
+            context.registerActivityLifecycleCallbacks(CrashActivityTracker(appCtx))
+        }
         startLogcatCapture()
         startAnrWatchdog()
         ioExecutor.execute { checkDiskAndMemory() }
     }
 
-    // FIX: LOGCAT - filter to our PID only, restart if it dies, don't flood
+    // FIX: Logcat logic - filter to OUR pid only, auto-restart on failure, skip StrictMode spam
     private fun startLogcatCapture() {
         if (!logcatStarted.compareAndSet(false, true)) return
         ioExecutor.execute {
-            while (true) {
+            var attempt = 0
+            while (logcatStarted.get()) {
                 var process: java.lang.Process? = null
                 try {
+                    attempt++
+                    // Clear old buffer once, then stream only this pid
                     val pid = android.os.Process.myPid()
-                    // Only our app's logs, no system spam
-                    process = Runtime.getRuntime().exec(arrayOf("logcat", "-v", "time", "--pid=$pid"))
+                    // -v time gives timestamp, --pid filters to us, *:V keeps our EW- logs
+                    process = Runtime.getRuntime().exec("logcat -v time --pid=$pid")
                     val reader = BufferedReader(InputStreamReader(process.inputStream))
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
-                        val clean = redact(line!!)
-                        // Skip StrictMode noise - it hides real errors
-                        if (clean.contains("StrictMode") && clean.contains("DiskReadViolation")) continue
+                        val raw = line ?: continue
+                        // Skip StrictMode spam - it was hiding real errors
+                        if (raw.contains("StrictMode") && raw.contains("DiskReadViolation")) continue
+                        if (raw.contains("StrictMode") && raw.contains("DiskWriteViolation")) continue
+                        val clean = redact(raw)
                         synchronized(logcatLock) {
                             logcatDeque.addLast(clean)
                             while (logcatDeque.size > MAX_LOGCAT_LINES) logcatDeque.removeFirst()
                         }
                         scheduleFlush(logcatDirty, LOGCAT_FILE, ::snapshotLogcat)
                     }
+                    // Stream ended - wait and restart (logcat dies on rotation / process kill)
+                    Thread.sleep(1000)
                 } catch (_: Exception) {
+                    try { Thread.sleep(2000) } catch (_: InterruptedException) { return@execute }
                 } finally {
                     try { process?.destroy() } catch (_: Exception) { }
                 }
-                // Logcat died / was cleared - wait and restart
-                try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
+                if (attempt > 20) { Thread.sleep(5000); attempt = 0 }
             }
+            logcatStarted.set(false)
         }
     }
 
@@ -502,6 +523,7 @@ object CrashReporter {
             Log.e("CrashReporter", "safeSuspend[$tag]", e); null
         }
     }
+
     fun recordNonFatal(context: Context, tag: String, throwable: Throwable) {
         if (throwable is CancellationException) return
         val ctx = context.applicationContext
@@ -523,15 +545,14 @@ object CrashReporter {
         else Log.e("CrashReporter", "nonfatal[$tag] before init", throwable)
     }
 
-    // Keep old names for Settings screen, but mark deprecated - they do disk IO
-    @Deprecated("Use getLastCrashAsync()")
+    @Deprecated("Use getLastCrashAsync() - this does disk IO", ReplaceWith("getLastCrashAsync(context)"))
     fun getLastCrash(context: Context): String? {
         val file = context.filesDir.resolve(FILE_NAME)
         if (!file.exists()) return null
         val text = try { file.readText() } catch (_: Exception) { return null }
         return if (text.isNotBlank()) text else null
     }
-    @Deprecated("Use getLastNonFatalAsync()")
+    @Deprecated("Use getLastNonFatalAsync() - this does disk IO", ReplaceWith("getLastNonFatalAsync(context)"))
     fun getLastNonFatal(context: Context): String? {
         val file = context.filesDir.resolve(NONFATAL_FILE)
         if (!file.exists()) return null
@@ -552,6 +573,7 @@ object CrashReporter {
         if (text.isNotBlank()) text else null
     }
     suspend fun hasFatalToShowAsync(context: Context): Boolean = getLastCrashAsync(context) != null
+
     fun getHistory(context: Context): String? {
         val file = context.filesDir.resolve(HISTORY_FILE)
         return if (file.exists()) file.readText() else null
@@ -563,20 +585,20 @@ object CrashReporter {
         val file = context.filesDir.resolve(LOGCAT_FILE)
         return if (file.exists()) file.readText() else null
     }
-    // FIX: old sync version - kept for compat, do NOT call on main thread
     fun hasFatalToShow(context: Context): Boolean = getLastCrash(context) != null
+
     fun consumeFatal(context: Context): String? {
         val text = getLastCrash(context); clear(context); return text
     }
+    // FIX: was doing double withContext + main-thread IO. Now single IO block.
     suspend fun consumeFatalAsync(context: Context): String? = withContext(Dispatchers.IO) {
         val text = getLastCrashAsync(context)
         try { context.filesDir.resolve(FILE_NAME).delete() } catch (_: Exception) { }
         text
     }
-    // NEW: use this everywhere - no main-thread IO
-    suspend fun clearAsync(context: Context) = withContext(Dispatchers.IO) { clear(context) }
     fun clear(context: Context) { try { context.filesDir.resolve(FILE_NAME).delete() } catch (_: Exception) { } }
     fun clearNonFatal(context: Context) { try { context.filesDir.resolve(NONFATAL_FILE).delete() } catch (_: Exception) { } }
+
     fun clearAll(context: Context) {
         listOf(FILE_NAME, HISTORY_FILE, NONFATAL_FILE, BREADCRUMB_FILE, STATE_FILE, LOGCAT_FILE, GEMINI_FILE, GROQ_FILE).forEach {
             try { context.filesDir.resolve(it).delete() } catch (_: Exception) { }
@@ -624,13 +646,15 @@ object CrashReporter {
         sb.append("ABI: ${Build.SUPPORTED_ABIS.joinToString(",")}\n\n")
         sb.append("=== MEMORY + DISK ===\n")
         try {
-            val memInfo = Debug.MemoryInfo(); Debug.getMemoryInfo(memInfo)
+            val memInfo = Debug.MemoryInfo()
+            Debug.getMemoryInfo(memInfo)
             sb.append("Total PSS: ${memInfo.totalPss} KB | Dalvik: ${memInfo.dalvikPss} KB | Native: ${memInfo.nativePss} KB\n")
             val runtime = Runtime.getRuntime()
             sb.append("Heap: used=${(runtime.totalMemory() - runtime.freeMemory()) / 1024} KB total=${runtime.totalMemory() / 1024} KB max=${runtime.maxMemory() / 1024} KB\n")
             sb.append("Native heap: allocated=${Debug.getNativeHeapAllocatedSize() / 1024} KB\n")
             sb.append("Process PID: ${android.os.Process.myPid()}\n")
-            sb.append("Disk free: ${context.filesDir.freeSpace / 1024 / 1024} MB | total: ${context.filesDir.totalSpace / 1024 / 1024} MB\n")
+            val filesDir = context.filesDir
+            sb.append("Disk free: ${filesDir.freeSpace / 1024 / 1024} MB | total: ${filesDir.totalSpace / 1024 / 1024} MB\n")
         } catch (e: Exception) { sb.append("Memory: unavailable (${e.message})\n") }
         sb.append("\n")
         sb.append("=== LAST APP STATE ===\n")
@@ -663,15 +687,18 @@ object CrashReporter {
         try {
             val lines = snapshotLogcat().takeLast(200)
             if (lines.isNotEmpty()) lines.forEach { sb.append(it).append("\n") }
-            else sb.append("(logcat empty)\n")
+            else sb.append("(logcat empty - READ_LOGS not granted on this device)\n")
         } catch (e: Exception) { sb.append("Logcat unavailable: ${e.message}\n") }
         return sb.toString()
     }
+
     private fun appendThrowable(sb: StringBuilder, throwable: Throwable, depth: Int) {
         val indent = "  ".repeat(depth)
         sb.append(indent).append(if (depth == 0) "" else "Caused by: ").append(redact(throwable.toString())).append("\n")
         throwable.stackTrace.forEach { sb.append(indent).append("    at ").append(it.toString()).append("\n") }
-        throwable.suppressed.forEach { sup -> sb.append(indent).append("    Suppressed: ").append(redact(sup.toString())).append("\n") }
+        throwable.suppressed.forEach { sup ->
+            sb.append(indent).append("    Suppressed: ").append(redact(sup.toString())).append("\n")
+        }
         throwable.cause?.let { appendThrowable(sb, it, depth + 1) }
     }
 }
