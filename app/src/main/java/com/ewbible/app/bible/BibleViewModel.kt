@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.util.BookCatalog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,14 +37,12 @@ class BibleViewModel(
     }
 
     fun loadChapter(bookId: Int, chapter: Int) {
+        if (!BookCatalog.isValid(bookId, chapter)) return
         collectJob?.cancel()
         collectJob = viewModelScope.launch {
-            // Book name + total chapters from books table via DAO
-            val book = dao.getBookById(bookId)
-            val bookName = book?.name ?: _state.value.bookName
-            // BookEntity has chapter count - adjust field name if yours is different:
-            // if yours is `book.chapters`, `book.chapterCount`, or `book.totalChapters`
-            val totalChapters = book?.chapters ?: _state.value.totalChapters
+            // Name + total chapters from BookCatalog - books table has no chapter count
+            val bookName = BookCatalog.name(bookId)
+            val totalChapters = BookCatalog.chapters(bookId)
 
             dao.getVerses(bookId, chapter).collectLatest { rows ->
                 if (rows.isEmpty()) return@collectLatest
@@ -71,9 +70,8 @@ class BibleViewModel(
         if (s.chapter < s.totalChapters) {
             loadChapter(s.bookId, s.chapter + 1)
         } else {
-            // Next book, chapter 1
             val nextBookId = s.bookId + 1
-            if (nextBookId <= 66) {
+            if (nextBookId <= BookCatalog.totalBooks()) {
                 loadChapter(nextBookId, 1)
             }
         }
@@ -84,14 +82,10 @@ class BibleViewModel(
         if (s.chapter > 1) {
             loadChapter(s.bookId, s.chapter - 1)
         } else {
-            // Previous book, last chapter
             val prevBookId = s.bookId - 1
             if (prevBookId >= 1) {
-                viewModelScope.launch {
-                    val prevBook = dao.getBookById(prevBookId)
-                    val lastChapter = prevBook?.chapters ?: 1
-                    loadChapter(prevBookId, lastChapter)
-                }
+                val lastChapter = BookCatalog.chapters(prevBookId)
+                loadChapter(prevBookId, lastChapter)
             }
         }
     }
