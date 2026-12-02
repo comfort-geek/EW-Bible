@@ -1,4 +1,4 @@
-package com.ewbible.app
+package com.ewbible.app.logcat
 
 import android.app.Activity
 import android.app.Application
