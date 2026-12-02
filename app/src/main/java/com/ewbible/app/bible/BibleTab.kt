@@ -11,11 +11,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.util.BookCatalog
@@ -121,87 +123,110 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(state.bookId, state.chapter) {
-                    var totalDrag = 0f
-                    var startX = -1f
-                    val edgeWidthPx = with(density) { 48.dp.toPx() }
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            startX = offset.x
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
-                        onDragEnd = {
-                            val width = size.width.toFloat()
-                            val isLeftEdge = startX < edgeWidthPx
-                            val isRightEdge = startX > width - edgeWidthPx
-                            if (isLeftEdge && totalDrag > 150f) viewModel.previousChapter()
-                            else if (isRightEdge && totalDrag < -150f) viewModel.nextChapter()
-                        }
-                    )
+        // FIX: SHOW LOADING / ERROR / RETRY - was blank before
+        if (state.isLoading && state.verses.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text("Loading ${state.bookName} ${state.chapter}...", fontSize = 15.sp)
                 }
-                .padding(horizontal = 16.dp)
-        ) {
-            // TOP CARD - SUMMARY / WHAT HAPPENED / APPLICATION - ONCE ONLY
-            item {
-                if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            }
+        } else if (state.error != null && state.verses.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Couldn't load verses", fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.error!!, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter, state.targetVerse) }) {
+                        Text("Retry")
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(state.bookId, state.chapter) {
+                        var totalDrag = 0f
+                        var startX = -1f
+                        val edgeWidthPx = with(density) { 48.dp.toPx() }
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                startX = offset.x
+                                totalDrag = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                            onDragEnd = {
+                                val width = size.width.toFloat()
+                                val isLeftEdge = startX < edgeWidthPx
+                                val isRightEdge = startX > width - edgeWidthPx
+                                if (isLeftEdge && totalDrag > 150f) viewModel.previousChapter()
+                                else if (isRightEdge && totalDrag < -150f) viewModel.nextChapter()
+                            }
                         )
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            if (state.summary.isNotBlank()) {
-                                Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(4.dp))
-                                Text(state.summary, fontSize = 15.sp)
-                                Spacer(Modifier.height(12.dp))
-                            }
-                            if (state.whatHappened.isNotBlank()) {
-                                Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(4.dp))
-                                Text(state.whatHappened, fontSize = 15.sp)
-                                Spacer(Modifier.height(12.dp))
-                            }
-                            if (state.application.isNotBlank()) {
-                                Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(4.dp))
-                                Text(state.application, fontSize = 15.sp)
+                    }
+                    .padding(horizontal = 16.dp)
+            ) {
+                // TOP CARD - SUMMARY / WHAT HAPPENED / APPLICATION - ONCE ONLY
+                item {
+                    if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                if (state.summary.isNotBlank()) {
+                                    Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(state.summary, fontSize = 15.sp)
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                                if (state.whatHappened.isNotBlank()) {
+                                    Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(state.whatHappened, fontSize = 15.sp)
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                                if (state.application.isNotBlank()) {
+                                    Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(state.application, fontSize = 15.sp)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // PURE NKJV VERSES - NOTHING ELSE
-            items(state.verses, key = { it.verse }) { verse ->
-                val highlightColor = highlights[verse.verse]
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(highlightColor ?: Color.Transparent)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                selectedVerse = verse.verse
-                                noteText = ""
-                                showHighlightNotes = true
-                            }
-                        )
-                        .padding(bottom = 10.dp)
-                ) {
-                    Text(text = "${verse.verse}  ", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(text = verse.text, fontSize = 15.sp)
+                // PURE NKJV VERSES - NOTHING ELSE
+                items(state.verses, key = { it.verse }) { verse ->
+                    val highlightColor = highlights[verse.verse]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(highlightColor ?: Color.Transparent)
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    selectedVerse = verse.verse
+                                    noteText = ""
+                                    showHighlightNotes = true
+                                }
+                            )
+                            .padding(bottom = 10.dp)
+                    ) {
+                        Text(text = "${verse.verse}  ", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(text = verse.text, fontSize = 15.sp)
+                    }
                 }
+                item { Spacer(Modifier.height(32.dp)) }
             }
-            item { Spacer(Modifier.height(32.dp)) }
         }
     }
 
