@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BibleTab(viewModel: BibleViewModel) {
     val state by viewModel.state.collectAsState()
