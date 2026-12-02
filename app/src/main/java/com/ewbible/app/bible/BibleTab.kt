@@ -39,10 +39,19 @@ fun BibleTab(viewModel: BibleViewModel) {
     var noteText by remember { mutableStateOf("") }
     var highlights by remember { mutableStateOf<Map<Int, Color>>(emptyMap()) }
 
-    LaunchedEffect(state.bookId, state.chapter) {
-        listState.scrollToItem(0)
+    // Scroll: normal = top (Card), Search = jump to verse
+    // Item 0 = Card, Item 1 = Verse 1, Item 2 = Verse 2...
+    LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         selectedVerse = null
         showHighlightNotes = false
+        if (state.targetVerse != null) {
+            val index = state.targetVerse!! // 0=Card, so verse N = index N
+            if (index < state.verses.size + 1) {
+                listState.scrollToItem(index)
+            }
+        } else {
+            listState.scrollToItem(0)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -137,27 +146,41 @@ fun BibleTab(viewModel: BibleViewModel) {
                 }
                 .padding(horizontal = 16.dp)
         ) {
+            // TOP CARD - SUMMARY / WHAT HAPPENED / APPLICATION - ONCE ONLY
             item {
-                if (state.summary.isNotBlank()) {
-                    Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(state.summary, fontSize = 15.sp)
-                    Spacer(Modifier.height(16.dp))
-                }
-                if (state.whatHappened.isNotBlank()) {
-                    Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(state.whatHappened, fontSize = 15.sp)
-                    Spacer(Modifier.height(16.dp))
-                }
-                if (state.application.isNotBlank()) {
-                    Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(state.application, fontSize = 15.sp)
-                    Spacer(Modifier.height(24.dp))
+                if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            if (state.summary.isNotBlank()) {
+                                Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(state.summary, fontSize = 15.sp)
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            if (state.whatHappened.isNotBlank()) {
+                                Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(state.whatHappened, fontSize = 15.sp)
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            if (state.application.isNotBlank()) {
+                                Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(state.application, fontSize = 15.sp)
+                            }
+                        }
+                    }
                 }
             }
 
+            // PURE NKJV VERSES - NOTHING ELSE
             items(state.verses, key = { it.verse }) { verse ->
                 val highlightColor = highlights[verse.verse]
                 Row(
