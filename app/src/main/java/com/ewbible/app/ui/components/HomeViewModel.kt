@@ -45,6 +45,7 @@ class HomeViewModel(
     }
 
     fun openVerse(verse: BibleEntity) {
-        // Waiting for BibleEntity + BookCatalog, no guess
+        // BibleEntity has bookId directly, no name lookup
+        openChapter(verse.bookId, verse.chapter)
     }
 }
