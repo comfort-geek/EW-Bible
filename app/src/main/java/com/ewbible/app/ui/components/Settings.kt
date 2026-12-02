@@ -47,7 +47,7 @@ import com.ewbible.app.data.readingplan.PlanProgress
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
 import com.ewbible.app.data.util.NetworkMonitor
-import com.ewbible.app.data.util.SyncManager
+import com.ewbible.app.data.sync.SyncManager // ✅ FIXED: was data.util.SyncManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -204,7 +204,7 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // ASK AI - JUST A CARD BELOW SYNC, CLICKABLE, NO AI LOGIC YET
+                // ASK AI - WIRED: tap -> onAskAiClick() -> HomeScreen showAiChat = true -> AiChatScreen
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
                     colors = CardDefaults.cardColors(
