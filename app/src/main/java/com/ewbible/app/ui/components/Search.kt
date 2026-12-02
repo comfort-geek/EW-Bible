@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.util.BookCatalog
+import com.ewbible.app.logcat.CrashReporter
 
 enum class SearchFilter(val label: String) {
     ALL("All"),
@@ -61,13 +62,20 @@ fun SearchTab(
     val results = remember(query, allVerses, allowedIds) {
         if (query.isBlank()) emptyList()
         else {
-            val q = query.trim().lowercase()
-            allVerses.filter { it.bookId in allowedIds }.filter {
-                val bookName = BookCatalog.name(it.bookId)
-                it.text.lowercase().contains(q) ||
-                bookName.lowercase().contains(q) ||
-                "$bookName ${it.chapter}:${it.verse}".lowercase().contains(q)
-            }.take(100)
+            // FIX: search crash was silent / blank screen before - now logged
+            try {
+                val q = query.trim().lowercase()
+                allVerses.filter { it.bookId in allowedIds }.filter {
+                    val bookName = BookCatalog.name(it.bookId)
+                    it.text.lowercase().contains(q) ||
+                    bookName.lowercase().contains(q) ||
+                    "$bookName ${it.chapter}:${it.verse}".lowercase().contains(q)
+                }.take(100)
+            } catch (e: Exception) {
+                CrashReporter.bibleLog("SEARCH FAILED query='$query' filter=$filter: ${e.message}")
+                CrashReporter.recordNonFatal("SearchTab", e)
+                emptyList()
+            }
         }
     }
 
@@ -84,10 +92,14 @@ fun SearchTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
         ) {
-            SearchFilter.values().forEach { f ->
+            // FIX: values() deprecated -> entries
+            SearchFilter.entries.forEach { f ->
                 FilterChip(
                     selected = filter == f,
-                    onClick = { filter = f },
+                    onClick = {
+                        filter = f
+                        CrashReporter.breadcrumb("SEARCH: filter=$f query='$query'")
+                    },
                     label = { Text(f.label) }
                 )
             }
@@ -104,7 +116,10 @@ fun SearchTab(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onResultClick(verse) }
+                            .clickable {
+                                CrashReporter.breadcrumb("SEARCH: clicked $bookName ${verse.chapter}:${verse.verse}")
+                                onResultClick(verse)
+                            }
                             .padding(vertical = 10.dp)
                     ) {
                         Text("$bookName ${verse.chapter}:${verse.verse}")
