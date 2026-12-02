@@ -1,0 +1,76 @@
+package com.ewbible.app.ui.components
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import com.ewbible.app.bible.BibleTab
+import com.ewbible.app.bible.BibleViewModel
+import com.ewbible.app.openew.OpenEWTab
+import com.ewbible.app.openew.OpenEWViewModel
+
+@Composable
+fun HomeScreen(
+    homeViewModel: HomeViewModel,
+    bibleViewModel: BibleViewModel,
+    openEWViewModel: OpenEWViewModel,
+    onAskAiClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val state by homeViewModel.state.collectAsState()
+
+    Scaffold(
+        modifier = modifier,
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.BIBLE,
+                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) },
+                    icon = { Text("📖") },
+                    label = { Text("Bible") }
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.OPEN_EW,
+                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) },
+                    icon = { Text("💬") },
+                    label = { Text("Open EW") }
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.SEARCH,
+                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) },
+                    icon = { Text("🔍") },
+                    label = { Text("Search") }
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.SETTINGS,
+                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) },
+                    icon = { Text("⚙️") },
+                    label = { Text("Settings") }
+                )
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding)) {
+            when (state.selectedTab) {
+                HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
+                HomeTab.OPEN_EW -> OpenEWTab(viewModel = openEWViewModel)
+                HomeTab.SEARCH -> SearchTab(
+                    allVerses = state.allVerses,
+                    onResultClick = { homeViewModel.openVerse(it) }
+                )
+                HomeTab.SETTINGS -> SettingsScreen(
+                    onOpenChapter = { bookId, chapter ->
+                        homeViewModel.openChapter(bookId, chapter)
+                    },
+                    onAskAiClick = onAskAiClick
+                )
+            }
+        }
+    }
+}
