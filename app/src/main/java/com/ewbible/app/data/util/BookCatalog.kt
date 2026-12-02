@@ -102,4 +102,25 @@ object BookCatalog {
     fun newTestament(): List<BookInfo> = books.filter { it.testament == "NT" }
 
     fun totalBooks(): Int = 66
+
+    // ✅ ADDED: used by AppPreferences.saveReadingPosition() / getLastReading()
+    // "Genesis" -> 1, "genesis" -> 1, "1 Samuel" -> 9, "Psalm" -> 19
+    fun id(name: String): Int {
+        val normalized = name.trim().lowercase()
+            .replace("_", " ")
+            .replace("-", " ")
+            .replace("  ", " ")
+        // Exact name or key match first
+        books.firstOrNull { it.name.lowercase() == normalized || it.key == normalized }
+            ?.let { return it.id }
+        // "Psalm" -> "Psalms", "Song of Songs" -> "Song of Solomon"
+        if (normalized == "psalm") return 19
+        if (normalized == "song of songs" || normalized == "song of solomon" || normalized == "canticles") return 22
+        if (normalized == "revelations") return 66
+        if (normalized == "judges") return 7
+        // Prefix match as fallback, e.g. "gen" -> Genesis
+        books.firstOrNull { it.name.lowercase().startsWith(normalized) }
+            ?.let { return it.id }
+        throw IllegalArgumentException("Unknown book name: $name")
+    }
 }
