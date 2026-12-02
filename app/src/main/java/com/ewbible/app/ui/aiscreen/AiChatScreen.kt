@@ -12,8 +12,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,16 +21,20 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,6 +170,7 @@ private fun LinkText(
 ) {
     val uriHandler = LocalUriHandler.current
     val cleanText = remember(text, isUser) { if (isUser) text else cleanMarkdownForDisplay(text) }
+    val linkStyle = SpanStyle(color = Color(0xFF1A73E8), textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Bold)
     val annotated = remember(cleanText, color) {
         buildAnnotatedString {
             var lastIndex = 0
@@ -190,20 +195,32 @@ private fun LinkText(
                         withStyle(SpanStyle(fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)) { append(italicUnder) }
                     }
                     linkTitle != null && linkUrl != null -> {
-                        val start = length
-                        append(linkTitle)
-                        addStyle(style = SpanStyle(color = Color(0xFF1A73E8), textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Bold), start = start, end = length)
-                        addStringAnnotation("URL", linkUrl, start, length)
+                        withLink(
+                            LinkAnnotation.Url(
+                                url = linkUrl,
+                                styles = TextLinkStyles(style = linkStyle)
+                            ) { url ->
+                                try { uriHandler.openUri(url.url) } catch (e: Exception) {
+                                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                }
+                            }
+                        ) { append(linkTitle) }
                     }
                     rawUrl != null -> {
                         var url: String = rawUrl
                         while (url.endsWith(".") || url.endsWith(",") || url.endsWith(")") || url.endsWith("]")) {
                             url = url.dropLast(1)
                         }
-                        val start = length
-                        append(url)
-                        addStyle(style = SpanStyle(color = Color(0xFF1A73E8), textDecoration = TextDecoration.Underline), start = start, end = length)
-                        addStringAnnotation("URL", url, start, length)
+                        withLink(
+                            LinkAnnotation.Url(
+                                url = url,
+                                styles = TextLinkStyles(style = linkStyle.copy(fontWeight = FontWeight.Normal))
+                            ) { link ->
+                                try { uriHandler.openUri(link.url) } catch (e: Exception) {
+                                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                }
+                            }
+                        ) { append(url) }
                     }
                 }
                 lastIndex = match.range.last + 1
@@ -211,17 +228,10 @@ private fun LinkText(
             if (lastIndex < cleanText.length) append(cleanText.substring(lastIndex))
         }
     }
-    ClickableText(
+    Text(
         text = annotated,
         style = LocalTextStyle.current.copy(color = color, fontSize = 15.sp, lineHeight = 22.sp),
-        modifier = modifier,
-        onClick = { offset ->
-            annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
-                try { uriHandler.openUri(it.item) } catch (e: Exception) {
-                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
-                }
-            }
-        }
+        modifier = modifier
     )
 }
 
@@ -235,7 +245,8 @@ private fun MessageBubble(
     showSources: Boolean = false,
     provider: String = "",
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val textForDisplay = remember(text, isUser, showSources) {
@@ -280,8 +291,10 @@ private fun MessageBubble(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(cleanTextForCopy))
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(AnnotatedString(cleanTextForCopy)))
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -479,8 +492,6 @@ fun AiChatScreen(
             }
         }
     ) { innerPadding ->
-        // FIX: Input was tall + floating, eating chat space.
-        // Now: messages take ALL space (weight 1f), input is small + pinned to keyboard.
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
             LazyColumn(
                 state = listState,
@@ -514,7 +525,6 @@ fun AiChatScreen(
                 }
             }
 
-            // --- SMALL IMAGE BAR ---
             if (selectedImage != null) {
                 Row(modifier = Modifier.fillMaxWidth().background(background).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Image attached ✓", color = gold, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -522,14 +532,13 @@ fun AiChatScreen(
                 }
             }
 
-            // --- SMALL INPUT BAR - PINNED TO KEYBOARD ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(background)
-                    .imePadding() // FIX: moves up exactly with Android keyboard, no gap, no float
-                    .navigationBarsPadding() // FIX: no overlap with gesture bar when keyboard closed
-                    .padding(horizontal = 6.dp, vertical = 4.dp), // FIX: was 8dp - now compact
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Image, null, tint = gold, modifier = Modifier.size(20.dp)) }
@@ -537,8 +546,8 @@ fun AiChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1, fontSize = 14.sp) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp), // FIX: small - 44dp, grows max 3 lines
-                    maxLines = 3, // FIX: was 4 - now smaller
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp),
+                    maxLines = 3,
                     singleLine = false,
                     enabled = true,
                     textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
@@ -561,7 +570,7 @@ fun AiChatScreen(
                     },
                     enabled = input.isNotBlank(),
                     modifier = Modifier.size(36.dp)
-                ) { Icon(Icons.Default.Send, null, tint = if (input.isNotBlank()) gold else gray, modifier = Modifier.size(20.dp)) }
+                ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = if (input.isNotBlank()) gold else gray, modifier = Modifier.size(20.dp)) }
             }
         }
     }
