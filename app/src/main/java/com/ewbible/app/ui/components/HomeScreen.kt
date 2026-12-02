@@ -19,8 +19,10 @@ import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
-import com.ewbible.app.ui.aiscreen.AiChatScreen // ✅ FIXED: was ui.screens
+import com.ewbible.app.ui.aiscreen.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
+import com.ewbible.app.ui.viewmodel.HomeTab
+import com.ewbible.app.ui.viewmodel.HomeViewModel
 
 @Composable
 fun HomeScreen(
@@ -37,12 +39,12 @@ fun HomeScreen(
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
-            currentRef = "", // ✅ Settings has no passage, so "" = new chat / history. Bible tab passes real ref elsewhere
+            currentRef = "",
             background = MaterialTheme.colorScheme.background,
             textColor = MaterialTheme.colorScheme.onBackground,
             gold = Color(0xFFC9A227),
             panel = MaterialTheme.colorScheme.surfaceVariant,
-            onClose = { showAiChat = false } // ✅ FIXED: was onBack
+            onClose = { showAiChat = false }
         )
         return
     }
