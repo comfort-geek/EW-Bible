@@ -1,9 +1,13 @@
 package com.ewbible.app.bible
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.HighlightEntity
+import com.ewbible.app.data.entity.NoteEntity
 import com.ewbible.app.data.util.BookCatalog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +35,11 @@ class BibleViewModel(
     private val _state = MutableStateFlow(BibleChapterState())
     val state: StateFlow<BibleChapterState> = _state
 
+    private val _highlights = MutableStateFlow<Map<Int, Color>>(emptyMap())
+    val highlights: StateFlow<Map<Int, Color>> = _highlights
+
     private var collectJob: Job? = null
+    private var highlightJob: Job? = null
 
     init {
         loadChapter(1, 1)
@@ -40,17 +48,20 @@ class BibleViewModel(
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
         if (!BookCatalog.isValid(bookId, chapter)) return
         collectJob?.cancel()
+        highlightJob?.cancel()
+
+        highlightJob = viewModelScope.launch {
+            dao.getHighlightsForChapter(bookId, chapter).collectLatest { rows ->
+                _highlights.value = rows.associate { it.verse to Color(it.color) }
+            }
+        }
+
         collectJob = viewModelScope.launch {
-            // Name + total chapters from BookCatalog - books table has no chapter count
             val bookName = BookCatalog.name(bookId)
             val totalChapters = BookCatalog.chapters(bookId)
-
             dao.getVerses(bookId, chapter).collectLatest { rows ->
                 if (rows.isEmpty()) return@collectLatest
-
-                // Summary lives ONLY on verse 1
                 val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
-
                 _state.value = BibleChapterState(
                     bookId = bookId,
                     bookName = bookName,
@@ -64,6 +75,36 @@ class BibleViewModel(
                     isLoading = false
                 )
             }
+        }
+    }
+
+    fun saveHighlight(verse: Int, color: Color) {
+        val s = _state.value
+        viewModelScope.launch {
+            dao.upsertHighlight(HighlightEntity(s.bookId, s.chapter, verse, color.toArgb()))
+        }
+    }
+
+    fun removeHighlight(verse: Int) {
+        val s = _state.value
+        viewModelScope.launch {
+            dao.deleteHighlight(s.bookId, s.chapter, verse)
+        }
+    }
+
+    fun saveNote(verse: Int, text: String) {
+        if (text.isBlank()) return
+        val s = _state.value
+        viewModelScope.launch {
+            dao.upsertNote(
+                NoteEntity(
+                    bookId = s.bookId,
+                    chapter = s.chapter,
+                    verse = verse,
+                    noteText = text,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
         }
     }
 
