@@ -7,15 +7,19 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,56 +107,79 @@ fun OpenEWTab(viewModel: OpenEWViewModel) {
             }
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(state.bookId, state.chapter) {
-                    var totalDrag = 0f
-                    var startX = -1f
-                    val edgeWidthPx = with(density) { 48.dp.toPx() }
-
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            startX = offset.x
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                        },
-                        onDragEnd = {
-                            val width = size.width.toFloat()
-                            val isLeftEdge = startX < edgeWidthPx
-                            val isRightEdge = startX > width - edgeWidthPx
-
-                            if (isLeftEdge && totalDrag > 150f) {
-                                viewModel.previousChapter()
-                            } else if (isRightEdge && totalDrag < -150f) {
-                                viewModel.nextChapter()
-                            }
-                        }
-                    )
+        // FIX: SHOW LOADING / ERROR / RETRY - was blank / "No commentary" before
+        if (state.isLoading && state.html.isBlank()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text("Loading ${state.bookName} ${state.chapter}...", fontSize = 15.sp)
                 }
-                .padding(horizontal = 16.dp)
-        ) {
-            item {
-                if (state.html.isNotBlank()) {
-                    AndroidView(
-                        factory = { ctx ->
-                            TextView(ctx).apply {
-                                textSize = 15f
-                                setLineSpacing(0f, 1.35f)
-                            }
-                        },
-                        update = { tv ->
-                            tv.text = Html.fromHtml(state.html, Html.FROM_HTML_MODE_COMPACT)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else if (!state.isLoading) {
-                    Text("No commentary for this chapter.", fontSize = 15.sp)
+            }
+        } else if (state.error != null && state.html.isBlank()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Couldn't load commentary", fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.error!!, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter) }) {
+                        Text("Retry")
+                    }
                 }
-                Spacer(Modifier.height(32.dp))
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(state.bookId, state.chapter) {
+                        var totalDrag = 0f
+                        var startX = -1f
+                        val edgeWidthPx = with(density) { 48.dp.toPx() }
+
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                startX = offset.x
+                                totalDrag = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                totalDrag += dragAmount
+                            },
+                            onDragEnd = {
+                                val width = size.width.toFloat()
+                                val isLeftEdge = startX < edgeWidthPx
+                                val isRightEdge = startX > width - edgeWidthPx
+
+                                if (isLeftEdge && totalDrag > 150f) {
+                                    viewModel.previousChapter()
+                                } else if (isRightEdge && totalDrag < -150f) {
+                                    viewModel.nextChapter()
+                                }
+                            }
+                        )
+                    }
+                    .padding(horizontal = 16.dp)
+            ) {
+                item {
+                    if (state.html.isNotBlank()) {
+                        AndroidView(
+                            factory = { ctx ->
+                                TextView(ctx).apply {
+                                    textSize = 15f
+                                    setLineSpacing(0f, 1.35f)
+                                }
+                            },
+                            update = { tv ->
+                                tv.text = Html.fromHtml(state.html, Html.FROM_HTML_MODE_COMPACT)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else if (!state.isLoading) {
+                        Text("No commentary for this chapter.", fontSize = 15.sp)
+                    }
+                    Spacer(Modifier.height(32.dp))
+                }
             }
         }
     }
