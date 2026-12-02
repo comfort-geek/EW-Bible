@@ -37,6 +37,9 @@ import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.database.AppDatabase
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.sync.SyncManager
+import com.ewbible.app.logcat.AppLogger
+import com.ewbible.app.logcat.CrashReporter
+import com.ewbible.app.logcat.CrashReportDialog
 import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.components.HomeScreen
 import com.ewbible.app.ui.theme.EWBibleTheme
