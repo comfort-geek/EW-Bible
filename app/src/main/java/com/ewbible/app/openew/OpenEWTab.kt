@@ -48,13 +48,12 @@ import com.ewbible.app.data.util.BookInfo
 
 private val VerseGold = android.graphics.Color.parseColor("#C9A227")
 
+// Single source of truth: BookCatalog only, no duplicate abbrev list here
 private val VERSE_REGEX: Regex by lazy {
-    val names = BookCatalog.books.map { it.name }
-        .distinct()
+    val names = BookCatalog.allNamesForRegex()
         .sortedByDescending { it.length }
         .joinToString("|") { Regex.escape(it) }
-    val abbrev = "Gen|Exod|Ex|Lev|Num|Deut|Josh|Judg|Ruth|1 Sam|2 Sam|1 Kings|2 Kings|1 Chr|2 Chr|Ezra|Neh|Esth|Job|Ps|Prov|Eccl|Song|Isa|Jer|Lam|Ezek|Dan|Hos|Joel|Amos|Obad|Jonah|Mic|Nah|Hab|Zeph|Hag|Zech|Mal|Matt|Mark|Luke|John|Acts|Rom|1 Cor|2 Cor|Gal|Eph|Phil|Col|1 Thess|2 Thess|1 Tim|2 Tim|Titus|Philem|Heb|James|1 Pet|2 Pet|1 John|2 John|3 John|Jude|Rev"
-    Regex("\\b(?:$names|$abbrev)\\s+\\d+:\\d+(?:-\\d+)?\\b")
+    Regex("\\b(?:$names)\\s+\\d+:\\d+(?:-\\d+)?\\b")
 }
 
 @Composable
