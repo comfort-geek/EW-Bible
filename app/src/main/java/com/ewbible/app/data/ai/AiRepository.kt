@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.ewbible.app.logcat.CrashReporter
-import com.ewbible.entity.MessageEntity
+import com.ewbible.app.data.entity.MessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
