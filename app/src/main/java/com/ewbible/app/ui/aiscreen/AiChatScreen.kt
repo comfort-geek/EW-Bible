@@ -44,8 +44,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// FIX: Regex was created on EVERY call / EVERY recomposition in clean* + LinkText.
-// Hoist to constants - compiled once.
 private val SOURCE_NUM_REGEX = Regex("(?m)^Source\\s*\\d+\\s*[-:.]\\s*")
 private val SOURCE_NUM2_REGEX = Regex("(?m)^\\d+\\.\\s*Source\\s*[-:.]\\s*")
 private val NUM_BEFORE_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)")
@@ -195,32 +193,36 @@ private fun LinkText(
                         withStyle(SpanStyle(fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)) { append(italicUnder) }
                     }
                     linkTitle != null && linkUrl != null -> {
+                        val finalUrl = linkUrl
                         withLink(
                             LinkAnnotation.Url(
-                                url = linkUrl,
-                                styles = TextLinkStyles(style = linkStyle)
-                            ) { url ->
-                                try { uriHandler.openUri(url.url) } catch (e: Exception) {
-                                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                url = finalUrl,
+                                styles = TextLinkStyles(style = linkStyle),
+                                linkInteractionListener = {
+                                    try { uriHandler.openUri(finalUrl) } catch (e: Exception) {
+                                        CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                    }
                                 }
-                            }
+                            )
                         ) { append(linkTitle) }
                     }
                     rawUrl != null -> {
-                        var url: String = rawUrl
-                        while (url.endsWith(".") || url.endsWith(",") || url.endsWith(")") || url.endsWith("]")) {
-                            url = url.dropLast(1)
+                        var cleaned: String = rawUrl
+                        while (cleaned.endsWith(".") || cleaned.endsWith(",") || cleaned.endsWith(")") || cleaned.endsWith("]")) {
+                            cleaned = cleaned.dropLast(1)
                         }
+                        val finalUrl = cleaned
                         withLink(
                             LinkAnnotation.Url(
-                                url = url,
-                                styles = TextLinkStyles(style = linkStyle.copy(fontWeight = FontWeight.Normal))
-                            ) { link ->
-                                try { uriHandler.openUri(link.url) } catch (e: Exception) {
-                                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                url = finalUrl,
+                                styles = TextLinkStyles(style = linkStyle.copy(fontWeight = FontWeight.Normal)),
+                                linkInteractionListener = {
+                                    try { uriHandler.openUri(finalUrl) } catch (e: Exception) {
+                                        CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                                    }
                                 }
-                            }
-                        ) { append(url) }
+                            )
+                        ) { append(finalUrl) }
                     }
                 }
                 lastIndex = match.range.last + 1
