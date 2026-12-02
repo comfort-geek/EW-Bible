@@ -2,6 +2,7 @@ package com.ewbible.app.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -13,11 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
-import com.ewbible.app.ui.screens.AiChatScreen
+import com.ewbible.app.ui.aiscreen.AiChatScreen // ✅ FIXED: was ui.screens
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 
 @Composable
@@ -35,7 +37,12 @@ fun HomeScreen(
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
-            onBack = { showAiChat = false }
+            currentRef = "", // ✅ Settings has no passage, so "" = new chat / history. Bible tab passes real ref elsewhere
+            background = MaterialTheme.colorScheme.background,
+            textColor = MaterialTheme.colorScheme.onBackground,
+            gold = Color(0xFFC9A227),
+            panel = MaterialTheme.colorScheme.surfaceVariant,
+            onClose = { showAiChat = false } // ✅ FIXED: was onBack
         )
         return
     }
