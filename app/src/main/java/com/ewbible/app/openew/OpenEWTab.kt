@@ -113,7 +113,7 @@ fun OpenEWTab(viewModel: OpenEWViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(12.dp))
-                    Text("Loading ${state.bookName} ${state.chapter}...", fontSize = 15.sp)
+                    Text("Wait..", fontSize = 15.sp)
                 }
             }
         } else if (state.error != null && state.html.isBlank()) {
