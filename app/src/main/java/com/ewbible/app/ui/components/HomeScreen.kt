@@ -9,21 +9,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
+import com.ewbible.app.ui.screens.AiChatScreen
+import com.ewbible.app.ui.viewmodel.ChatViewModel
+import com.ewbible.app.ui.viewmodel.HomeViewModel
 
 @Composable
 fun HomeScreen(
     homeViewModel: HomeViewModel,
     bibleViewModel: BibleViewModel,
     openEWViewModel: OpenEWViewModel,
+    chatViewModel: ChatViewModel,
     onAskAiClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
+    var showAiChat by remember { mutableStateOf(false) }
+
+    if (showAiChat) {
+        AiChatScreen(
+            viewModel = chatViewModel,
+            onBack = { showAiChat = false }
+        )
+        return
+    }
 
     Scaffold(
         modifier = modifier,
@@ -68,7 +84,10 @@ fun HomeScreen(
                     onOpenChapter = { bookId, chapter ->
                         homeViewModel.openChapter(bookId, chapter)
                     },
-                    onAskAiClick = onAskAiClick
+                    onAskAiClick = {
+                        showAiChat = true
+                        onAskAiClick()
+                    }
                 )
             }
         }
