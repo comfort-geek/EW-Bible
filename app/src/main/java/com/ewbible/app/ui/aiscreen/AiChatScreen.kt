@@ -1,5 +1,6 @@
 package com.ewbible.app.ui.aiscreen
 
+import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.widget.Toast
@@ -25,7 +26,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -292,7 +292,7 @@ private fun MessageBubble(
                 IconButton(
                     onClick = {
                         scope.launch {
-                            clipboard.setClipEntry(ClipEntry(AnnotatedString(cleanTextForCopy)))
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Copied", cleanTextForCopy)))
                             Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                         }
                     },
