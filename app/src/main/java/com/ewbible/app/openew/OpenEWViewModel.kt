@@ -63,37 +63,9 @@ class OpenEWViewModel(
         return ParsedVerseRef(bookId, bookName, chapter, verseFrom, verseTo)
     }
 
+    // Single source of truth: BookCatalog only, no duplicate map here
     private fun resolveBookId(bookPart: String): Int? {
-        return try {
-            BookCatalog.id(bookPart)
-        } catch (e: Exception) {
-            // Fallback for abbreviations like Matt, Jn, 1 Cor
-            val abbrevMap = mapOf(
-                "gen" to "Genesis", "exod" to "Exodus", "ex" to "Exodus",
-                "lev" to "Leviticus", "num" to "Numbers", "deut" to "Deuteronomy",
-                "josh" to "Joshua", "judg" to "Judges", "1 sam" to "1 Samuel",
-                "2 sam" to "2 Samuel", "1 kings" to "1 Kings", "2 kings" to "2 Kings",
-                "1 chr" to "1 Chronicles", "2 chr" to "2 Chronicles",
-                "neh" to "Nehemiah", "esth" to "Esther", "ps" to "Psalms",
-                "prov" to "Proverbs", "eccl" to "Ecclesiastes", "song" to "Song of Solomon",
-                "isa" to "Isaiah", "jer" to "Jeremiah", "lam" to "Lamentations",
-                "ezek" to "Ezekiel", "dan" to "Daniel", "hos" to "Hosea",
-                "joel" to "Joel", "amos" to "Amos", "obad" to "Obadiah",
-                "mic" to "Micah", "nah" to "Nahum", "hab" to "Habakkuk",
-                "zeph" to "Zephaniah", "hag" to "Haggai", "zech" to "Zechariah",
-                "mal" to "Malachi", "matt" to "Matthew", "rom" to "Romans",
-                "1 cor" to "1 Corinthians", "2 cor" to "2 Corinthians",
-                "gal" to "Galatians", "eph" to "Ephesians", "phil" to "Philippians",
-                "col" to "Colossians", "1 thess" to "1 Thessalonians",
-                "2 thess" to "2 Thessalonians", "1 tim" to "1 Timothy",
-                "2 tim" to "2 Timothy", "philem" to "Philemon", "heb" to "Hebrews",
-                "1 pet" to "1 Peter", "2 pet" to "2 Peter",
-                "1 john" to "1 John", "2 john" to "2 John", "3 john" to "3 John",
-                "rev" to "Revelation"
-            )
-            val fullName = abbrevMap[bookPart.lowercase().trim()] ?: return null
-            try { BookCatalog.id(fullName) } catch (e2: Exception) { null }
-        }
+        return BookCatalog.idOrNull(bookPart)
     }
 
     suspend fun getVerseText(ref: String): String? {
