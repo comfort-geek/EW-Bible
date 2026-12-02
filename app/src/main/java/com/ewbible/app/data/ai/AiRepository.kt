@@ -3,8 +3,8 @@ package com.ewbible.app.data.ai
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
-import com.ewbible.app.CrashReporter
-import com.ewbible.appentity.MessageEntity
+import com.ewbible.app.logcat.CrashReporter
+import com.ewbible.entity.MessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
