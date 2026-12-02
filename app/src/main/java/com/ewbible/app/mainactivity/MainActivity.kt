@@ -31,12 +31,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.ai.AiRepository
+import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.database.AppDatabase
-import com.ewbible.app.data.database.BibleDao
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.sync.SyncManager
-import com.ewbible.app.ui.screens.HomeScreen
+import com.ewbible.app.openew.OpenEWViewModel
+import com.ewbible.app.ui.components.HomeScreen
 import com.ewbible.app.ui.theme.EWBibleTheme
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModel
@@ -70,14 +72,12 @@ class MainActivity : ComponentActivity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } catch (e: Throwable) {
-            // Generic - any error here should not crash startup
             AppLogger.log("NETWORK", "isCurrentlyOnline failed: ${e.message}")
             CrashReporter.recordNonFatal("MainActivity-OnlineCheck", e)
             false
         }
     }
 
-    // Holds everything that used to block onCreate
     private data class Startup(
         val dao: BibleDao?,
         val syncManager: SyncManager?,
@@ -100,11 +100,9 @@ class MainActivity : ComponentActivity() {
         var startup by mutableStateOf<Startup?>(null)
         var startupFailed by mutableStateOf<String?>(null)
 
-        // ALL blocking work here, off main thread. UI shows Loading immediately.
         lifecycleScope.launch(CrashReporter.coroutineHandler) {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    // 1. Previous crash - generic, any crash from any screen
                     val savedCrash = try {
                         CrashReporter.getLastCrashAsync(this@MainActivity)
                     } catch (e: Throwable) {
@@ -121,7 +119,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // 2. SyncManager - generic catch, any error
                     val sync = try {
                         SyncManager().also {
                             AppLogger.log("SYNC", "SyncManager init OK")
@@ -133,12 +130,10 @@ class MainActivity : ComponentActivity() {
                         null
                     }
 
-                    // 3. DB - generic catch, any error. Don't assume DB name.
                     var startupError: String? = null
                     var dao: BibleDao? = null
                     try {
                         dao = AppDatabase.getInstance(applicationContext).bibleDao()
-                        // Generic DB diagnostic - list ALL db files, not one hardcoded name
                         val dbDir = applicationContext.getDatabasePath("x").parentFile
                         val dbList = dbDir?.listFiles()
                             ?.filter { it.name.endsWith(".db") }
@@ -155,7 +150,6 @@ class MainActivity : ComponentActivity() {
                     Startup(dao, sync, preferences, aiRepository, savedCrash, startupError)
                 }
             } catch (e: Throwable) {
-                // Generic - if startup itself throws for ANY reason, show it instead of infinite Loading
                 AppLogger.log("STARTUP", "Startup FAILED: ${e.message}")
                 CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup", e)
                 startupFailed = e.toString() + "\n" + (e.cause?.toString() ?: "")
@@ -183,7 +177,6 @@ class MainActivity : ComponentActivity() {
             EWBibleTheme(darkTheme = useDarkTheme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
-                        // Generic startup failure - show it, never infinite spinner
                         failed != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
@@ -204,15 +197,38 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         current.dao != null -> {
-                            val homeFactory = remember(current.dao) {
-                                HomeViewModelFactory(dao = current.dao!!, preferences = preferences, syncManager = current.syncManager)
+                            val dao = current.dao!!
+                            val homeFactory = remember(dao) {
+                                HomeViewModelFactory(dao = dao, preferences = preferences, syncManager = current.syncManager)
                             }
-                            val chatFactory = remember(current.dao, aiRepository) {
+                            val chatFactory = remember(dao, aiRepository) {
                                 object : ViewModelProvider.Factory {
                                     @Suppress("UNCHECKED_CAST")
                                     override fun <T : ViewModel> create(modelClass: Class<T>): T {
                                         if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
-                                            return ChatViewModel(bibleDao = current.dao!!, aiRepository = aiRepository, syncManager = current.syncManager) as T
+                                            return ChatViewModel(bibleDao = dao, aiRepository = aiRepository, syncManager = current.syncManager) as T
+                                        }
+                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+                                    }
+                                }
+                            }
+                            val bibleFactory = remember(dao) {
+                                object : ViewModelProvider.Factory {
+                                    @Suppress("UNCHECKED_CAST")
+                                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                                        if (modelClass.isAssignableFrom(BibleViewModel::class.java)) {
+                                            return BibleViewModel(dao = dao) as T
+                                        }
+                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+                                    }
+                                }
+                            }
+                            val openEWFactory = remember(dao, aiRepository) {
+                                object : ViewModelProvider.Factory {
+                                    @Suppress("UNCHECKED_CAST")
+                                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                                        if (modelClass.isAssignableFrom(OpenEWViewModel::class.java)) {
+                                            return OpenEWViewModel(dao = dao, aiRepository = aiRepository, syncManager = current.syncManager) as T
                                         }
                                         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                                     }
@@ -220,6 +236,8 @@ class MainActivity : ComponentActivity() {
                             }
                             val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
                             val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
+                            val bibleViewModel: BibleViewModel = viewModel(factory = bibleFactory)
+                            val openEWViewModel: OpenEWViewModel = viewModel(factory = openEWFactory)
 
                             DisposableEffect(homeViewModel) {
                                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -241,14 +259,18 @@ class MainActivity : ComponentActivity() {
                                 }
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
                             }
-                            HomeScreen(viewModel = homeViewModel, chatViewModel = chatViewModel)
+                            HomeScreen(
+                                homeViewModel = homeViewModel,
+                                bibleViewModel = bibleViewModel,
+                                openEWViewModel = openEWViewModel,
+                                chatViewModel = chatViewModel
+                            )
                         }
                     }
                     if (showCrashDialog) {
                         CrashReportDialog(
                             crashText = crashText,
                             onCopy = {
-                                // FIXED: Copy actually works now - generic for any crash text
                                 try {
                                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("Crash Report", crashText))
