@@ -1,5 +1,6 @@
 package com.ewbible.app.data.sync
 
+import com.ewbible.app.data.auth.GoogleAuth
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -41,7 +42,7 @@ data class CloudReadingPlan(
 
 // --- DAILY VERSE ---
 data class CloudDailyVerse(
-    val date: String = "", // "2026-11-30" - yyyy-MM-dd
+    val date: String = "",
     val bookId: Int = 1,
     val chapter: Int = 1,
     val verse: Int = 1,
@@ -61,7 +62,6 @@ data class CloudReminder(
 )
 
 // --- GENERAL AI CHAT - NOT Bible-only ---
-
 data class CloudChat(
     val chatId: String = "",
     val title: String = "",
@@ -85,6 +85,14 @@ data class CloudMessage(
     val timestamp: Long = 0
 )
 
+// --- SETTINGS ---
+data class CloudSettings(
+    val fontSize: Float = 18f,
+    val theme: String = "Light",
+    val keepScreenOn: Boolean = false,
+    val updatedAt: Long = 0
+)
+
 class SyncManager {
 
     private val auth = FirebaseAuth.getInstance()
@@ -92,13 +100,11 @@ class SyncManager {
 
     private fun userId(): String? = auth.currentUser?.uid
 
-    // FIX: helper so every failure logs to CrashReporter, not just Logcat
     private fun logFail(op: String, e: Throwable) {
         CrashReporter.bibleLog("SYNC FAILED $op: ${e.message}")
         CrashReporter.recordNonFatal("Sync-$op", e)
     }
 
-    // FIX: NotLoggedIn is normal (user logged out), not a crash - breadcrumb only
     private fun notLoggedIn(op: String): Result<Nothing> {
         CrashReporter.breadcrumb("SYNC SKIPPED $op - not logged in")
         return Result.failure(NotLoggedInException())
@@ -113,11 +119,11 @@ class SyncManager {
     private fun readingPlanRef(uid: String) = db.collection("users").document(uid).collection("settings").document("readingPlan")
     private fun dailyVerseRef(uid: String, date: String) = db.collection("users").document(uid).collection("dailyVerses").document(date)
     private fun reminderRef(uid: String) = db.collection("users").document(uid).collection("settings").document("reminder")
+    private fun settingsRef(uid: String) = db.collection("users").document(uid).collection("settings").document("general")
 
     private fun docId(bookId: Int, chapter: Int, verse: Int) = "${bookId}_${chapter}_${verse}"
 
     // --- NOTES ---
-
     suspend fun uploadNote(bookId: Int, chapter: Int, verse: Int, text: String): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadNote")
         return runCatching {
@@ -144,7 +150,6 @@ class SyncManager {
     }
 
     // --- HIGHLIGHTS ---
-
     suspend fun uploadHighlight(bookId: Int, chapter: Int, verse: Int, color: String): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadHighlight")
         return runCatching {
@@ -171,7 +176,6 @@ class SyncManager {
     }
 
     // --- READING PROGRESS ---
-
     suspend fun uploadProgress(
         mode: String, book: String, chapter: Int, verse: Int,
         scrollIndex: Int, scrollOffset: Int
@@ -192,7 +196,6 @@ class SyncManager {
     }
 
     // --- READING PLAN ---
-
     suspend fun uploadReadingPlan(planId: String, currentDay: Int, doneDays: Set<Int>): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadReadingPlan")
         return runCatching {
@@ -210,7 +213,6 @@ class SyncManager {
     }
 
     // --- DAILY VERSE ---
-
     suspend fun uploadDailyVerse(date: String, bookId: Int, chapter: Int, verse: Int, text: String, ref: String, isRead: Boolean = false, isFavorite: Boolean = false): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadDailyVerse")
         return runCatching {
@@ -236,7 +238,6 @@ class SyncManager {
     }
 
     // --- REMINDER ---
-
     suspend fun uploadReminder(enabled: Boolean, hour: Int, minute: Int): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadReminder")
         return runCatching {
@@ -253,8 +254,34 @@ class SyncManager {
         }.onFailure { logFail("getReminder", it) }
     }
 
-    // --- GENERAL AI CHAT / MESSAGES ---
+    // --- SETTINGS ---
+    suspend fun uploadSettings(fontSize: Float, theme: String, keepScreenOn: Boolean): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadSettings")
+        return runCatching {
+            val data = CloudSettings(fontSize, theme, keepScreenOn, System.currentTimeMillis())
+            settingsRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }.onFailure { logFail("uploadSettings", it) }
+    }
 
+    suspend fun getSettings(): Result<CloudSettings?> {
+        val uid = userId() ?: return notLoggedIn("getSettings")
+        return runCatching {
+            settingsRef(uid).get().await().toObject(CloudSettings::class.java)
+        }.onFailure { logFail("getSettings", it) }
+    }
+
+    suspend fun getSettingsMap(): Result<Map<String, Any>> {
+        return getSettings().map { s ->
+            mapOf<String, Any>(
+                "fontSize" to (s?.fontSize ?: 18f),
+                "theme" to (s?.theme ?: "Light"),
+                "keepScreenOn" to (s?.keepScreenOn ?: false)
+            )
+        }
+    }
+
+    // --- GENERAL AI CHAT / MESSAGES ---
     suspend fun createChat(
         chatId: String,
         title: String,
@@ -331,7 +358,6 @@ class SyncManager {
     }
 
     // --- SYNC ALL ---
-
     suspend fun syncAll(localNotes: List<CloudNote>, localHighlights: List<CloudHighlight>): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("syncAll")
         return runCatching {
@@ -348,4 +374,21 @@ class SyncManager {
     }
 
     class NotLoggedInException : Exception("Not logged in - sync skipped")
+
+    companion object {
+        // FIXED: Settings.kt calls these as SyncManager.loadSettings() / SyncManager.syncNow()
+        // googleAuth param kept for compatibility, FirebaseAuth is the source of truth.
+        suspend fun loadSettings(googleAuth: GoogleAuth): Result<Map<String, Any>> {
+            return SyncManager().getSettingsMap()
+        }
+
+        suspend fun syncNow(
+            googleAuth: GoogleAuth,
+            fontSize: Float,
+            theme: String,
+            keepScreenOn: Boolean
+        ): Result<Unit> {
+            return SyncManager().uploadSettings(fontSize, theme, keepScreenOn)
+        }
+    }
 }
