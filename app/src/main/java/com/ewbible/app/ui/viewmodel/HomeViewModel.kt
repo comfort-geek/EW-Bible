@@ -28,10 +28,10 @@ class HomeViewModel(
 ) : ViewModel() {
 
     val bibleViewModel: BibleViewModel = BibleViewModel(dao = dao)
+
+    // ✅ FIXED: OpenEWViewModel only takes dao
     val openEWViewModel: OpenEWViewModel = OpenEWViewModel(
-        dao = dao,
-        aiRepository = aiRepository,
-        syncManager = syncManager
+        dao = dao
     )
 
     private val _state = MutableStateFlow(HomeState())
