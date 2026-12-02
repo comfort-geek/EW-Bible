@@ -1,4 +1,4 @@
-package com.ewbible.app.ui.screens
+package com.ewbible.app.ui.aiscreens
 
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
