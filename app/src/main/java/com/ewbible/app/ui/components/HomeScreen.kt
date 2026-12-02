@@ -19,7 +19,6 @@ import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.screens.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
-import com.ewbible.app.ui.viewmodel.HomeViewModel
 
 @Composable
 fun HomeScreen(
@@ -48,26 +47,35 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = state.selectedTab == HomeTab.BIBLE,
                     onClick = { homeViewModel.selectTab(HomeTab.BIBLE) },
-                    icon = { Text("📖") },
+                    icon = { Text("B") },
                     label = { Text("Bible") }
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == HomeTab.OPEN_EW,
                     onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) },
-                    icon = { Text("💬") },
+                    icon = { Text("O") },
                     label = { Text("Open EW") }
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == HomeTab.SEARCH,
                     onClick = { homeViewModel.selectTab(HomeTab.SEARCH) },
-                    icon = { Text("🔍") },
+                    icon = { Text("S") },
                     label = { Text("Search") }
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == HomeTab.SETTINGS,
                     onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) },
-                    icon = { Text("⚙️") },
+                    icon = { Text("G") },
                     label = { Text("Settings") }
+                )
+                NavigationBarItem(
+                    selected = false,
+                    onClick = {
+                        onAskAiClick()
+                        showAiChat = true
+                    },
+                    icon = { Text("A") },
+                    label = { Text("Ask AI") }
                 )
             }
         }
@@ -85,8 +93,8 @@ fun HomeScreen(
                         homeViewModel.openChapter(bookId, chapter)
                     },
                     onAskAiClick = {
-                        showAiChat = true
                         onAskAiClick()
+                        showAiChat = true
                     }
                 )
             }
