@@ -27,8 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.bible.BibleViewModel
@@ -44,6 +42,7 @@ import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.components.HomeScreen
 import com.ewbible.app.ui.theme.EWBibleTheme
 import com.ewbible.app.ui.viewmodel.ChatViewModel
+import com.ewbible.app.ui.viewmodel.ChatViewModelFactory // ✅ NEW
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModelFactory
 import kotlinx.coroutines.Dispatchers
@@ -209,16 +208,13 @@ class MainActivity : ComponentActivity() {
                                     syncManager = current.syncManager
                                 )
                             }
+                            // ✅ CLEANER: use ChatViewModelFactory instead of anonymous object
                             val chatFactory = remember(dao, aiRepository) {
-                                object : ViewModelProvider.Factory {
-                                    @Suppress("UNCHECKED_CAST")
-                                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                                        if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
-                                            return ChatViewModel(bibleDao = dao, aiRepository = aiRepository, syncManager = current.syncManager) as T
-                                        }
-                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                                    }
-                                }
+                                ChatViewModelFactory(
+                                    dao = dao,
+                                    aiRepository = aiRepository,
+                                    syncManager = current.syncManager
+                                )
                             }
                             val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
                             val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
