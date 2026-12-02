@@ -14,6 +14,9 @@ interface BibleDao {
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
     suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): BibleEntity?
 
+    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse BETWEEN :from AND :to ORDER BY verse ASC")
+    suspend fun getVerseRange(bookId: Int, chapter: Int, from: Int, to: Int): List<BibleEntity>
+
     @Query("SELECT * FROM books ORDER BY id ASC")
     fun getAllBooks(): Flow<List<BookEntity>>
 
@@ -51,6 +54,15 @@ interface BibleDao {
     @Query("SELECT * FROM chats ORDER BY createdAt DESC")
     fun getAllChats(): Flow<List<ChatEntity>>
 
+    @Query("SELECT * FROM chats ORDER BY createdAt DESC")
+    suspend fun getAllChatsSync(): List<ChatEntity>
+
+    @Query("SELECT * FROM chats WHERE id = :chatId LIMIT 1")
+    suspend fun getChatById(chatId: Int): ChatEntity?
+
+    @Update
+    suspend fun updateChat(chat: ChatEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChat(chat: ChatEntity): Long
 
@@ -59,6 +71,9 @@ interface BibleDao {
 
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp ASC")
     fun getMessagesForChat(chatId: Int): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp ASC")
+    suspend fun getMessagesForChatSync(chatId: Int): List<MessageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(msg: MessageEntity): Long
