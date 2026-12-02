@@ -15,6 +15,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -43,6 +44,7 @@ class GoogleAuth(context: Context) {
     fun userName(): String = auth.currentUser?.displayName ?: "Guest"
 
     suspend fun signInWithGoogle(activity: Activity): Result<String> {
+        CrashReporter.breadcrumb("AUTH: Google sign-in started")
         return try {
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
@@ -53,25 +55,45 @@ class GoogleAuth(context: Context) {
                 .addCredentialOption(googleIdOption)
                 .build()
 
+            CrashReporter.breadcrumb("AUTH: showing Google picker")
             val result = credentialManager.getCredential(context = activity, request = request)
             val credential = result.credential
 
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                CrashReporter.breadcrumb("AUTH: got Google ID token, signing into Firebase")
                 val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
                 val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
                 val authResult = auth.signInWithCredential(firebaseCredential).await()
                 val name = authResult.user?.displayName ?: "User"
+                CrashReporter.breadcrumb("AUTH: sign-in success user=$name")
+                CrashReporter.bibleLog("AUTH SUCCESS user=$name")
                 Result.success(name) // <-- only name, no email
             } else {
-                Result.failure(IllegalStateException("Unexpected credential type"))
+                // FIX: Unexpected type was silent before - now logged
+                val e = IllegalStateException("Unexpected credential type: ${credential.type}")
+                CrashReporter.bibleLog("AUTH FAILED - Unexpected credential type: ${credential.type}")
+                CrashReporter.recordNonFatal("GoogleAuth", e)
+                Result.failure(e)
             }
         } catch (e: GetCredentialCancellationException) {
+            // User cancelled - normal, don't log as crash, just breadcrumb
+            CrashReporter.breadcrumb("AUTH: user cancelled sign-in")
             Result.failure(UserCancelledException())
         } catch (e: NoCredentialException) {
-            Result.failure(IllegalStateException("No Google account found on this device. Add a Google account in Settings first."))
+            // FIX: No account was silent before - now logged
+            val msg = "No Google account found on this device. Add a Google account in Settings first."
+            CrashReporter.bibleLog("AUTH FAILED - NoCredential: ${e.message}")
+            CrashReporter.recordNonFatal("GoogleAuth-NoCredential", e)
+            Result.failure(IllegalStateException(msg))
         } catch (e: GetCredentialException) {
+            // FIX: Credential Manager error now logged
+            CrashReporter.bibleLog("AUTH FAILED - GetCredential: ${e.message}")
+            CrashReporter.recordNonFatal("GoogleAuth", e)
             Result.failure(e)
         } catch (e: Exception) {
+            // FIX: Firebase / other error now logged
+            CrashReporter.bibleLog("AUTH FAILED - ${e.javaClass.simpleName}: ${e.message}")
+            CrashReporter.recordNonFatal("GoogleAuth", e)
             Result.failure(e)
         }
     }
@@ -79,10 +101,15 @@ class GoogleAuth(context: Context) {
     // FIXED: also clears Google credential so next sign-in shows picker again
     suspend fun signOut() {
         try {
+            CrashReporter.breadcrumb("AUTH: sign-out started user=${userName()}")
             auth.signOut()
             credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            CrashReporter.breadcrumb("AUTH: sign-out success")
+            CrashReporter.bibleLog("AUTH SIGN-OUT SUCCESS")
         } catch (e: Exception) {
-            e.printStackTrace()
+            // FIX: was just printStackTrace() before - now logged to CrashReporter
+            CrashReporter.bibleLog("AUTH SIGN-OUT FAILED: ${e.message}")
+            CrashReporter.recordNonFatal("GoogleAuth-SignOut", e)
         }
     }
 
