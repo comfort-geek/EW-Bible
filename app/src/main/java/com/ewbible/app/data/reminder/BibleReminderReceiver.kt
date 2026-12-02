@@ -10,7 +10,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.ewbible.app.MainActivity
+import com.ewbible.app.mainactivity.MainActivity
 import com.ewbible.app.R
 
 class BibleReminderReceiver : BroadcastReceiver() {
