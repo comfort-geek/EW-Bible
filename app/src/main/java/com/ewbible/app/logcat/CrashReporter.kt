@@ -37,12 +37,14 @@ object CrashReporter {
     private const val STATE_FILE = "last_state.txt"
     private const val GEMINI_FILE = "gemini_logs.txt"
     private const val GROQ_FILE = "groq_logs.txt"
+    private const val OPENROUTER_FILE = "openrouter_logs.txt"
     private const val NONFATAL_FILE = "last_nonfatal.txt"
     private const val LOGCAT_FILE = "last_logcat.txt"
     private const val MAX_BREADCRUMBS = 100
     private const val MAX_HISTORY = 10
     private const val MAX_GEMINI_LOGS = 200
     private const val MAX_GROQ_LOGS = 200
+    private const val MAX_OPENROUTER_LOGS = 200
     private const val MAX_LOGCAT_LINES = 500
     private const val ANR_THRESHOLD_MS = 5000L
     private const val SLOW_DB_MS = 300L
@@ -103,6 +105,12 @@ object CrashReporter {
     val groqLogsFlow: StateFlow<List<String>> = _groqLogsFlow
     private val groqDirty = AtomicBoolean(false)
 
+    private val openRouterLock = Any()
+    private val openRouterDeque = ArrayDeque<String>(MAX_OPENROUTER_LOGS)
+    private val _openRouterLogsFlow = MutableStateFlow<List<String>>(emptyList())
+    val openRouterLogsFlow: StateFlow<List<String>> = _openRouterLogsFlow
+    private val openRouterDirty = AtomicBoolean(false)
+
     private val logcatLock = Any()
     private val logcatDeque = ArrayDeque<String>(MAX_LOGCAT_LINES)
     private val logcatDirty = AtomicBoolean(false)
@@ -133,9 +141,28 @@ object CrashReporter {
     fun searchLog(message: String) = genericLog("SEARCH", message)
     fun appLog(tag: String, message: String) = genericLog(tag, message)
 
+    // Helpers for the 4 failures you asked about
+    fun logBibleLoadFailed(book: String, chapter: Int, e: Throwable) {
+        bibleLog("BIBLE LOAD FAILED book=$book chapter=$chapter error=${e.message}")
+        recordNonFatal("BibleLoad", e)
+    }
+    fun logCommentaryFailed(book: String, chapter: Int, verse: Int, e: Throwable) {
+        commentaryLog("COMMENTARY FAILED book=$book chapter=$chapter verse=$verse error=${e.message}")
+        recordNonFatal("CommentaryLoad", e)
+    }
+    fun logAuthFailed(provider: String, e: Throwable) {
+        breadcrumb("AUTH FAILED provider=$provider error=${e.message}")
+        recordNonFatal("GoogleAuth-$provider", e)
+    }
+    fun logSyncFailed(reason: String, e: Throwable? = null) {
+        breadcrumb("SYNC FAILED reason=$reason error=${e?.message}")
+        recordNonFatal("Sync", e ?: RuntimeException("Sync failed: $reason"))
+    }
+
     private fun snapshotBreadcrumbs(): List<String> = synchronized(breadcrumbLock) { breadcrumbDeque.toList() }
     private fun snapshotGeminiLogs(): List<String> = synchronized(geminiLock) { geminiDeque.toList() }
     private fun snapshotGroqLogs(): List<String> = synchronized(groqLock) { groqDeque.toList() }
+    private fun snapshotOpenRouterLogs(): List<String> = synchronized(openRouterLock) { openRouterDeque.toList() }
     private fun snapshotLogcat(): List<String> = synchronized(logcatLock) { logcatDeque.toList() }
 
     private fun timeNow(): String =
@@ -219,6 +246,25 @@ object CrashReporter {
         if (appContext == null) appContext = context.applicationContext
         groqLog(message)
     }
+    fun openRouterLog(message: String) {
+        try {
+            val clean = redact(message)
+            val line = "[${timeNow()}] $clean"
+            Log.d("OpenRouter", clean)
+            synchronized(openRouterLock) {
+                openRouterDeque.addLast(line)
+                while (openRouterDeque.size > MAX_OPENROUTER_LOGS) openRouterDeque.removeFirst()
+                _openRouterLogsFlow.value = openRouterDeque.toList()
+            }
+            addBreadcrumbDirect("OPENROUTER: $clean")
+            scheduleFlush(openRouterDirty, OPENROUTER_FILE, ::snapshotOpenRouterLogs)
+        } catch (_: Exception) { }
+    }
+    fun openRouterLog(context: Context, message: String) {
+        if (appContext == null) appContext = context.applicationContext
+        openRouterLog(message)
+    }
+
     private fun addBreadcrumbDirect(lineRaw: String) {
         val line = "[${timeNow()}] $lineRaw"
         synchronized(breadcrumbLock) {
@@ -228,7 +274,11 @@ object CrashReporter {
         scheduleFlush(breadcrumbDirty, BREADCRUMB_FILE, ::snapshotBreadcrumbs)
     }
     fun aiLog(provider: String, message: String) {
-        if (provider.equals("Groq", ignoreCase = true)) groqLog(message) else geminiLog(message)
+        when {
+            provider.equals("Groq", ignoreCase = true) -> groqLog(message)
+            provider.equals("OpenRouter", ignoreCase = true) -> openRouterLog(message)
+            else -> geminiLog(message)
+        }
     }
 
     fun logPerformance(tag: String, durationMs: Long, thresholdMs: Long = SLOW_OP_MS, extra: String = "") {
@@ -335,10 +385,21 @@ object CrashReporter {
         synchronized(groqLock) { groqDeque.clear(); _groqLogsFlow.value = emptyList() }
         ioExecutor.execute { try { context.filesDir.resolve(GROQ_FILE).delete() } catch (_: Exception) { } }
     }
+    fun getOpenRouterLogs(context: Context): String? {
+        val mem = snapshotOpenRouterLogs()
+        if (mem.isNotEmpty()) return mem.joinToString("\n")
+        val file = context.filesDir.resolve(OPENROUTER_FILE)
+        return if (file.exists()) file.readText() else null
+    }
+    fun clearOpenRouterLogs(context: Context) {
+        synchronized(openRouterLock) { openRouterDeque.clear(); _openRouterLogsFlow.value = emptyList() }
+        ioExecutor.execute { try { context.filesDir.resolve(OPENROUTER_FILE).delete() } catch (_: Exception) { } }
+    }
     fun getAiLogs(context: Context): String {
         val g = getGeminiLogs(context) ?: "(no Gemini calls yet)"
         val q = getGroqLogs(context) ?: "(no Groq calls yet)"
-        return "=== GEMINI ===\n$g\n\n=== GROQ ===\n$q"
+        val o = getOpenRouterLogs(context) ?: "(no OpenRouter calls yet)"
+        return "=== GEMINI ===\n$g\n\n=== GROQ ===\n$q\n\n=== OPENROUTER ===\n$o"
     }
     fun getDebugLogs(): List<String> = synchronized(debugLock) { debugDeque.toList() }
     fun clearDebugLogs() { synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() } }
@@ -426,6 +487,11 @@ object CrashReporter {
                     val qlines = q.readLines().takeLast(MAX_GROQ_LOGS)
                     synchronized(groqLock) { groqDeque.clear(); groqDeque.addAll(qlines); _groqLogsFlow.value = groqDeque.toList() }
                 }
+                val o = appCtx.filesDir.resolve(OPENROUTER_FILE)
+                if (o.exists()) {
+                    val olines = o.readLines().takeLast(MAX_OPENROUTER_LOGS)
+                    synchronized(openRouterLock) { openRouterDeque.clear(); openRouterDeque.addAll(olines); _openRouterLogsFlow.value = openRouterDeque.toList() }
+                }
                 val stateFile = appCtx.filesDir.resolve(STATE_FILE)
                 if (stateFile.exists()) lastState = stateFile.readText()
                 val lc = appCtx.filesDir.resolve(LOGCAT_FILE)
@@ -476,7 +542,7 @@ object CrashReporter {
                     while (reader.readLine().also { line = it } != null) {
                         val raw = line ?: continue
                         if (raw.contains("StrictMode") && raw.contains("Violation")) continue
-                        if (!raw.contains(" $pid ") && !raw.contains("EW-") && !raw.contains("CrashReporter") && !raw.contains("Gemini") && !raw.contains("Groq")) {
+                        if (!raw.contains(" $pid ") && !raw.contains("EW-") && !raw.contains("CrashReporter") && !raw.contains("Gemini") && !raw.contains("Groq") && !raw.contains("OpenRouter")) {
                             if (!raw.contains(" E ")) continue
                         }
                         val clean = redact(raw)
@@ -616,12 +682,13 @@ object CrashReporter {
     fun clearNonFatal(context: Context) { try { context.filesDir.resolve(NONFATAL_FILE).delete() } catch (_: Exception) { } }
 
     fun clearAll(context: Context) {
-        listOf(FILE_NAME, HISTORY_FILE, NONFATAL_FILE, BREADCRUMB_FILE, STATE_FILE, LOGCAT_FILE, GEMINI_FILE, GROQ_FILE).forEach {
+        listOf(FILE_NAME, HISTORY_FILE, NONFATAL_FILE, BREADCRUMB_FILE, STATE_FILE, LOGCAT_FILE, GEMINI_FILE, GROQ_FILE, OPENROUTER_FILE).forEach {
             try { context.filesDir.resolve(it).delete() } catch (_: Exception) { }
         }
         synchronized(breadcrumbLock) { breadcrumbDeque.clear() }
         synchronized(geminiLock) { geminiDeque.clear(); _geminiLogsFlow.value = emptyList() }
         synchronized(groqLock) { groqDeque.clear(); _groqLogsFlow.value = emptyList() }
+        synchronized(openRouterLock) { openRouterDeque.clear(); _openRouterLogsFlow.value = emptyList() }
         synchronized(logcatLock) { logcatDeque.clear() }
         synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() }
         lastState = "unknown"; lastBook = ""; lastChapter = -1; lastTab = ""; lastVerse = -1
@@ -690,6 +757,9 @@ object CrashReporter {
         sb.append("\n=== GROQ LOGS (last 200) ===\n")
         val qLogs = snapshotGroqLogs()
         if (qLogs.isNotEmpty()) sb.append(qLogs.joinToString("\n")).append("\n") else sb.append("(no Groq calls yet)\n")
+        sb.append("\n=== OPENROUTER LOGS (last 200) ===\n")
+        val oLogs = snapshotOpenRouterLogs()
+        if (oLogs.isNotEmpty()) sb.append(oLogs.joinToString("\n")).append("\n") else sb.append("(no OpenRouter calls yet)\n")
         sb.append("\n=== STACK TRACE ===\n")
         appendThrowable(sb, throwable, 0)
         sb.append("\n=== ALL THREADS ===\n")
