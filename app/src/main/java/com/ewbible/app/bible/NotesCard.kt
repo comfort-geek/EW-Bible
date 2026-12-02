@@ -1,4 +1,4 @@
-package com.ewbible.app.ui.screens
+package com.ewbible.app.bible
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
