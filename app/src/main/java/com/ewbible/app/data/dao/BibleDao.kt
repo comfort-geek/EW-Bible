@@ -17,6 +17,9 @@ interface BibleDao {
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse BETWEEN :from AND :to ORDER BY verse ASC")
     suspend fun getVerseRange(bookId: Int, chapter: Int, from: Int, to: Int): List<BibleEntity>
 
+    @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC")
+    suspend fun getAllVersesSync(): List<BibleEntity>
+
     @Query("SELECT * FROM books ORDER BY id ASC")
     fun getAllBooks(): Flow<List<BookEntity>>
 
