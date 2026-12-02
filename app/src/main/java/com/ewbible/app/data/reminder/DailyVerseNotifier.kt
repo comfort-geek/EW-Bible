@@ -11,6 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.ewbible.app.mainactivity.MainActivity
 import com.ewbible.app.R
 import com.ewbible.app.data.database.AppDatabase
+import com.ewbible.app.data.util.BookCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,7 +50,7 @@ object DailyVerseNotifier {
                     .replace(Regex("\\s+"), " ")
                     .trim()
 
-                val title = "Daily Verse — ${verse.bookName} ${verse.chapter}:${verse.verse}"
+                val title = "Daily Verse — ${BookCatalog.name(verse.bookId)} ${verse.chapter}:${verse.verse}"
 
                 val intent = Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -79,6 +80,7 @@ object DailyVerseNotifier {
                     .setContentTitle(title)
                     .setContentText(cleanedText)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(cleanedText))
+                    .setContentIntent(pendingIntent)
                     .setContentIntent(pendingIntent)
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
