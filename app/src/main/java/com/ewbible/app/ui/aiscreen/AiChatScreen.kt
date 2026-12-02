@@ -35,6 +35,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.ui.viewmodel.ChatViewModel
+import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,7 +216,11 @@ private fun LinkText(
         style = LocalTextStyle.current.copy(color = color, fontSize = 15.sp, lineHeight = 22.sp),
         modifier = modifier,
         onClick = { offset ->
-            annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let { uriHandler.openUri(it.item) }
+            annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
+                try { uriHandler.openUri(it.item) } catch (e: Exception) {
+                    CrashReporter.recordNonFatal("AiChat-OpenLink", e)
+                }
+            }
         }
     )
 }
@@ -261,16 +266,18 @@ private fun MessageBubble(
                             fontSize = 13.sp,
                             color = Color(0xFF1A73E8),
                             textDecoration = TextDecoration.Underline,
-                            modifier = Modifier.fillMaxWidth().clickable { uriHandler.openUri(s.url) }.padding(vertical = 5.dp)
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                try { uriHandler.openUri(s.url) } catch (e: Exception) {
+                                    CrashReporter.recordNonFatal("AiChat-OpenSource", e)
+                                }
+                            }.padding(vertical = 5.dp)
                         )
                     }
                 }
             }
         }
         if (!isUser) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(cleanTextForCopy))
@@ -281,11 +288,7 @@ private fun MessageBubble(
                     Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
                 }
                 if (provider.isNotBlank()) {
-                    Text(
-                        text = "Answered by $provider",
-                        fontSize = 10.sp,
-                        color = Color.Gray
-                    )
+                    Text(text = "Answered by $provider", fontSize = 10.sp, color = Color.Gray)
                 }
             }
         }
@@ -323,7 +326,7 @@ fun AiChatScreen(
                         val scale = maxOf(info.size.width / max.toFloat(), info.size.height / max.toFloat(), 1f)
                         if (scale > 1f) decoder.setTargetSize((info.size.width / scale).toInt(), info.size.height / scale.toInt())
                     }
-                }.getOrNull()
+                }.onFailure { CrashReporter.recordNonFatal("AiChat-DecodeImage", it) }.getOrNull()
                 if (bitmap != null) withContext(Dispatchers.Main) { selectedImage = bitmap }
             }
         }
@@ -376,8 +379,6 @@ fun AiChatScreen(
     }
 
     val totalItems = state.messages.size + if (state.isLoading) 1 else 0
-    // FIX: was streamingText.length / 500 as scroll trigger - recomposed + scrolled on every 500 chars.
-    // Now scroll on message count + loading change only, streaming TextView updates in place.
     LaunchedEffect(state.messages.size, state.isLoading) {
         if (totalItems == 0) return@LaunchedEffect
         if (!userAtBottom) return@LaunchedEffect
@@ -457,8 +458,6 @@ fun AiChatScreen(
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-                    // FIX: was latestRef via rememberUpdatedState - stale after ref change.
-                    // Use currentRef directly.
                     IconButton(onClick = { viewModel.startNewChat(currentRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -480,12 +479,14 @@ fun AiChatScreen(
             }
         }
     ) { innerPadding ->
+        // FIX: Input was tall + floating, eating chat space.
+        // Now: messages take ALL space (weight 1f), input is small + pinned to keyboard.
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
             ) {
                 items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
                     MessageBubble(
@@ -512,20 +513,46 @@ fun AiChatScreen(
                     }
                 }
             }
+
+            // --- SMALL IMAGE BAR ---
             if (selectedImage != null) {
-                Row(modifier = Modifier.fillMaxWidth().background(background).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Image attached ✓", color = gold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { selectedImage = null }) { Text("Remove") }
+                Row(modifier = Modifier.fillMaxWidth().background(background).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Image attached ✓", color = gold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { selectedImage = null }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("Remove", fontSize = 12.sp) }
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth().background(background).imePadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Image, null, tint = gold) }
-                OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1) }, modifier = Modifier.weight(1f), maxLines = 4, enabled = true)
+
+            // --- SMALL INPUT BAR - PINNED TO KEYBOARD ---
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(background)
+                    .imePadding() // FIX: moves up exactly with Android keyboard, no gap, no float
+                    .navigationBarsPadding() // FIX: no overlap with gesture bar when keyboard closed
+                    .padding(horizontal = 6.dp, vertical = 4.dp), // FIX: was 8dp - now compact
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Image, null, tint = gold, modifier = Modifier.size(20.dp)) }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1, fontSize = 14.sp) },
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp), // FIX: small - 44dp, grows max 3 lines
+                    maxLines = 3, // FIX: was 4 - now smaller
+                    singleLine = false,
+                    enabled = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = panel,
+                        unfocusedContainerColor = panel
+                    )
+                )
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = {
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
-                        // FIX: was latestRef (rememberUpdatedState) - stale. Use fresh state / currentRef.
                         val refToSend = state.currentBibleRef.ifBlank { currentRef }
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
@@ -533,8 +560,8 @@ fun AiChatScreen(
                         userAtBottom = true
                     },
                     enabled = input.isNotBlank(),
-                    modifier = Modifier.size(40.dp)
-                ) { Icon(Icons.Default.Send, null, tint = if (input.isNotBlank()) gold else gray) }
+                    modifier = Modifier.size(36.dp)
+                ) { Icon(Icons.Default.Send, null, tint = if (input.isNotBlank()) gold else gray, modifier = Modifier.size(20.dp)) }
             }
         }
     }
