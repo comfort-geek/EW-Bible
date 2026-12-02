@@ -668,8 +668,10 @@ object CrashReporter {
         val file = context.filesDir.resolve(LOGCAT_FILE)
         return if (file.exists()) file.readText() else null
     }
+    @Suppress("DEPRECATION")
     fun hasFatalToShow(context: Context): Boolean = getLastCrash(context) != null
 
+    @Suppress("DEPRECATION")
     fun consumeFatal(context: Context): String? {
         val text = getLastCrash(context); clear(context); return text
     }
@@ -709,6 +711,7 @@ object CrashReporter {
         } catch (_: Exception) { }
     }
 
+    @Suppress("DEPRECATION")
     private fun buildReport(context: Context, thread: Thread, throwable: Throwable, isFatal: Boolean, tag: String = ""): String {
         val sb = StringBuilder()
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
