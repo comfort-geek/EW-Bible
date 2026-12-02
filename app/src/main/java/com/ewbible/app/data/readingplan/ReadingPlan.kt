@@ -1,6 +1,6 @@
 package com.ewbible.app.data.readingplan
 
-import com.ewbible.app.data.database.BookCatalog
+import com.ewbible.app.data.util.BookCatalog
 
 data class PlanDay(
     val day: Int,
