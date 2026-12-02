@@ -20,6 +20,7 @@ data class BibleChapterState(
     val whatHappened: String = "",
     val application: String = "",
     val verses: List<BibleEntity> = emptyList(),
+    val targetVerse: Int? = null,
     val isLoading: Boolean = true
 )
 
@@ -36,7 +37,7 @@ class BibleViewModel(
         loadChapter(1, 1)
     }
 
-    fun loadChapter(bookId: Int, chapter: Int) {
+    fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
         if (!BookCatalog.isValid(bookId, chapter)) return
         collectJob?.cancel()
         collectJob = viewModelScope.launch {
@@ -59,6 +60,7 @@ class BibleViewModel(
                     whatHappened = first.whatHappened ?: "",
                     application = first.application ?: "",
                     verses = rows.sortedBy { it.verse },
+                    targetVerse = targetVerse,
                     isLoading = false
                 )
             }
@@ -68,11 +70,11 @@ class BibleViewModel(
     fun nextChapter() {
         val s = _state.value
         if (s.chapter < s.totalChapters) {
-            loadChapter(s.bookId, s.chapter + 1)
+            loadChapter(s.bookId, s.chapter + 1, null)
         } else {
             val nextBookId = s.bookId + 1
             if (nextBookId <= BookCatalog.totalBooks()) {
-                loadChapter(nextBookId, 1)
+                loadChapter(nextBookId, 1, null)
             }
         }
     }
@@ -80,12 +82,12 @@ class BibleViewModel(
     fun previousChapter() {
         val s = _state.value
         if (s.chapter > 1) {
-            loadChapter(s.bookId, s.chapter - 1)
+            loadChapter(s.bookId, s.chapter - 1, null)
         } else {
             val prevBookId = s.bookId - 1
             if (prevBookId >= 1) {
                 val lastChapter = BookCatalog.chapters(prevBookId)
-                loadChapter(prevBookId, lastChapter)
+                loadChapter(prevBookId, lastChapter, null)
             }
         }
     }
