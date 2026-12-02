@@ -20,6 +20,16 @@ interface BibleDao {
     @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC")
     suspend fun getAllVersesSync(): List<BibleEntity>
 
+    // --- Daily Verse / Random Verse ---
+    @Query("SELECT COUNT(*) FROM bible")
+    suspend fun getVerseCount(): Int
+
+    @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC LIMIT 1 OFFSET :offset")
+    suspend fun getVerseByOffset(offset: Int): BibleEntity?
+
+    @Query("SELECT * FROM bible ORDER BY RANDOM() LIMIT 1")
+    suspend fun getRandomVerse(): BibleEntity?
+
     @Query("SELECT * FROM books ORDER BY id ASC")
     fun getAllBooks(): Flow<List<BookEntity>>
 
