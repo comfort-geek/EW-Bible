@@ -126,4 +126,47 @@ object BookCatalog {
             ?.let { return it.id }
         throw IllegalArgumentException("Unknown book name: $name")
     }
+
+    // --- Single source for verse refs ---
+    // "Matt" -> Matthew, "1 Cor" -> 1 Corinthians, etc.
+    // This is the ONLY place abbreviations live now.
+    val abbreviations: Map<String, String> = mapOf(
+        "gen" to "Genesis", "exod" to "Exodus", "ex" to "Exodus",
+        "lev" to "Leviticus", "num" to "Numbers", "deut" to "Deuteronomy",
+        "josh" to "Joshua", "judg" to "Judges",
+        "1 sam" to "1 Samuel", "2 sam" to "2 Samuel",
+        "1 kings" to "1 Kings", "2 kings" to "2 Kings",
+        "1 chr" to "1 Chronicles", "2 chr" to "2 Chronicles",
+        "neh" to "Nehemiah", "esth" to "Esther", "ps" to "Psalms",
+        "prov" to "Proverbs", "eccl" to "Ecclesiastes", "song" to "Song of Solomon",
+        "isa" to "Isaiah", "jer" to "Jeremiah", "lam" to "Lamentations",
+        "ezek" to "Ezekiel", "dan" to "Daniel", "hos" to "Hosea",
+        "joel" to "Joel", "amos" to "Amos", "obad" to "Obadiah",
+        "mic" to "Micah", "nah" to "Nahum", "hab" to "Habakkuk",
+        "zeph" to "Zephaniah", "hag" to "Haggai", "zech" to "Zechariah",
+        "mal" to "Malachi", "matt" to "Matthew", "rom" to "Romans",
+        "1 cor" to "1 Corinthians", "2 cor" to "2 Corinthians",
+        "gal" to "Galatians", "eph" to "Ephesians", "phil" to "Philippians",
+        "col" to "Colossians", "1 thess" to "1 Thessalonians",
+        "2 thess" to "2 Thessalonians", "1 tim" to "1 Timothy",
+        "2 tim" to "2 Timothy", "philem" to "Philemon", "heb" to "Hebrews",
+        "1 pet" to "1 Peter", "2 pet" to "2 Peter",
+        "1 john" to "1 John", "2 john" to "2 John", "3 john" to "3 John",
+        "rev" to "Revelation"
+    )
+
+    // Same as id() but returns null instead of throwing
+    // Used by OpenEWViewModel.resolveBookId()
+    fun idOrNull(name: String): Int? {
+        return try {
+            id(name)
+        } catch (e: Exception) {
+            null
+        } ?: abbreviations[name.trim().lowercase()]?.let { idOrNull(it) }
+    }
+
+    // All full names + abbreviations, for the verse regex in OpenEWTab
+    fun allNamesForRegex(): List<String> {
+        return (books.map { it.name } + abbreviations.keys).distinct()
+    }
 }
