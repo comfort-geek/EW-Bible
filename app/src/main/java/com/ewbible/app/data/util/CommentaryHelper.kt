@@ -190,7 +190,8 @@ object CommentaryHelper {
             } else {
                 val nextBookId = currentBookId + 1
                 if (nextBookId <= 66) {
-                    preloadOne(nextBookId, 1, totalChapters, loader)
+                    // ✅ FIXED: use NEXT book's chapter count, not current book's
+                    preloadOne(nextBookId, 1, BookCatalog.chapters(nextBookId), loader)
                 }
             }
             if (currentChapter > 1) {
@@ -207,6 +208,8 @@ object CommentaryHelper {
     ) {
         if (bookId !in 1..66) return
         if (chapter < 1) return
+        // ✅ FIXED: totalChapters is now actually enforced
+        if (chapter > totalChapters) return
         val k = key(bookId, chapter)
         if (getHtmlCached(k) != null) return
         runCatching {
