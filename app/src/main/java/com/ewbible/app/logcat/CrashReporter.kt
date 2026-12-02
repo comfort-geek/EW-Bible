@@ -141,7 +141,6 @@ object CrashReporter {
     fun searchLog(message: String) = genericLog("SEARCH", message)
     fun appLog(tag: String, message: String) = genericLog(tag, message)
 
-    // Helpers for the 4 failures you asked about
     fun logBibleLoadFailed(book: String, chapter: Int, e: Throwable) {
         bibleLog("BIBLE LOAD FAILED book=$book chapter=$chapter error=${e.message}")
         recordNonFatal("BibleLoad", e)
@@ -668,12 +667,21 @@ object CrashReporter {
         val file = context.filesDir.resolve(LOGCAT_FILE)
         return if (file.exists()) file.readText() else null
     }
-    @Suppress("DEPRECATION")
-    fun hasFatalToShow(context: Context): Boolean = getLastCrash(context) != null
 
-    @Suppress("DEPRECATION")
+    // FIXED: was calling deprecated getLastCrash() - now checks file directly
+    fun hasFatalToShow(context: Context): Boolean {
+        val file = context.filesDir.resolve(FILE_NAME)
+        if (!file.exists()) return false
+        return try { file.readText().isNotBlank() } catch (_: Exception) { false }
+    }
+
+    // FIXED: was calling deprecated getLastCrash() - now reads file directly
     fun consumeFatal(context: Context): String? {
-        val text = getLastCrash(context); clear(context); return text
+        val file = context.filesDir.resolve(FILE_NAME)
+        if (!file.exists()) return null
+        val text = try { file.readText() } catch (_: Exception) { return null }
+        clear(context)
+        return if (text.isNotBlank()) text else null
     }
     suspend fun consumeFatalAsync(context: Context): String? = withContext(Dispatchers.IO) {
         val text = getLastCrashAsync(context)
@@ -723,7 +731,6 @@ object CrashReporter {
         sb.append("=== APP + DEVICE ===\n")
         try {
             val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
-            @Suppress("DEPRECATION")
             val versionCode = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
             sb.append("App: ${context.packageName} v${pkg.versionName} ($versionCode)\n")
         } catch (e: Exception) { sb.append("App: unknown (${e.message})\n") }
