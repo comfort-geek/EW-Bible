@@ -1,4 +1,4 @@
-package com.ewbible.app.data.preferences
+package com.ewbible.app.data.database
 
 import android.content.Context
 import androidx.datastore.core.DataStore
