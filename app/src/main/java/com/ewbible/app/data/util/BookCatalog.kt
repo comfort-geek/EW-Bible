@@ -79,6 +79,9 @@ object BookCatalog {
         BookInfo(66, "revelation", "Revelation", "NT", 22)
     )
 
+    // Alias for old code that used BookCatalog.all
+    val all: List<BookInfo> = books
+
     // For old code that used names list
     val names: List<String> = books.map { it.name }
 
