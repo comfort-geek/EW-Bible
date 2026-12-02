@@ -25,22 +25,7 @@ class EwBibleApp : Application() {
             try { Log.e("EwBibleApp", "CrashReporter.init failed", e) } catch (_: Exception) {}
         }
 
-        // 3. Generic safety net - any uncaught error on ANY thread that slips past CrashReporter
-        try {
-            val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
-            // Don't replace CrashReporter's handler, just make sure one exists
-            if (oldHandler == null) {
-                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                    try {
-                        AppLogger.log("FATAL", "Uncaught in ${thread.name}: ${throwable.message}")
-                        CrashReporter.recordNonFatal("Uncaught-${thread.name}", throwable)
-                    } catch (_: Exception) {}
-                    try { android.os.Process.killProcess(android.os.Process.myPid()) } catch (_: Exception) {}
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 4. Generic main-thread watchdog log - if onCreate itself is slow, log it
+        // 3. Generic main-thread watchdog log - if onCreate itself is slow, log it
         // No Bible / Genesis / screen-specific code here on purpose
         try {
             if (Looper.getMainLooper().isCurrentThread) {
