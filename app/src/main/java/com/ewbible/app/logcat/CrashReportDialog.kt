@@ -59,20 +59,21 @@ fun CrashReportDialog(
     var selectedTab by remember { mutableIntStateOf(if (crashText.isBlank()) 1 else 0) }
     val geminiLogs by CrashReporter.geminiLogsFlow.collectAsState()
     val groqLogs by CrashReporter.groqLogsFlow.collectAsState()
+    val openRouterLogs by CrashReporter.openRouterLogsFlow.collectAsState()
     val geminiText = remember(geminiLogs) { geminiLogs.joinToString("\n") }
     val groqText = remember(groqLogs) { groqLogs.joinToString("\n") }
+    val openRouterText = remember(openRouterLogs) { openRouterLogs.joinToString("\n") }
 
-    // FIX #2: Load History / Logcat off main thread
     var historyText by remember { mutableStateOf("(no history yet)") }
     var logcatText by remember { mutableStateOf("(logcat empty)") }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == 3) {
+        if (selectedTab == 4) {
             historyText = withContext(Dispatchers.IO) {
                 CrashReporter.getHistory(context) ?: "(no history yet)"
             }
         }
-        if (selectedTab == 4) {
+        if (selectedTab == 5) {
             logcatText = withContext(Dispatchers.IO) {
                 CrashReporter.getLogcat(context) ?: "(logcat empty - READ_LOGS not granted)"
             }
@@ -83,14 +84,16 @@ fun CrashReportDialog(
         0 -> crashText
         1 -> geminiText
         2 -> groqText
-        3 -> historyText
+        3 -> openRouterText
+        4 -> historyText
         else -> logcatText
     }
     val currentEmptyText = when (selectedTab) {
         0 -> "(no crash)"
         1 -> "(no Gemini logs yet)"
         2 -> "(no Groq logs yet)"
-        3 -> "(no history yet)"
+        3 -> "(no OpenRouter logs yet)"
+        4 -> "(no history yet)"
         else -> "(logcat empty)"
     }
 
@@ -101,14 +104,13 @@ fun CrashReportDialog(
         onCopy()
     }
 
-    // FIX #1: History clears ONLY history, Logcat clears ONLY logcat. No clearAll().
-    // FIX #3: No refreshKey race - delete first, then update state on Main.
     fun clearCurrent() {
         when (selectedTab) {
             0 -> onClear()
             1 -> CrashReporter.clearGeminiLogs(context)
             2 -> CrashReporter.clearGroqLogs(context)
-            3 -> {
+            3 -> CrashReporter.clearOpenRouterLogs(context)
+            4 -> {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         try { File(context.filesDir, "crash_history.txt").delete() } catch (_: Exception) { }
@@ -116,7 +118,7 @@ fun CrashReportDialog(
                     historyText = "(no history yet)"
                 }
             }
-            4 -> {
+            5 -> {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         try { File(context.filesDir, "last_logcat.txt").delete() } catch (_: Exception) { }
@@ -134,7 +136,8 @@ fun CrashReportDialog(
             0 -> "EWBible-Crash.txt"
             1 -> "EWBible-Gemini.txt"
             2 -> "EWBible-Groq.txt"
-            3 -> "EWBible-History.txt"
+            3 -> "EWBible-OpenRouter.txt"
+            4 -> "EWBible-History.txt"
             else -> "EWBible-Logcat.txt"
         }
         val text = if (currentText.isBlank()) currentEmptyText else currentText
@@ -151,18 +154,18 @@ fun CrashReportDialog(
         exported = null
     }
 
-AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (crashText.isBlank()) "Debug Logs" else "App crashed last time") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // FIX #4: ScrollableTabRow so 5 tabs fit on small phones
                 ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
                     Tab(selected = selectedTab == 0, onClick = { selectTab(0) }) { Text("Crash", Modifier.padding(12.dp)) }
                     Tab(selected = selectedTab == 1, onClick = { selectTab(1) }) { Text("Gemini (${geminiLogs.size})", Modifier.padding(12.dp)) }
                     Tab(selected = selectedTab == 2, onClick = { selectTab(2) }) { Text("Groq (${groqLogs.size})", Modifier.padding(12.dp)) }
-                    Tab(selected = selectedTab == 3, onClick = { selectTab(3) }) { Text("History", Modifier.padding(12.dp)) }
-                    Tab(selected = selectedTab == 4, onClick = { selectTab(4) }) { Text("Logcat", Modifier.padding(12.dp)) }
+                    Tab(selected = selectedTab == 3, onClick = { selectTab(3) }) { Text("OpenRouter (${openRouterLogs.size})", Modifier.padding(12.dp)) }
+                    Tab(selected = selectedTab == 4, onClick = { selectTab(4) }) { Text("History", Modifier.padding(12.dp)) }
+                    Tab(selected = selectedTab == 5, onClick = { selectTab(5) }) { Text("Logcat", Modifier.padding(12.dp)) }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -184,32 +187,24 @@ AlertDialog(
                 if (selectedTab == 0) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState()).heightIn(max = 400.dp)) {
                         if (crashText.isBlank()) {
-                            Text("No crash. Check Gemini / Groq / History tabs for AI + ANR + performance logs.")
+                            Text("No crash. Check Gemini / Groq / OpenRouter / History tabs for AI + ANR + performance logs.")
                         } else {
                             Text("Tap Copy to copy the full crash report, then paste it anywhere. Tap Clear to make it disappear.")
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(crashText.take(3000))
                             if (crashText.length > 3000) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    "Showing first 3,000 chars. Copy copies the full ${crashText.length} chars.",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Text("Showing first 3,000 chars. Copy copies the full ${crashText.length} chars.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
                 } else if (selectedTab == 1) {
                     Column {
-                        Text(
-                            "Last ${geminiLogs.size} Gemini calls. Ask a question, then open this again to see HTTP code + error.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text("Last ${geminiLogs.size} Gemini calls. Ask a question, then open this again to see HTTP code + error.", style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(8.dp))
                         if (geminiLogs.isEmpty()) {
                             Text("No Gemini calls yet. Ask a question first.", fontSize = 12.sp)
                         } else {
-                            // FIX #5: No weight(1f), only heightIn - measures correctly in dialog
-                            // FIX: itemsIndexed with index key - no duplicate hashCode crash
                             LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
                                 itemsIndexed(geminiLogs, key = { index, _ -> index }) { _, line ->
                                     Text(line, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
@@ -219,12 +214,7 @@ AlertDialog(
                     }
                 } else if (selectedTab == 2) {
                     Column {
-                        Text(
-                            "Last ${groqLogs.size} Groq calls. Ask a question, then open this again to see HTTP code + error.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-
-// SEQUENCE 3 - continuation of Sequence 2, starts where you stopped
+                        Text("Last ${groqLogs.size} Groq calls. Ask a question, then open this again to see HTTP code + error.", style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(8.dp))
                         if (groqLogs.isEmpty()) {
                             Text("No Groq calls yet. Ask a question first.", fontSize = 12.sp)
@@ -237,6 +227,20 @@ AlertDialog(
                         }
                     }
                 } else if (selectedTab == 3) {
+                    Column {
+                        Text("Last ${openRouterLogs.size} OpenRouter calls. Ask a question, then open this again to see HTTP code + error.", style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (openRouterLogs.isEmpty()) {
+                            Text("No OpenRouter calls yet. Ask a question first.", fontSize = 12.sp)
+                        } else {
+                            LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+                                itemsIndexed(openRouterLogs, key = { index, _ -> index }) { _, line ->
+                                    Text(line, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                } else if (selectedTab == 4) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState()).heightIn(max = 400.dp)) {
                         Text("Last 10 fatal / non-fatal / ANR reports. Includes slow DB, slow network, low disk, high memory.", style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(8.dp))
@@ -302,7 +306,6 @@ suspend fun exportTextToDownloads(context: Context, fileName: String, text: Stri
     }
 }
 
-// Kept for backward compatibility if MainActivity calls them.
 fun exportCrashToDownloads(context: Context, text: String): String? =
     exportSingleFile(context, "EWBible-Crash.txt", text)
 
@@ -311,6 +314,9 @@ fun exportGeminiToDownloads(context: Context, text: String): String? =
 
 fun exportGroqToDownloads(context: Context, text: String): String? =
     exportSingleFile(context, "EWBible-Groq.txt", text)
+
+fun exportOpenRouterToDownloads(context: Context, text: String): String? =
+    exportSingleFile(context, "EWBible-OpenRouter.txt", text)
 
 fun exportHistoryToDownloads(context: Context, text: String): String? =
     exportSingleFile(context, "EWBible-History.txt", text)
