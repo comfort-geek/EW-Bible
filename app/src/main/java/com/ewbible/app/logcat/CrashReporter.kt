@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
+import com.ewbible.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -121,7 +122,6 @@ object CrashReporter {
         addBreadcrumbDirect(lineRaw)
     }
 
-    // --- Generic loggers: use for ANY component / ANY error ---
     fun genericLog(tag: String, message: String) {
         val clean = redact(message)
         Log.d("EW-$tag", clean)
@@ -343,7 +343,6 @@ object CrashReporter {
     fun getDebugLogs(): List<String> = synchronized(debugLock) { debugDeque.toList() }
     fun clearDebugLogs() { synchronized(debugLock) { debugDeque.clear(); _debugLogsFlow.value = emptyList() } }
 
-    // --- Generic Debug Logs API used by SettingsPanel / any Debug screen ---
     fun getLogsForDebug(): String {
         return buildString {
             val ctx = appContext
