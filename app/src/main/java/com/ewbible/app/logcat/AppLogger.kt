@@ -9,7 +9,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 object AppLogger {
     private val lines = CopyOnWriteArrayList<String>()
-    private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    // FIX: SimpleDateFormat is not thread-safe - one per thread
+    private val timeFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
+
     @Volatile private var appContext: Context? = null
 
     fun init(context: Context) {
@@ -17,12 +22,19 @@ object AppLogger {
     }
 
     fun log(tag: String, msg: String) {
-        val line = "${time.format(Date())} [$tag] $msg"
+        val time = try {
+            timeFormat.get()?.format(Date()) ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        val line = "$time [$tag] $msg"
         lines.add(line)
         if (lines.size > 500) lines.removeAt(0)
 
         // 1. Show in Logcat
-        android.util.Log.d("EWBible-$tag", msg)
+        try {
+            android.util.Log.d("EWBible-$tag", msg)
+        } catch (_: Exception) {}
 
         // 2. Show in CrashReporter Debug Logs (your Debug Logs screen)
         try { CrashReporter.appLog(tag, msg) } catch (_: Exception) {}
