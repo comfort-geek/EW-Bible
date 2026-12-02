@@ -55,7 +55,9 @@ class CrashActivityTracker(context: Context) : Application.ActivityLifecycleCall
         val msg = "Activity RESUMED: ${activity.localClassName} current=$currentActivity"
         safeBreadcrumb(msg)
         safeLog(msg)
-        CrashReporter.setTab(activity.localClassName)
+        try {
+            CrashReporter.setTab(activity.localClassName)
+        } catch (_: Exception) {}
     }
 
     override fun onActivityPaused(activity: Activity) {
