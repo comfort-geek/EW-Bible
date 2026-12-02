@@ -9,9 +9,11 @@ import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.entity.HighlightEntity
 import com.ewbible.app.data.entity.NoteEntity
 import com.ewbible.app.data.util.BookCatalog
+import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -25,7 +27,8 @@ data class BibleChapterState(
     val application: String = "",
     val verses: List<BibleEntity> = emptyList(),
     val targetVerse: Int? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val error: String? = null
 )
 
 class BibleViewModel(
@@ -46,49 +49,96 @@ class BibleViewModel(
     }
 
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
-        if (!BookCatalog.isValid(bookId, chapter)) return
+        if (!BookCatalog.isValid(bookId, chapter)) {
+            // FIX 1: Invalid book/chapter was silent before
+            val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
+            CrashReporter.bibleLog("BIBLE LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
+            CrashReporter.recordNonFatal("BibleLoad", e)
+            _state.value = _state.value.copy(isLoading = false, error = "Invalid book/chapter")
+            return
+        }
         collectJob?.cancel()
         highlightJob?.cancel()
 
+        val bookName = BookCatalog.name(bookId)
+        val totalChapters = BookCatalog.chapters(bookId)
+
+        // Tell CrashReporter where we are - so crash reports show book/chapter
+        CrashReporter.setState(bookName, chapter, "Bible", targetVerse ?: -1)
+        CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
+        _state.value = _state.value.copy(
+            bookId = bookId, bookName = bookName, chapter = chapter,
+            totalChapters = totalChapters, isLoading = true, error = null, targetVerse = targetVerse
+        )
+
         highlightJob = viewModelScope.launch {
-            dao.getHighlightsForChapter(bookId, chapter).collectLatest { rows ->
-                _highlights.value = rows.associate { it.verse to Color(it.color) }
-            }
+            dao.getHighlightsForChapter(bookId, chapter)
+                .catch { e ->
+                    CrashReporter.bibleLog("HIGHLIGHTS FAILED book=$bookName chapter=$chapter error=${e.message}")
+                    CrashReporter.recordNonFatal("BibleHighlights", e)
+                }
+                .collectLatest { rows ->
+                    _highlights.value = rows.associate { it.verse to Color(it.color) }
+                }
         }
 
         collectJob = viewModelScope.launch {
-            val bookName = BookCatalog.name(bookId)
-            val totalChapters = BookCatalog.chapters(bookId)
-            dao.getVerses(bookId, chapter).collectLatest { rows ->
-                if (rows.isEmpty()) return@collectLatest
-                val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
-                _state.value = BibleChapterState(
-                    bookId = bookId,
-                    bookName = bookName,
-                    chapter = chapter,
-                    totalChapters = totalChapters,
-                    summary = first.summary ?: "",
-                    whatHappened = first.whatHappened ?: "",
-                    application = first.application ?: "",
-                    verses = rows.sortedBy { it.verse },
-                    targetVerse = targetVerse,
-                    isLoading = false
-                )
-            }
+            dao.getVerses(bookId, chapter)
+                .catch { e ->
+                    // FIX 2: DB error now logged + shown - was silent before
+                    CrashReporter.bibleLog("BIBLE LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
+                    CrashReporter.recordNonFatal("BibleLoad", e)
+                    _state.value = _state.value.copy(isLoading = false, error = "Failed to load: ${e.message}")
+                }
+                .collectLatest { rows ->
+                    if (rows.isEmpty()) {
+                        // FIX 3: THIS WAS YOUR BUG - empty DB = silent stuck loading
+                        val e = IllegalStateException("No verses in DB for bookId=$bookId ($bookName) chapter=$chapter - DB empty / not seeded / wrong bookId")
+                        CrashReporter.bibleLog("BIBLE EMPTY book=$bookName ($bookId) chapter=$chapter - 0 rows from DB")
+                        CrashReporter.recordNonFatal("BibleLoad-Empty", e)
+                        _state.value = _state.value.copy(isLoading = false, verses = emptyList(), error = "No verses found for $bookName $chapter")
+                        return@collectLatest
+                    }
+                    val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
+                    CrashReporter.bibleLog("BIBLE LOADED book=$bookName chapter=$chapter verses=${rows.size}")
+                    _state.value = BibleChapterState(
+                        bookId = bookId,
+                        bookName = bookName,
+                        chapter = chapter,
+                        totalChapters = totalChapters,
+                        summary = first.summary ?: "",
+                        whatHappened = first.whatHappened ?: "",
+                        application = first.application ?: "",
+                        verses = rows.sortedBy { it.verse },
+                        targetVerse = targetVerse,
+                        isLoading = false,
+                        error = null
+                    )
+                }
         }
     }
 
     fun saveHighlight(verse: Int, color: Color) {
         val s = _state.value
         viewModelScope.launch {
-            dao.upsertHighlight(HighlightEntity(s.bookId, s.chapter, verse, color.toArgb()))
+            try {
+                dao.upsertHighlight(HighlightEntity(s.bookId, s.chapter, verse, color.toArgb()))
+            } catch (e: Exception) {
+                CrashReporter.bibleLog("SAVE HIGHLIGHT FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}")
+                CrashReporter.recordNonFatal("SaveHighlight", e)
+            }
         }
     }
 
     fun removeHighlight(verse: Int) {
         val s = _state.value
         viewModelScope.launch {
-            dao.deleteHighlight(s.bookId, s.chapter, verse)
+            try {
+                dao.deleteHighlight(s.bookId, s.chapter, verse)
+            } catch (e: Exception) {
+                CrashReporter.bibleLog("REMOVE HIGHLIGHT FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}")
+                CrashReporter.recordNonFatal("RemoveHighlight", e)
+            }
         }
     }
 
@@ -96,15 +146,20 @@ class BibleViewModel(
         if (text.isBlank()) return
         val s = _state.value
         viewModelScope.launch {
-            dao.upsertNote(
-                NoteEntity(
-                    bookId = s.bookId,
-                    chapter = s.chapter,
-                    verse = verse,
-                    noteText = text,
-                    timestamp = System.currentTimeMillis()
+            try {
+                dao.upsertNote(
+                    NoteEntity(
+                        bookId = s.bookId,
+                        chapter = s.chapter,
+                        verse = verse,
+                        noteText = text,
+                        timestamp = System.currentTimeMillis()
+                    )
                 )
-            )
+            } catch (e: Exception) {
+                CrashReporter.bibleLog("SAVE NOTE FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}")
+                CrashReporter.recordNonFatal("SaveNote", e)
+            }
         }
     }
 
