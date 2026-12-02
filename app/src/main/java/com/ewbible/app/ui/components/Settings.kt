@@ -46,6 +46,8 @@ import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.readingplan.PlanProgress
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
+import com.ewbible.app.data.sync.NetworkMonitor
+import com.ewbible.app.data.sync.SyncManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -65,9 +67,7 @@ fun SettingsScreen(
     val googleAuth = remember { GoogleAuth(context) }
 
     val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
-    // FIXED: NetworkMonitor file does not exist, default to online.
-    // Wire real NetworkMonitor back here once that file exists.
-    val isOnline = true
+    val isOnline by NetworkMonitor.isOnline.collectAsState()
 
     var fontSize by remember { mutableStateOf(18f) }
     var appTheme by remember { mutableStateOf(AppTheme.Light) }
@@ -101,15 +101,20 @@ fun SettingsScreen(
             scope.launch {
                 val result = googleAuth.signInWithGoogle(activity)
                 if (result.isSuccess) {
-                    // FIXED: SyncManager.loadSettings() does not exist as static call.
-                    // Settings stay local until SyncManager.kt is fixed.
+                    val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
+                    loaded?.let {
+                        (it["fontSize"] as? Number)?.let { v -> fontSize = v.toFloat() }
+                        (it["theme"] as? String)?.let { t -> appTheme = AppTheme.valueOf(t) }
+                        (it["keepScreenOn"] as? Boolean)?.let { k -> keepScreenOn = k }
+                    }
                 }
             }
         },
         onSignOutClick = { scope.launch { googleAuth.signOut() } },
         onSyncClick = {
-            // FIXED: SyncManager.syncNow() does not exist as static call.
-            // No-op for now, wire back once SyncManager.kt exists.
+            scope.launch {
+                SyncManager.syncNow(googleAuth, fontSize, appTheme.name, keepScreenOn)
+            }
         },
         onReminderClick = {
             onReminderClick()
