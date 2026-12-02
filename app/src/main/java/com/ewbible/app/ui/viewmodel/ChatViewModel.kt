@@ -5,11 +5,11 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
-import com.ewbible.app.data.database.BibleDao
-import com.ewbible.app.data.database.BookCatalog
-import com.ewbible.app.data.database.ChatEntity
-import com.ewbible.app.data.database.CommentaryHelper
-import com.ewbible.app.data.database.MessageEntity
+import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.util.BookCatalog
+import com.ewbible.app.data.entity.ChatEntity
+import com.ewbible.app.data.util.CommentaryHelper
+import com.ewbible.app.data.entity.MessageEntity
 import com.ewbible.app.data.sync.SyncManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-// FIX: Regex compiled ONCE, not on every stripHtml / extractVerseRef / parseRef call.
-// Old: Regex("...") inside functions = recompile on every message / every chunk.
 private val BR_REGEX = Regex("(?i)<br[^>]*>")
 private val BLOCK_END_REGEX = Regex("(?i)</(p|div|h[1-6]|li)>")
 private val TAG_REGEX = Regex("<[^>]+>")
@@ -33,12 +31,12 @@ data class ChatMessage(
     val provider: String = ""
 )
 
-data class ChatItem(val id: Long, val title: String, val ref: String)
+data class ChatItem(val id: Int, val title: String, val ref: String)
 
 data class ChatState(
     val chats: List<ChatItem> = emptyList(),
     val chatsLoaded: Boolean = false,
-    val currentChatId: Long? = null,
+    val currentChatId: Int? = null,
     val messages: List<ChatMessage> = emptyList(),
     val isLoading: Boolean = false,
     val streamingText: String = "",
@@ -139,9 +137,9 @@ class ChatViewModel(
         viewModelScope.launch {
             val id = runCatching {
                 bibleDao.insertChat(
-                    ChatEntity(id = 0L, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat", ref = cleanRef, createdAt = System.currentTimeMillis())
-                )
-            }.getOrDefault(System.currentTimeMillis())
+                    ChatEntity(id = 0, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat", ref = cleanRef, createdAt = System.currentTimeMillis())
+                ).toInt()
+            }.getOrDefault(System.currentTimeMillis().toInt())
             _state.update {
                 it.copy(currentChatId = id, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans)
             }
@@ -149,7 +147,7 @@ class ChatViewModel(
         }
     }
 
-    fun openChat(chatId: Long) {
+    fun openChat(chatId: Int) {
         viewModelScope.launch {
             val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
             val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
@@ -166,7 +164,7 @@ class ChatViewModel(
         }
     }
 
-    fun deleteChat(chatId: Long) {
+    fun deleteChat(chatId: Int) {
         viewModelScope.launch {
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
             if (_state.value.currentChatId == chatId) {
@@ -189,9 +187,9 @@ class ChatViewModel(
             if (chatId == null) {
                 chatId = runCatching {
                     bibleDao.insertChat(
-                        ChatEntity(id = 0L, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())
-                    )
-                }.getOrDefault(System.currentTimeMillis())
+                        ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())
+                    ).toInt()
+                }.getOrDefault(System.currentTimeMillis().toInt())
                 _state.update {
                     it.copy(currentChatId = chatId, messages = emptyList(), currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "")
                 }
@@ -218,9 +216,6 @@ class ChatViewModel(
                 ""
             }
 
-            // FIX: was `var aiText = ""` + `aiText += chunk` per chunk.
-            // String += copies whole string every chunk -> O(n^2), jank on long answers.
-            // StringBuilder appends in O(1).
             val aiBuilder = StringBuilder()
             try {
                 aiRepository.askStreaming(
