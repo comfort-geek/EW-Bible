@@ -45,7 +45,9 @@ class HomeViewModel(
     }
 
     fun openVerse(verse: BibleEntity) {
-        // BibleEntity has bookId directly, no name lookup
-        openChapter(verse.bookId, verse.chapter)
+        if (!BookCatalog.isValid(verse.bookId, verse.chapter)) return
+        bibleViewModel.loadChapter(verse.bookId, verse.chapter, targetVerse = verse.verse)
+        openEWViewModel.loadChapter(verse.bookId, verse.chapter)
+        _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
     }
 }
