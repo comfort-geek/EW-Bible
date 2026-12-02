@@ -25,6 +25,7 @@ import com.ewbible.app.data.util.BookInfo
 @Composable
 fun BibleTab(viewModel: BibleViewModel) {
     val state by viewModel.state.collectAsState()
+    val highlights by viewModel.highlights.collectAsState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
 
@@ -37,7 +38,6 @@ fun BibleTab(viewModel: BibleViewModel) {
     var selectedVerse by remember { mutableStateOf<Int?>(null) }
     var showHighlightNotes by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
-    var highlights by remember { mutableStateOf<Map<Int, Color>>(emptyMap()) }
 
     // Scroll: normal = top (Card), Search = jump to verse
     // Item 0 = Card, Item 1 = Verse 1, Item 2 = Verse 2...
@@ -213,8 +213,8 @@ fun BibleTab(viewModel: BibleViewModel) {
                     panel = MaterialTheme.colorScheme.surfaceVariant,
                     gold = MaterialTheme.colorScheme.primary,
                     textColor = MaterialTheme.colorScheme.onSurface,
-                    onHighlightPicked = { color -> highlights = highlights + (selectedVerse!! to color) },
-                    onRemoveHighlight = { highlights = highlights - selectedVerse!! },
+                    onHighlightPicked = { color -> viewModel.saveHighlight(selectedVerse!!, color) },
+                    onRemoveHighlight = { viewModel.removeHighlight(selectedVerse!!) },
                     onDismiss = { showHighlightNotes = false }
                 )
                 NotesCard(
@@ -226,7 +226,10 @@ fun BibleTab(viewModel: BibleViewModel) {
                     gold = MaterialTheme.colorScheme.primary,
                     textColor = MaterialTheme.colorScheme.onSurface,
                     onNoteTextChange = { noteText = it },
-                    onSaveNote = { showHighlightNotes = false }
+                    onSaveNote = {
+                        viewModel.saveNote(selectedVerse!!, noteText)
+                        showHighlightNotes = false
+                    }
                 )
             }
         }
