@@ -8,7 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.ewbible.app.MainActivity
+import com.ewbible.app.mainactivity.MainActivity
 import com.ewbible.app.R
 import com.ewbible.app.data.database.AppDatabase
 import kotlinx.coroutines.CoroutineScope
