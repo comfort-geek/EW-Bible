@@ -199,7 +199,12 @@ class MainActivity : ComponentActivity() {
                         current.dao != null -> {
                             val dao = current.dao!!
                             val homeFactory = remember(dao) {
-                                HomeViewModelFactory(dao = dao, preferences = preferences, syncManager = current.syncManager)
+                                HomeViewModelFactory(
+                                    dao = dao,
+                                    preferences = preferences,
+                                    aiRepository = aiRepository,
+                                    syncManager = current.syncManager
+                                )
                             }
                             val chatFactory = remember(dao, aiRepository) {
                                 object : ViewModelProvider.Factory {
@@ -212,32 +217,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            val bibleFactory = remember(dao) {
-                                object : ViewModelProvider.Factory {
-                                    @Suppress("UNCHECKED_CAST")
-                                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                                        if (modelClass.isAssignableFrom(BibleViewModel::class.java)) {
-                                            return BibleViewModel(dao = dao) as T
-                                        }
-                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                                    }
-                                }
-                            }
-                            val openEWFactory = remember(dao, aiRepository) {
-                                object : ViewModelProvider.Factory {
-                                    @Suppress("UNCHECKED_CAST")
-                                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                                        if (modelClass.isAssignableFrom(OpenEWViewModel::class.java)) {
-                                            return OpenEWViewModel(dao = dao, aiRepository = aiRepository, syncManager = current.syncManager) as T
-                                        }
-                                        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                                    }
-                                }
-                            }
                             val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
                             val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
-                            val bibleViewModel: BibleViewModel = viewModel(factory = bibleFactory)
-                            val openEWViewModel: OpenEWViewModel = viewModel(factory = openEWFactory)
+                            val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
+                            val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
 
                             DisposableEffect(homeViewModel) {
                                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
