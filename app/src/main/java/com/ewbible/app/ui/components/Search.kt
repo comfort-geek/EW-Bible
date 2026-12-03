@@ -1,6 +1,5 @@
 package com.ewbible.app.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.logcat.CrashReporter
+import kotlinx.coroutines.delay
 
 enum class SearchFilter(val label: String) {
     ALL("All"),
@@ -55,48 +56,49 @@ private fun bookIdsFor(filter: SearchFilter): Set<Int> {
         SearchFilter.ALL -> BookCatalog.books.map { it.id }.toSet()
         SearchFilter.OT -> BookCatalog.oldTestament().map { it.id }.toSet()
         SearchFilter.NT -> BookCatalog.newTestament().map { it.id }.toSet()
-        // Matthew 40, Mark 41, Luke 42, John 43
         SearchFilter.GOSPEL -> setOf(40, 41, 42, 43)
-        // Isaiah 23, Jeremiah 24, Lamentations 25, Ezekiel 26, Daniel 27, Hosea 28 to Malachi 39, Revelation 66
         SearchFilter.PROPHECY -> setOf(23, 24, 25, 26, 27) + (28..39).toSet() + setOf(66)
-        // Joshua 6 to Esther 17, Acts 44
         SearchFilter.HISTORICAL -> (6..17).toSet() + setOf(44)
     }
 }
 
 @Composable
 fun SearchTab(
-    allVerses: List<BibleEntity>,
+    onSearch: suspend (String) -> List<BibleEntity>,
     onResultClick: (BibleEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(SearchFilter.ALL) }
+    var results by remember { mutableStateOf<List<BibleEntity>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
 
     val allowedIds = remember(filter) { bookIdsFor(filter) }
 
-    val results = remember(query, allVerses, allowedIds) {
-        if (query.isBlank()) emptyList()
-        else {
-            // FIX: search crash was silent / blank screen before - now logged
-            try {
-                val q = query.trim().lowercase()
-                allVerses.filter { it.bookId in allowedIds }.filter {
-                    val bookName = BookCatalog.name(it.bookId)
-                    it.text.lowercase().contains(q) ||
-                    bookName.lowercase().contains(q) ||
-                    "$bookName ${it.chapter}:${it.verse}".lowercase().contains(q)
-                }.take(100)
-            } catch (e: Exception) {
-                CrashReporter.bibleLog("SEARCH FAILED query='$query' filter=$filter: ${e.message}")
-                CrashReporter.recordNonFatal("SearchTab", e)
-                emptyList()
-            }
+    // FIX: Debounce + DAO query, NOT filtering 31k on main thread
+    // Typing "jesus" = 1 query after 300ms, not 5 scans of 31k verses
+    LaunchedEffect(query, filter) {
+        val q = query.trim()
+        if (q.length < 2) {
+            results = emptyList()
+            isSearching = false
+            return@LaunchedEffect
         }
+        delay(300) // wait for user to stop typing
+        isSearching = true
+        try {
+            val found = onSearch(q)
+            // Filter is cheap now - only 100 rows, not 31k
+            results = found.filter { it.bookId in allowedIds }.take(100)
+        } catch (e: Exception) {
+            CrashReporter.bibleLog("SEARCH FAILED query='$query' filter=$filter: ${e.message}")
+            CrashReporter.recordNonFatal("SearchTab", e)
+            results = emptyList()
+        }
+        isSearching = false
     }
 
     Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
-        // ✅ SEARCH CARD - not a box
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -138,7 +140,6 @@ fun SearchTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // ✅ 3 PER ROW, ALIGNED LEFT TO RIGHT, SAME WIDTH
         val filters = SearchFilter.entries
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             filters.chunked(3).forEach { rowFilters ->
@@ -170,7 +171,6 @@ fun SearchTab(
                             )
                         }
                     }
-                    // If last row has less than 3, fill empty space to keep alignment
                     repeat(3 - rowFilters.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
@@ -180,11 +180,11 @@ fun SearchTab(
 
         if (query.isNotBlank()) {
             Text(
-                "${results.size} results",
+                if (isSearching) "Searching..." else "${results.size} results",
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
             )
             LazyColumn {
-                items(results) { verse ->
+                items(results, key = { "${it.bookId}:${it.chapter}:${it.verse}" }) { verse ->
                     val bookName = BookCatalog.name(verse.bookId)
                     Column(
                         modifier = Modifier
