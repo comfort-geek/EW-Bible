@@ -175,13 +175,17 @@ class ChatViewModel(
             suppressRefSave = true
             try {
                 val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
-                val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
-                val liveRef = pendingScreenRef.ifBlank { entity.ref }
+                // Screen you're on wins over old chat ref. Old chat ref only as last fallback.
+                val liveRef = when {
+                    pendingScreenRef.isNotBlank() -> pendingScreenRef
+                    bibleRef.isNotBlank() -> bibleRef
+                    else -> entity.ref
+                }
                 bibleRef = liveRef
                 _state.update {
                     it.copy(
                         currentChatId = chatId,
-                        messages = msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") },
+                        messages = msgsMap(chatId),
                         currentBibleRef = liveRef,
                         currentTranslation = chatTranslation,
                         isLoading = false, streamingText = ""
@@ -191,6 +195,11 @@ class ChatViewModel(
                 suppressRefSave = false
             }
         }
+    }
+
+    private suspend fun msgsMap(chatId: Int): List<ChatMessage> {
+        val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
+        return msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") }
     }
 
     fun deleteChat(chatId: Int) {
@@ -247,7 +256,6 @@ class ChatViewModel(
             val wantsWebSearch = userAskedForWebSearch(q)
             val wantsWebSourcesExplicit = userAskedForWebSourcesExplicit(q)
 
-            // NEWS FIRST - before Bible
             val isNewsQuestion = isClearlyNews(q, history)
             val lastTopicWasBible = wasLastTopicBible(history)
             val hasBibleKeyword = hasBibleKeyword(q)
@@ -265,20 +273,12 @@ class ChatViewModel(
 
             val breakdown = isBreakdown(q)
             val effectiveRef = if (isBible) useRef else ""
-            // Bible mode even with NO passage + Web override marker
+            // Just context, no instructions. Model decides.
             val bibleContext = when {
                 isBible && useRef.isNotBlank() -> buildBibleContext(useRef, q, useTranslation, wantsWebSources, breakdown, wantsWebSearch, wantsWebSourcesExplicit)
                 isBible -> """
-                    *** BIBLE MODE - NO PASSAGE ON SCREEN ***
-                    User did NOT open AI from a specific passage, but this IS a Bible question.
-                    Answer from Scripture in $useTranslation. Quote verses where helpful.
-                    Do NOT say "I don't know what passage you're reading" - there is no passage, just answer the Bible question directly.
-                    ${if (wantsWebSearch) "*** USER EXPLICITLY REQUESTED WEB SEARCH ***\nUser asked for web search for this Bible question. Do NOT block web search. Use BOTH: DB verses (your knowledge) + Web results. If user asked for web sources, give real web URLs in Sources." else "Do NOT force web links / Sources unless user asked."}
-                    SOURCE RULE: ${when {
-                        wantsWebSourcesExplicit -> "User explicitly asked for WEB sources - give Sources as real web URLs + verse refs from DB."
-                        wantsWebSources -> "User asked for sources - give Sources as VERSE REFERENCES from DB (e.g. Genesis 1:1 NKJV), NOT web links."
-                        else -> "User did NOT ask for sources - Do NOT add Sources / links / URLs."
-                    }}
+                    Context: No passage open on screen. This is a Bible question.
+                    Translation: $useTranslation
                 """.trimIndent()
                 else -> ""
             }
@@ -336,20 +336,9 @@ class ChatViewModel(
             val txt = m.text.take(600).replace("\n", " ")
             "$who: $txt"
         }
-        val lastUser = history.lastOrNull { it.isUser }?.text ?: ""
         return """
-        *** CONVERSATION MEMORY - READ THIS FIRST ***
-        This is ONE continuous conversation. Do NOT treat the new question as standalone.
-        Previous conversation:
+        Conversation so far:
         $convo
-        MEMORY RULES - VERY IMPORTANT:
-        - Resolve ALL pronouns (he, him, his, she, her, they, them, it, that, this) from the conversation above.
-        - If user says "his health", "tell me about him", "what about her", it means the LAST PERSON discussed above.
-        - Example: If conversation was about Peter Mutharika and user says "his health", they mean Peter Mutharika's health. Do NOT switch to Donald Trump or any other person.
-        - Example: If conversation was about David and user says "what about his son?", they mean David's son. Stay in Bible mode.
-        - Do NOT switch topic/person unless user names a NEW person/place/topic explicitly.
-        - If user asks a follow-up, continue the SAME topic. Do not restart.
-        Last user topic: $lastUser
         Current question: $currentQ
         """.trimIndent()
     }
@@ -435,15 +424,6 @@ class ChatViewModel(
         ).any { q.contains(it) }
     }
 
-    private fun isClearlyUnrelated(question: String): Boolean {
-        val q = question.lowercase()
-        return listOf(
-            "weather", "news", "football", "soccer", "cricket", "stock", "bitcoin",
-            "crypto", "coding", "code", "python", "kotlin", "android studio",
-            "recipe", "cooking", "movie", "song", "music", "game"
-        ).any { q.contains(it) }
-    }
-
     private fun isBibleRelated(question: String): Boolean {
         val q = question.lowercase().trim()
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
@@ -459,7 +439,7 @@ class ChatViewModel(
     private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false, wantsWebSearch: Boolean = false, wantsWebSourcesExplicit: Boolean = false): String {
         val screenRef = ref.ifBlank { bibleRef }
         if (screenRef.isBlank()) return ""
-        val parsedScreen = parseRef(screenRef) ?: return ""
+        val parsedScreen = parseRef(screenRef) ?: return "Current passage: $screenRef ($requestedTranslation)"
         val questionRefRaw = extractVerseRef(question)
         val parsedQuestion = questionRefRaw?.let { parseRef(it) }
         val parsed = if (parsedQuestion != null && parsedQuestion.bookId != parsedScreen.bookId) {
@@ -488,50 +468,19 @@ class ChatViewModel(
                 CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
             } else ""
             val commentaryPlain = stripHtml(commentaryHtml).take(commentaryBudget)
-            val translationInstruction = if (requestedTranslation == "NKJV") {
-                "Translation: NKJV. Quote verses exactly from text below."
-            } else {
-                "User requested translation for AI answer: $requestedTranslation. " +
-                "Verses below are NKJV (Bible tab / local DB only has NKJV) for grounding. " +
-                "You already know $requestedTranslation. " +
-                "Answer/quote in $requestedTranslation, but do NOT claim NKJV text below is $requestedTranslation."
-            }
-            // SOURCE RULE: Bible sources = verse refs, Web sources = real URLs
-            val sourceRuleFixed = when {
-                wantsWebSourcesExplicit -> "User explicitly asked for WEB sources. Give Sources at end as BOTH: (1) Verse refs from DB below (e.g. Genesis 1:1 NKJV) + (2) Up to 3 real web URLs. Do NOT invent URLs."
-                wantsWebSources -> "User asked for sources. Give Sources as VERSE REFERENCES from DB text below (e.g. Genesis 1:1 NKJV), NOT web links. Do NOT invent biblegateway / biblehub URLs."
-                else -> "User did NOT ask for sources / links. Do NOT add any Sources section, do NOT add any links, do NOT add any URLs, do NOT add any web references."
-            }
-            val webOverride = if (wantsWebSearch) {
-                "*** USER EXPLICITLY REQUESTED WEB SEARCH ***\nUser asked for web search for this Bible question. Do NOT block web search. Use BOTH: DB verses below + Web results. If user asked for web sources, give real web URLs in Sources."
-            } else {
-                "Web search NOT requested for this Bible question. Use DB verses below. Do NOT force web links."
-            }
+            // Neutral context only - no instructions to the model.
+            // The model decides how to use it.
             """
-            $translationInstruction
-            $webOverride
-            SOURCE RULE - VERY IMPORTANT:
-            $sourceRuleFixed
-            BIBLE SOURCE RULE:
-            - The verses / summary / commentary below come from the LOCAL DATABASE (NKJV DB on the device). They are NOT from the web.
-            - NEVER present Bible verses as web links. NEVER invent a biblegateway.com / biblehub.com / gotquestions.org link for a Bible verse unless user explicitly asked for WEB sources AND you have real web results.
-            - If no web sources were asked for, just answer using the DB text below. No links needed.
-            *** YOU ARE NOT BLIND - READ THIS ***
-            User is RIGHT NOW reading this on screen, shown at the top of AiChatScreen:
-            CURRENT PASSAGE: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
-            - If user says "this", "this passage", "this chapter", "verse 5", "what does it mean", "summarize it", "why did he say that" - they mean THIS CURRENT PASSAGE above. Do NOT ask "which passage?".
-            - Do NOT say "I don't know what you're reading". You DO know - it is $bookName $chapter.
-            - Only if user names a DIFFERENT book (e.g. "what about Exodus 20?") should you switch.
-            - If question is unrelated (news, weather, coding, sports) - IGNORE this passage and answer normally.
-            PASSAGE: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""}
-            VERSES (NKJV, from local DB, max 3500 chars):
+            Current passage: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
+            User's question: $question
+            Verses (NKJV, from local DB):
             $versesRaw
-            SUMMARY (from local DB, max 1000 chars):
+            Summary (from local DB):
             $summaryCapped
-            COMMENTARY (plain text, from zlib compressed DB, total DB context = $totalBudget chars):
+            Commentary (from local DB):
             $commentaryPlain
             """.trimIndent()
-        }.getOrDefault("")
+        }.getOrDefault("Current passage: $screenRef ($requestedTranslation)")
     }
 
     private fun stripHtml(html: String): String {
