@@ -41,16 +41,15 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // ✅ FIX: Live ref must come from BibleViewModel (where BibleTab writes)
-    // HomeViewModel.currentRef NEVER updates when you change chapter in BibleTab,
-    // that's why it was stuck on Genesis 1.
+    // ✅ FIX: Build live ref from BibleViewModel - this is the ONLY source of truth
+    // for where the user is in the Bible. HomeViewModel.currentRef never updates
+    // when you change chapter in BibleTab, that's why it was stuck on Genesis 1.
     val bibleState by bibleViewModel.state.collectAsState()
-    val currentRef = bibleState.currentRef.ifBlank { state.currentRef }
-    val currentTranslation = bibleState.currentTranslation.ifBlank { "NKJV" }
+    val currentRef = "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
 
-    LaunchedEffect(showAiChat, currentRef, currentTranslation) {
+    LaunchedEffect(showAiChat, currentRef) {
         if (showAiChat && currentRef.isNotBlank()) {
-            chatViewModel.setScreenContext(currentRef, currentTranslation)
+            chatViewModel.setScreenContext(currentRef, "NKJV")
         }
     }
 
