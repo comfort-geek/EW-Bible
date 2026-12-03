@@ -18,7 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -207,9 +206,9 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        current == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        // REMOVED: CircularProgressIndicator - was showing as frozen dot, not spinning
+                        // Blank while DB loads, HomeScreen appears when ready
+                        current == null -> Box(Modifier.fillMaxSize()) {}
                         current.startupError != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
