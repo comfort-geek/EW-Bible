@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.entity.BookEntity
@@ -13,6 +14,8 @@ import com.ewbible.app.data.entity.HighlightEntity
 import com.ewbible.app.data.entity.MessageEntity
 import com.ewbible.app.data.entity.NoteEntity
 import com.ewbible.app.data.entity.ReadingPlanProgressEntity
+import java.io.File
+import java.io.FileOutputStream
 
 @Database(
     entities = [
@@ -42,8 +45,48 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ewbible.db"
                 )
-                    .createFromAsset("ewbible.db")
                     .fallbackToDestructiveMigration(true)
+                    .addCallback(object : RoomDatabase.Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            try {
+                                val ctx = context.applicationContext
+                                val seedFile = File(ctx.cacheDir, "seed.db")
+                                ctx.assets.open("ewbible_seed.db").use { input ->
+                                    FileOutputStream(seedFile).use { out ->
+                                        input.copyTo(out)
+                                    }
+                                }
+                                db.execSQL("ATTACH DATABASE '${seedFile.absolutePath}' AS seed")
+
+                                // ALL tables - in FK-safe order
+                                // chats BEFORE messages, because messages needs chatId
+                                val tables = listOf(
+                                    "books",
+                                    "bible",
+                                    "commentary",
+                                    "chats",
+                                    "messages",
+                                    "highlights",
+                                    "notes",
+                                    "reading_plan_progress"
+                                )
+                                for (table in tables) {
+                                    try {
+                                        db.execSQL("INSERT INTO $table SELECT * FROM seed.$table")
+                                        android.util.Log.d("SEED", "seeded $table")
+                                    } catch (e: Exception) {
+                                        android.util.Log.e("SEED", "seed failed for $table", e)
+                                    }
+                                }
+
+                                db.execSQL("DETACH DATABASE seed")
+                                seedFile.delete()
+                            } catch (e: Exception) {
+                                android.util.Log.e("SEED", "seed failed", e)
+                            }
+                        }
+                    })
                     .build()
                 INSTANCE = instance
                 instance
