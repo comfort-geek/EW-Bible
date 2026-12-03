@@ -6,10 +6,13 @@ import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.logcat.CrashReporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class OpenEWState(
     val bookId: Int = 1,
@@ -21,8 +24,6 @@ data class OpenEWState(
     val error: String? = null
 )
 
-// Parsed verse ref: John 3:16 -> bookId, chapter 3, verses 16..16
-// Matthew 6:6-8 -> bookId, chapter 6, verses 6..8
 data class ParsedVerseRef(
     val bookId: Int,
     val bookName: String,
@@ -34,6 +35,10 @@ data class ParsedVerseRef(
         get() = if (verseFrom == verseTo) "$bookName $chapter:$verseFrom"
         else "$bookName $chapter:$verseFrom-$verseTo"
 }
+
+// FIX: Compile once, not on every verse tap
+private val VERSE_REF_REGEX = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 class OpenEWViewModel(
     private val dao: BibleDao
@@ -48,12 +53,9 @@ class OpenEWViewModel(
         loadChapter(1, 1)
     }
 
-    // --- Verse popup: parse + fetch ---
-
     fun parseVerseRef(ref: String): ParsedVerseRef? {
-        val cleaned = ref.trim().replace(Regex("\\s+"), " ")
-        // Book + chapter:verse[-verse]
-        val match = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""").find(cleaned) ?: return null
+        val cleaned = ref.trim().replace(WHITESPACE_REGEX, " ")
+        val match = VERSE_REF_REGEX.find(cleaned) ?: return null
         val bookPart = match.groupValues[1].trim()
         val chapter = match.groupValues[2].toIntOrNull() ?: return null
         val verseFrom = match.groupValues[3].toIntOrNull() ?: return null
@@ -63,7 +65,6 @@ class OpenEWViewModel(
         return ParsedVerseRef(bookId, bookName, chapter, verseFrom, verseTo)
     }
 
-    // Single source of truth: BookCatalog only, no duplicate map here
     private fun resolveBookId(bookPart: String): Int? {
         return BookCatalog.idOrNull(bookPart)
     }
@@ -71,9 +72,10 @@ class OpenEWViewModel(
     suspend fun getVerseText(ref: String): String? {
         return try {
             val parsed = parseVerseRef(ref) ?: return null
-            val verses = dao.getVerseRange(
-                parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo
-            )
+            // FIX: DB read on IO, not Main
+            val verses = withContext(Dispatchers.IO) {
+                dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
+            }
             if (verses.isEmpty()) return null
             verses.joinToString(" ") { "${it.verse}. ${it.text}" }
         } catch (e: Exception) {
@@ -87,7 +89,7 @@ class OpenEWViewModel(
             val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
             CrashReporter.bibleLog("COMMENTARY LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
             CrashReporter.recordNonFatal("CommentaryLoad", e)
-            _state.value = _state.value.copy(isLoading = false, error = "Invalid book/chapter")
+            _state.update { it.copy(isLoading = false, error = "Invalid book/chapter") }
             return
         }
         loadJob?.cancel()
@@ -98,54 +100,55 @@ class OpenEWViewModel(
             CrashReporter.setState(bookName, chapter, "Commentary", -1)
             CrashReporter.breadcrumb("COMMENTARY: loading book=$bookName ($bookId) chapter=$chapter")
 
-            _state.value = _state.value.copy(
-                bookId = bookId,
-                bookName = bookName,
-                chapter = chapter,
-                totalChapters = totalChapters,
-                isLoading = true,
-                error = null
-            )
-
-            try {
-                val compressed = dao.getCommentaryCompressed(bookId, chapter)
-
-                if (compressed == null || compressed.isEmpty()) {
-                    val e = IllegalStateException("No commentary in DB for bookId=$bookId ($bookName) chapter=$chapter - 0 bytes")
-                    CrashReporter.bibleLog("COMMENTARY EMPTY book=$bookName ($bookId) chapter=$chapter - null/empty from DB")
-                    CrashReporter.recordNonFatal("CommentaryLoad-Empty", e)
-                    _state.value = _state.value.copy(isLoading = false, html = "", error = "No commentary found for $bookName $chapter")
-                    return@launch
-                }
-
-                val html = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
-
-                if (html.isBlank()) {
-                    val e = IllegalStateException("Commentary decompressed to empty for bookId=$bookId ($bookName) chapter=$chapter - compressedBytes=${compressed.size}")
-                    CrashReporter.bibleLog("COMMENTARY DECODE EMPTY book=$bookName chapter=$chapter compressedBytes=${compressed.size}")
-                    CrashReporter.recordNonFatal("CommentaryLoad-DecodeEmpty", e)
-                    _state.value = _state.value.copy(isLoading = false, html = "", error = "Commentary is empty for $bookName $chapter")
-                    return@launch
-                }
-
-                CrashReporter.bibleLog("COMMENTARY LOADED book=$bookName chapter=$chapter htmlChars=${html.length}")
-                _state.value = OpenEWState(
+            _state.update {
+                it.copy(
                     bookId = bookId,
                     bookName = bookName,
                     chapter = chapter,
                     totalChapters = totalChapters,
-                    html = html,
-                    isLoading = false,
+                    isLoading = true,
                     error = null
                 )
+            }
 
+            try {
+                // FIX: ALL heavy work on IO - DB + GZIP decompress + HTML build
+                // Before: this ran on Main and froze swipe / scroll
+                val html: String? = withContext(Dispatchers.IO) {
+                    val compressed = dao.getCommentaryCompressed(bookId, chapter)
+                    if (compressed == null || compressed.isEmpty()) return@withContext null
+                    val decoded = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
+                    if (decoded.isBlank()) null else decoded
+                }
+
+                if (html == null) {
+                    _state.update { it.copy(isLoading = false, html = "", error = "No commentary found for $bookName $chapter") }
+                    return@launch
+                }
+
+                CrashReporter.bibleLog("COMMENTARY LOADED book=$bookName chapter=$chapter htmlChars=${html.length}")
+                _state.update {
+                    it.copy(
+                        bookId = bookId,
+                        bookName = bookName,
+                        chapter = chapter,
+                        totalChapters = totalChapters,
+                        html = html,
+                        isLoading = false,
+                        error = null
+                    )
+                }
+
+                // Preload next chapter in background - also on IO, don't block UI
                 try {
                     CommentaryHelper.preloadNext(
                         scope = viewModelScope,
                         currentBookId = bookId,
                         currentChapter = chapter,
                         totalChapters = totalChapters,
-                        loader = { b, c -> dao.getCommentaryCompressed(b, c) }
+                        loader = { b, c ->
+                            withContext(Dispatchers.IO) { dao.getCommentaryCompressed(b, c) }
+                        }
                     )
                 } catch (e: Exception) {
                     CrashReporter.bibleLog("COMMENTARY PRELOAD FAILED book=$bookName chapter=$chapter error=${e.message}")
@@ -154,7 +157,7 @@ class OpenEWViewModel(
             } catch (e: Exception) {
                 CrashReporter.bibleLog("COMMENTARY LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
                 CrashReporter.recordNonFatal("CommentaryLoad", e)
-                _state.value = _state.value.copy(isLoading = false, html = "", error = "Failed to load commentary: ${e.message}")
+                _state.update { it.copy(isLoading = false, html = "", error = "Failed to load commentary: ${e.message}") }
             }
         }
     }
