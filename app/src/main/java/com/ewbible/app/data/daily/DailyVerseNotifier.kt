@@ -11,54 +11,48 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.ewbible.app.MainActivity
+import com.ewbible.app.R
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.util.BookCatalog
+import com.ewbible.app.mainactivity.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 
 object DailyVerseNotifier {
 
     private const val CHANNEL_ID = "daily_verse"
     private const val NOTIFICATION_ID = 1001
 
-    // FIX 1: One app-wide scope, never leaks, one failure doesn't kill it
+    // FIX: One scope, never leaks. Before: CoroutineScope(Dispatchers.IO) created every open
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun hasPermission(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            context, Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    // Call this once per app open from MainActivity.onCreate()
+    // Call this once per app open from MainActivity, AFTER dao is ready
     fun showVerseOnAppOpen(context: Context, dao: BibleDao) {
-        if (!hasPermission(context)) return
-
-        // FIX: Use applicationContext - don't hold Activity
         val appContext = context.applicationContext
+
+        // Android 13+ needs permission - if not granted, skip silently
+        // MainActivity will call this again after user grants it
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+        }
 
         scope.launch {
             try {
-                // FIX 2: count + offset is instant, no ORDER BY RANDOM() full scan
-                val count = dao.getVerseCount()
-                if (count <= 0) return@launch
-                val offset = Random.nextInt(count)
-                val verse = dao.getVerseByOffset(offset) ?: dao.getRandomVerse() ?: return@launch
-
+                val verse = dao.getRandomVerse() ?: return@launch
                 val bookName = runCatching { BookCatalog.name(verse.bookId) }.getOrNull() ?: "Bible"
-                val title = "Daily Verse • $bookName ${verse.chapter}:${verse.verse}"
+                val title = "Daily Verse \u2022 $bookName ${verse.chapter}:${verse.verse}"
                 val text = verse.text
 
                 withContext(Dispatchers.Main) {
                     showNotification(appContext, title, text, verse.bookId, verse.chapter)
                 }
             } catch (e: Exception) {
+                // Never crash app open because notification failed
                 e.printStackTrace()
             }
         }
@@ -73,6 +67,7 @@ object DailyVerseNotifier {
     ) {
         createChannel(context)
 
+        // Tap notification -> opens app
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             putExtra("open_book_id", bookId)
@@ -84,9 +79,9 @@ object DailyVerseNotifier {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            // FIX 3: Use a drawable small icon, not mipmap launcher
-            // Add res/drawable/ic_verse.xml (white bell / book) and use R.drawable.ic_verse
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            // FIX: drawable icon, not mipmap - mipmap can crash setSmallIcon on some devices
+            // If you don't have ic_notification yet, create one: res/drawable/ic_notification.xml (a bell / book)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -107,7 +102,6 @@ object DailyVerseNotifier {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Daily Verse",
-                // FIX: DEFAULT not HIGH - HIGH pops a heads-up every time you open app
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Shows a verse every time you open the app"
