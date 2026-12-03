@@ -18,20 +18,24 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
@@ -54,27 +57,26 @@ private val VERSE_REGEX: Regex by lazy {
     Regex("\\b(?:$names)\\s+\\d+:\\d+(?:-\\d+)?\\b")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenEWTab(
     viewModel: OpenEWViewModel,
-    onReadBible: (String) -> Unit = {}
+    onReadBible: (String) -> Unit = {},
+    // FIX 3 - font size now comes from Settings, not hardcoded
+    fontSizeSp: Float = 18f
 ) {
     val state by viewModel.state.collectAsState()
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
-    var pickingChapter by remember { mutableStateOf(false) }
-    var tempBook by remember { mutableStateOf<BookInfo?>(null) }
+    var expandedBookId by remember { mutableStateOf<String?>(null) }
 
     var selectedVerse by remember { mutableStateOf<String?>(null) }
     var popupText by remember { mutableStateOf<String?>(null) }
     var popupLoading by remember { mutableStateOf(false) }
 
-    // SWIPE STATE - Horizontal only, vertical scroll passes through
     var totalDrag by remember { mutableStateOf(0f) }
-    val swipeState = rememberDraggableState { delta ->
-        totalDrag += delta
-    }
+    val swipeState = rememberDraggableState { delta -> totalDrag += delta }
 
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
@@ -88,59 +90,61 @@ fun OpenEWTab(
         popupLoading = false
     }
 
+    // FIX 4 - Verse popup is now a BOTTOM SHEET, not a middle Dialog
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
-        Dialog(onDismissRequest = { selectedVerse = null }) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(8.dp)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = displayName,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFC9A227),
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    when {
-                        popupLoading -> {
-                            Text("Loading...", fontSize = 15.sp, color = Color.Gray)
-                        }
-                        !popupText.isNullOrBlank() -> {
-                            Text(text = popupText!!, fontSize = 15.sp, lineHeight = 22.sp)
-                        }
-                        else -> {
-                            Text(
-                                text = "Verse not found. Tap Read Bible below to read $displayName in full context.",
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
-                                color = Color.Gray
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            val toOpen = displayName
-                            selectedVerse = null
-                            onReadBible(toOpen)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC9A227))
-                    ) {
-                        Text("Read Bible", color = Color.White, fontWeight = FontWeight.Bold)
+        ModalBottomSheet(
+            onDismissRequest = { selectedVerse = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp).padding(bottom = 24.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9A227), modifier = Modifier.weight(1f))
+                    IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
+                    !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                    else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = { val toOpen = displayName; selectedVerse = null; onReadBible(toOpen) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC9A227))
+                ) { Text("Read Bible", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+
+    // FIX 5 - Book picker: ONLY Old / New Testament, tap Book = expand / collapse chapters
+    if (showPicker) {
+        ModalBottomSheet(
+            onDismissRequest = { showPicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            val allBooks = BookCatalog.books
+            val otBooks = allBooks.take(39)
+            val ntBooks = allBooks.drop(39)
+
+            LazyColumn(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                item { SectionHeader("Old Testament") }
+                items(otBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                    showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                }) }
+                item { SectionHeader("New Testament") }
+                items(ntBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                    showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                }) }
+                item { Spacer(Modifier.height(32.dp)) }
             }
         }
     }
@@ -151,32 +155,9 @@ fun OpenEWTab(
                 text = "${state.bookName} ${state.chapter} ▼",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable {
-                    pickingChapter = false
-                    tempBook = null
-                    showPicker = true
-                }
+                modifier = Modifier.clickable { showPicker = true }
             )
-            DropdownMenu(expanded = showPicker, onDismissRequest = { showPicker = false }) {
-                if (!pickingChapter) {
-                    Text(text = "  Select Book", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    BookCatalog.books.forEach { book ->
-                        DropdownMenuItem(text = { Text(book.name) }, onClick = { tempBook = book; pickingChapter = true })
-                    }
-                } else {
-                    val book = tempBook ?: BookCatalog.books.first()
-                    DropdownMenuItem(text = { Text("← Back to ${book.name}") }, onClick = { pickingChapter = false })
-                    Text(text = "  ${book.name} - Select Chapter", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    (1..book.chapters).forEach { chap ->
-                        DropdownMenuItem(text = { Text("Chapter $chap") }, onClick = {
-                            showPicker = false; pickingChapter = false; viewModel.loadChapter(book.id, chap)
-                        })
-                    }
-                }
-            }
         }
-
-        // NO Prev/Next buttons - swipe only
 
         if (state.isLoading && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -195,21 +176,13 @@ fun OpenEWTab(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
-                    // LEFT / RIGHT SWIPE - Horizontal only, vertical scroll NOT blocked
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
                     .draggable(
                         state = swipeState,
                         orientation = Orientation.Horizontal,
                         onDragStopped = {
-                            if (totalDrag > 120f) {
-                                // Swipe RIGHT = previous chapter
-                                viewModel.previousChapter()
-                            } else if (totalDrag < -120f) {
-                                // Swipe LEFT = next chapter
-                                viewModel.nextChapter()
-                            }
+                            if (totalDrag > 120f) viewModel.previousChapter()
+                            else if (totalDrag < -120f) viewModel.nextChapter()
                             totalDrag = 0f
                         }
                     )
@@ -219,13 +192,18 @@ fun OpenEWTab(
                         AndroidView(
                             factory = { ctx ->
                                 TextView(ctx).apply {
-                                    textSize = 15f
+                                    // Default, will be overwritten in update
+                                    textSize = fontSizeSp
                                     setLineSpacing(0f, 1.35f)
                                     movementMethod = LinkMovementMethod.getInstance()
                                     highlightColor = android.graphics.Color.TRANSPARENT
                                 }
                             },
                             update = { tv ->
+                                // FIX 3 - This is what makes Settings font size actually work
+                                if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
+                                    tv.textSize = fontSizeSp
+                                }
                                 val spanned = Html.fromHtml(state.html, Html.FROM_HTML_MODE_COMPACT)
                                 val builder = SpannableStringBuilder(spanned)
                                 VERSE_REGEX.findAll(builder.toString()).forEach { match ->
@@ -252,10 +230,43 @@ fun OpenEWTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else if (!state.isLoading) {
-                        Text("No commentary for this chapter.", fontSize = 15.sp)
+                        Text("No commentary for this chapter.", fontSize = fontSizeSp.sp)
                     }
                     Spacer(Modifier.height(32.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp))
+}
+
+@Composable
+private fun BookRow(
+    book: BookInfo,
+    expandedBookId: String?,
+    onToggle: () -> Unit,
+    onChapter: (Int) -> Unit
+) {
+    val expanded = expandedBookId == book.id
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = book.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
+        }
+        if (expanded) {
+            (1..book.chapters).forEach { chap ->
+                Text(
+                    text = "Chapter $chap",
+                    fontSize = 15.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
+                )
             }
         }
     }
