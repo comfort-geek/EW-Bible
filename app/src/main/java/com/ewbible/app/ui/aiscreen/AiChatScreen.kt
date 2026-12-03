@@ -364,16 +364,14 @@ fun AiChatScreen(
         viewModel.loadChats()
     }
 
-    // ✅ FIXED: Don't create a DB chat on open. send() creates it on first question.
-    // Before: every open -> startNewChat() -> empty "Genesis 1" chat piled up in History.
-    // Now: open shows empty / last chat, no DB write until user actually asks.
+    // ✅ RESUME + MULTI-CONVERSATION
+    // Don't create a DB chat on open. Resume last chat if any.
+    // User switches chats ONLY via History sheet or + button.
     LaunchedEffect(state.chatsLoaded) {
         if (!state.chatsLoaded) return@LaunchedEffect
-        // No startNewChat() here on purpose.
-        // If you want to resume last chat on open, uncomment:
-        // if (state.currentChatId == null && state.chats.isNotEmpty()) {
-        //     viewModel.openChat(state.chats.first().id)
-        // }
+        if (state.currentChatId == null && state.chats.isNotEmpty()) {
+            viewModel.openChat(state.chats.first().id)
+        }
     }
 
     var userAtBottom by remember { mutableStateOf(true) }
@@ -419,21 +417,51 @@ fun AiChatScreen(
     val gray = remember { Color.Gray }
     val titleText = "Ask Anything"
     val thinkingText = "Thinking..."
+    // Show current chat ref if any, else screen ref
+    val headerRef = state.currentBibleRef.ifBlank { currentRef }
+    val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
     if (showHistory) {
         ModalBottomSheet(onDismissRequest = { showHistory = false }) {
-            Text("Chat History", fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
-            LazyColumn(modifier = Modifier.fillMaxHeight(0.6f), contentPadding = PaddingValues(bottom = 16.dp)) {
-                items(state.chats, key = { it.id }) { chat ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { viewModel.openChat(chat.id); showHistory = false }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(chat.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(chat.ref, fontSize = 12.sp, color = gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(modifier = Modifier.fillMaxHeight(0.7f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Chat History", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    // ✅ New conversation from History too
+                    TextButton(onClick = {
+                        viewModel.startNewChat(currentRef, selectedTranslation)
+                        showHistory = false
+                    }) { Text("New Chat", color = gold, fontWeight = FontWeight.Bold) }
+                }
+                if (state.chats.isEmpty()) {
+                    Text("No chats yet. Tap New Chat to start.", color = gray, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                        items(state.chats, key = { it.id }) { chat ->
+                            val isActive = chat.id == state.currentChatId
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(if (isActive) panel else Color.Transparent)
+                                    .clickable { viewModel.openChat(chat.id); showHistory = false }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        chat.title,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isActive) gold else textColor
+                                    )
+                                    Text(chat.ref, fontSize = 12.sp, color = gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (isActive) Text("Current", fontSize = 11.sp, color = gold, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(onClick = { viewModel.deleteChat(chat.id) }) { Icon(Icons.Default.Delete, null, tint = gray) }
+                            }
                         }
-                        IconButton(onClick = { viewModel.deleteChat(chat.id) }) { Icon(Icons.Default.Delete, null) }
                     }
                 }
             }
@@ -447,19 +475,29 @@ fun AiChatScreen(
                 Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, null, tint = textColor) }
                     IconButton(onClick = { showHistory = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.History, null, tint = textColor) }
-                    Text(
-                        text = titleText,
-                        color = textColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (currentRef.isNotBlank()) {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = currentRef,
+                            text = titleText,
+                            color = textColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (currentChatTitle.isNotBlank()) {
+                            Text(
+                                text = currentChatTitle,
+                                color = gray,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (headerRef.isNotBlank()) {
+                        Text(
+                            text = headerRef,
                             color = gold,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -469,6 +507,7 @@ fun AiChatScreen(
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
+                    // ✅ + = New Conversation, clean history, no confusion
                     IconButton(onClick = { viewModel.startNewChat(currentRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -491,31 +530,52 @@ fun AiChatScreen(
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
-            ) {
-                items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
-                    MessageBubble(
-                        text = msg.text,
-                        isUser = msg.isUser,
-                        textColor = textColor,
-                        gold = gold,
-                        panel = panel,
-                        showSources = showSourcesById[msg.id] ?: false,
-                        provider = msg.provider
-                    )
+            // ✅ Empty state for multi-chat: show hint, don't auto-create DB chat
+            if (state.messages.isEmpty() && !state.isLoading) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (state.currentChatId == null && state.chats.isNotEmpty()) "Resuming your last chat..." else if (headerRef.isNotBlank()) "Ask about $headerRef" else "Ask anything",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = textColor
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Tap + for a new conversation.\nTap History to switch chats.",
+                            fontSize = 13.sp,
+                            color = gray,
+                            lineHeight = 19.sp
+                        )
+                    }
                 }
-                if (state.isLoading) {
-                    item(key = "loading", contentType = "loading") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                            Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
-                                if (state.streamingText.isNotEmpty()) {
-                                    LinkText(text = displayStreaming, color = textColor, modifier = Modifier.fillMaxWidth())
-                                } else {
-                                    Text(text = thinkingText, color = textColor, fontSize = 15.sp)
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
+                ) {
+                    items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { msg ->
+                        MessageBubble(
+                            text = msg.text,
+                            isUser = msg.isUser,
+                            textColor = textColor,
+                            gold = gold,
+                            panel = panel,
+                            showSources = showSourcesById[msg.id] ?: false,
+                            provider = msg.provider
+                        )
+                    }
+                    if (state.isLoading) {
+                        item(key = "loading", contentType = "loading") {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                                    if (state.streamingText.isNotEmpty()) {
+                                        LinkText(text = displayStreaming, color = textColor, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        Text(text = thinkingText, color = textColor, fontSize = 15.sp)
+                                    }
                                 }
                             }
                         }
@@ -560,6 +620,8 @@ fun AiChatScreen(
                     onClick = {
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
+                        // ✅ Send uses current chat's ref if set, else screen ref
+                        // This keeps Genesis 12 chat on Genesis 12 even after you switch Bible tabs
                         val refToSend = state.currentBibleRef.ifBlank { currentRef }
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
