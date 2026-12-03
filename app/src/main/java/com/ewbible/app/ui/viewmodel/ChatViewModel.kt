@@ -57,9 +57,7 @@ class ChatViewModel(
 
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
-    // ✅ FIX: while we are restoring / switching chats, never overwrite the DB ref
     private var suppressRefSave: Boolean = false
-    // ✅ FIX: ref from BibleTab, only used for a NEW chat, never forced into an open chat
     private var pendingScreenRef: String = ""
 
     private val availableModelsV13 = listOf(
@@ -85,15 +83,10 @@ class ChatViewModel(
 
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
-        if (cleanRef == bibleRef) return
+        if (cleanRef.isBlank() || cleanRef == bibleRef) return
         bibleRef = cleanRef
+        pendingScreenRef = cleanRef
         _state.update { it.copy(currentBibleRef = cleanRef) }
-        // ✅ FIX: do NOT save screen ref into an existing chat's DB row
-        // The chat keeps its own ref. Screen ref is only for new chats.
-        if (!suppressRefSave) {
-            // Only save if this chat was created for this ref (handled in send/startNewChat)
-            // Intentionally no DB write here anymore.
-        }
     }
 
     fun setChatTranslation(translation: String) {
@@ -104,11 +97,14 @@ class ChatViewModel(
     }
 
     fun setScreenContext(ref: String, translation: String) {
-        // ✅ FIX: remember it for new chats, do NOT overwrite open chat
+        // ✅ FIX: LIVE Bible ref must update state immediately
         val cleanRef = ref.trim()
-        if (cleanRef.isNotBlank()) pendingScreenRef = cleanRef
+        if (cleanRef.isNotBlank()) {
+            pendingScreenRef = cleanRef
+            bibleRef = cleanRef
+            _state.update { it.copy(currentBibleRef = cleanRef) }
+        }
         if (translation.isNotBlank()) setChatTranslation(translation)
-        // Do NOT call setBibleRef() here - that was overwriting the open chat's ref
     }
 
     private fun saveRefToCurrentChat(ref: String) {
@@ -117,7 +113,6 @@ class ChatViewModel(
         viewModelScope.launch {
             runCatching {
                 val existing = bibleDao.getChatById(chatId) ?: return@launch
-                // Only update if chat still has empty / placeholder ref, or we are explicitly creating it
                 if (existing.ref.isBlank() || existing.ref == "New Chat") {
                     bibleDao.updateChat(existing.copy(ref = ref))
                 }
@@ -146,11 +141,9 @@ class ChatViewModel(
     }
 
     fun startNewChat(ref: String, translation: String = chatTranslation) {
-        // ✅ FIX: if current chat is empty (no messages), reuse it instead of creating another empty row
         val currentId = _state.value.currentChatId
         val currentMsgs = _state.value.messages
         if (currentId != null && currentMsgs.isEmpty()) {
-            // Just retitle / re-ref the empty chat, don't create a new one
             val cleanRef = ref.trim().ifBlank { pendingScreenRef }
             val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
             bibleRef = cleanRef
@@ -172,7 +165,6 @@ class ChatViewModel(
         val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
         bibleRef = cleanRef
         chatTranslation = cleanTrans
-        // ✅ FIX: don't create DB row yet. Create on first send() - no empty chats in History
         suppressRefSave = true
         _state.update {
             it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans)
@@ -186,13 +178,14 @@ class ChatViewModel(
             try {
                 val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
                 val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
-                bibleRef = entity.ref
-                pendingScreenRef = entity.ref
+                // ✅ FIX: Do NOT overwrite live Bible ref with old chat ref
+                val liveRef = pendingScreenRef.ifBlank { entity.ref }
+                bibleRef = liveRef
                 _state.update {
                     it.copy(
                         currentChatId = chatId,
                         messages = msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") },
-                        currentBibleRef = entity.ref,
+                        currentBibleRef = liveRef,
                         currentTranslation = chatTranslation,
                         isLoading = false, streamingText = ""
                     )
@@ -216,18 +209,16 @@ class ChatViewModel(
     fun send(question: String, ref: String, image: Bitmap?, translation: String) {
         val q = question.trim()
         if (q.isBlank()) return
-        // ✅ FIX: use the OPEN chat's ref, not the BibleTab ref, if a chat is already open
-        // If no chat is open, use passed ref -> pendingScreenRef
-        val openChatRef = if (_state.value.currentChatId != null) _state.value.currentBibleRef else ""
+        // ✅ FIX: LIVE ref wins - passed ref > pendingScreenRef > bibleRef
         val useRef = when {
-            openChatRef.isNotBlank() -> openChatRef
-            ref.isNotBlank() -> ref
+            ref.isNotBlank() -> ref.trim()
             pendingScreenRef.isNotBlank() -> pendingScreenRef
-            else -> bibleRef
+            bibleRef.isNotBlank() -> bibleRef
+            else -> _state.value.currentBibleRef
         }
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        // Update in-memory only, don't overwrite DB
         bibleRef = useRef
+        pendingScreenRef = useRef
         chatTranslation = useTranslation
         _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
 
