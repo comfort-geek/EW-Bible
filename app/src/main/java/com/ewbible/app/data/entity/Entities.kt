@@ -43,6 +43,7 @@ data class CommentaryEntity(
     override fun hashCode(): Int {
         var r = bookId
         r = 31 * r + chapter
+        r = 31 * r + chapter
         r = 31 * r + htmlCompressed.contentHashCode()
         return r
     }
@@ -88,5 +89,6 @@ data class NoteEntity(
 @Entity(tableName = "reading_plan_progress", primaryKeys = ["planId", "day"])
 data class ReadingPlanProgressEntity(
     @ColumnInfo(name = "planId") val planId: String,
-    @ColumnInfo(name = "day") val day: Int
+    @ColumnInfo(name = "day") val day: Int,
+    @ColumnInfo(name = "completedAt") val completedAt: Long = 0L
 )
