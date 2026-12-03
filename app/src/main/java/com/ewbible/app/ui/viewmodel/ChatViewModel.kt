@@ -220,7 +220,7 @@ class ChatViewModel(
             pendingScreenRef.isNotBlank() -> pendingScreenRef
             bibleRef.isNotBlank() -> bibleRef
             else -> _state.value.currentBibleRef
-        }
+        }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
         bibleRef = useRef
         pendingScreenRef = useRef
@@ -261,21 +261,48 @@ class ChatViewModel(
             val hasBibleKeyword = hasBibleKeyword(q)
             val isPronounFollowUp = isPronounFollowUp(q)
 
+            // --- DYNAMIC CONTEXT, NO PROMPTS / NO INSTRUCTIONS ---
+            // Rebuilt for every message from what is true RIGHT NOW:
+            // 1. If user names a passage in THIS message, that wins.
+            // 2. Else, whatever passage is open on screen right now.
+            // 3. Else, no passage.
+            val questionRef = extractVerseRef(q)
+            val activeRef = when {
+                questionRef != null -> questionRef
+                useRef.isNotBlank() -> useRef
+                else -> ""
+            }
+
+            // "this / that / it / this chapter / this passage" with a passage open
+            // means that open passage. This fixes "tell me what this chapter means"
+            // on Genesis 1 being treated as no-passage.
+            val isAboutOpenPassage = useRef.isNotBlank() && (
+                q.contains("this") || q.contains("that") || q.contains("it ") ||
+                q.contains("chapter") || q.contains("passage") || q.contains("verse") ||
+                q.contains("psalm") || q.contains("explain") || q.contains("mean") ||
+                q.contains("summar") || q.contains("break") || isPronounFollowUp ||
+                q.split(" ").size <= 10
+            )
+
             val isBible = when {
-                isNewsQuestion -> false
+                isNewsQuestion && !isAboutOpenPassage && questionRef == null -> false
                 hasBibleKeyword -> true
+                isAboutOpenPassage -> true
                 isBreakdown(q) -> true
-                extractVerseRef(q) != null -> true
+                questionRef != null -> true
                 isPronounFollowUp -> lastTopicWasBible
                 q.split(" ").size <= 8 && history.isNotEmpty() -> lastTopicWasBible
                 else -> isBibleRelated(q)
             }
 
             val breakdown = isBreakdown(q)
-            val effectiveRef = if (isBible) useRef else ""
-            // Just context, no instructions. Model decides.
+
+            // If user named a new passage, use it. If question is Bible, use activeRef.
+            // If question is NOT Bible (news, etc.), send no Bible context.
+            // Model decides what to do with whatever context it gets.
+            val effectiveRef = if (isBible) activeRef else ""
             val bibleContext = when {
-                isBible && useRef.isNotBlank() -> buildBibleContext(useRef, q, useTranslation, wantsWebSources, breakdown, wantsWebSearch, wantsWebSourcesExplicit)
+                isBible && activeRef.isNotBlank() -> buildBibleContext(activeRef, q, useTranslation, wantsWebSources, breakdown, wantsWebSearch, wantsWebSourcesExplicit)
                 isBible -> """
                     Context: No passage open on screen. This is a Bible question.
                     Translation: $useTranslation
@@ -374,7 +401,9 @@ class ChatViewModel(
         return listOf(
             "bible", "scripture", "verse", "psalm", "gospel", "pray", "prayer",
             "this verse", "this chapter", "this passage", "the passage", "this psalm",
-            "explain this", "summarize this", "what does this mean", "meaning of this"
+            "what this chapter", "this chapter means", "what does this", "what this means",
+            "tell me what", "explain this", "summarize this", "what does this mean", "meaning of this",
+            "explain", "meaning", "summarize", "summarise"
         ).any { q.contains(it) } || extractVerseRef(text) != null || isBreakdown(text)
     }
 
