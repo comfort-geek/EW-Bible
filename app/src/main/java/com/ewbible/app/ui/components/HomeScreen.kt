@@ -1,6 +1,7 @@
 package com.ewbible.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -50,8 +51,6 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // REWIRED: fontSize is a Flow<Float> in AppPreferences, so we collect it here
-    // This is what makes Settings -> Bible + Open EW font size actually live-update
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
@@ -144,16 +143,25 @@ private fun RowScope.BottomTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val selectedBg = Color(0xFF4A2E9E)
+    // Matched to Search pills: NOT round, small corners + border
+    val shape = RoundedCornerShape(10.dp)
+    val selectedBg = Color(0xFFFF7B00) // orange, as you asked
     val selectedText = Color.White
-    val unselectedText = Color(0xFF5A5A5A)
+    val unselectedText = Color(0xFF333333)
+    val unselectedBorder = Color(0xFF999999)
 
     Box(
         modifier = Modifier
             .weight(1f)
             .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (selected) selectedBg else Color.Transparent)
+            .padding(horizontal = 2.dp)
+            .clip(shape)
+            .background(if (selected) selectedBg else Color.White)
+            .border(
+                width = 1.dp,
+                color = if (selected) selectedBg else unselectedBorder,
+                shape = shape
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
