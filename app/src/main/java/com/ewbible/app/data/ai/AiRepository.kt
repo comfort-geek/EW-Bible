@@ -435,8 +435,10 @@ class AiRepository {
     ): Flow<String> = flow {
         val effectiveRef = if (bibleContext.contains("PASSAGE:")) currentRef else ""
         val decision = decide(question, effectiveRef, history)
-        val context = decision.type
-        val webContext = if (image == null) getWebContext(question, effectiveRef, history) else ""
+        // ✅ FIX: If ViewModel already gave us DB context, this IS a Bible question.
+        // Don't let web search override it, and don't treat follow-ups as GENERAL.
+        val context = if (bibleContext.isNotBlank()) ContextType.BIBLE else decision.type
+        val webContext = if (image == null && bibleContext.isBlank()) getWebContext(question, effectiveRef, history) else ""
         val isBreakdown = context == ContextType.BREAKDOWN
         val basePrompt = buildPrompt(question, effectiveRef, history, bibleContext, translation, webContext, isBreakdown, context, decision.action)
         val errors = mutableListOf<String>()
