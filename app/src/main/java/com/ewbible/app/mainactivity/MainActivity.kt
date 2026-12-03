@@ -245,7 +245,8 @@ class MainActivity : ComponentActivity() {
                                 homeViewModel = homeViewModel,
                                 bibleViewModel = bibleViewModel,
                                 openEWViewModel = openEWViewModel,
-                                chatViewModel = chatViewModel
+                                chatViewModel = chatViewModel,
+                                preferences = preferences // ✅ NEW: Settings can now save font/theme/keep-screen-on
                             )
                         }
                     }
