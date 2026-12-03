@@ -58,26 +58,24 @@ class MainActivity : ComponentActivity() {
     private var daoForDailyVerse: BibleDao? = null
     private var dailyVerseFired = false
 
-    // DAILY VERSE: tap on notification -> open that chapter
-    // Holds (bookId, chapter) from DailyVerseNotifier intent extras
+    // DAILY VERSE TAP: book/chapter from notification tap
+    // MutableState so Compose recomposes when onNewIntent() fires while app is already open
     private var pendingDeepLink by mutableStateOf<Pair<Int, Int>?>(null)
 
-    private fun readDeepLinkFromIntent(intent: Intent?) {
-        if (intent == null) return
+    private fun parseDeepLink(intent: Intent?): Pair<Int, Int>? {
+        if (intent == null) return null
         val bookId = intent.getIntExtra("open_book_id", -1)
         val chapter = intent.getIntExtra("open_chapter", -1)
-        if (bookId != -1 && chapter != -1) {
-            pendingDeepLink = bookId to chapter
-            AppLogger.log("DAILY_VERSE", "Deep link: book=$bookId chapter=$chapter")
-        }
+        if (bookId <= 0 || chapter <= 0) return null
+        return bookId to chapter
     }
 
     // DAILY VERSE: fire once per app open, never twice
-    // FIX: don't mark as fired if permission not granted yet,
-    // otherwise the permission callback can never retry it
     private fun fireDailyVerse() {
         if (dailyVerseFired) return
         val dao = daoForDailyVerse ?: return
+        // FIX: Don't mark as fired if permission not granted yet.
+        // Before: it set fired=true, then canNotify() failed, so Allow never retried it.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
@@ -87,12 +85,14 @@ class MainActivity : ComponentActivity() {
         DailyVerseNotifier.showVerseOnAppOpen(applicationContext, dao)
     }
 
-    // DAILY VERSE: when app is already open and user taps notification,
-    // onCreate() does NOT run again - this does. Without it tap is lost.
+    // DAILY VERSE TAP: app already open + user taps notification
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        readDeepLinkFromIntent(intent)
+        val link = parseDeepLink(intent)
+        if (link != null) {
+            pendingDeepLink = link
+        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -143,8 +143,8 @@ class MainActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
 
-        // DAILY VERSE: read tap extras from cold start (app was closed)
-        readDeepLinkFromIntent(intent)
+        // DAILY VERSE TAP: cold start - app was closed, tap opened it
+        pendingDeepLink = parseDeepLink(intent)
 
         NetworkMonitor.start(applicationContext)
         askNotificationPermission()
@@ -286,18 +286,19 @@ class MainActivity : ComponentActivity() {
                             val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
 
-                            // DAILY VERSE: deep link is ready here, after ViewModels exist.
-                            // Wire this to your HomeViewModel's open-chapter function.
-                            // Example - replace with your real function name:
-                            // LaunchedEffect(pendingDeepLink) {
-                            //     val link = pendingDeepLink ?: return@LaunchedEffect
-                            //     homeViewModel.openChapter(link.first, link.second)
-                            //     pendingDeepLink = null
-                            // }
-                            // For now we just log it so tap doesn't get lost silently.
-                            LaunchedEffect(pendingDeepLink) {
-                                val link = pendingDeepLink ?: return@LaunchedEffect
-                                AppLogger.log("DAILY_VERSE", "Pending deep link waiting: book=${link.first} chapter=${link.second}")
+                            // DAILY VERSE TAP: jump to that chapter once Home is ready
+                            // Works for both cold start + app already open
+                            val deepLink = pendingDeepLink
+                            LaunchedEffect(deepLink) {
+                                if (deepLink != null) {
+                                    try {
+                                        bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
+                                        AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
+                                    } catch (e: Exception) {
+                                        AppLogger.log("DAILY_VERSE", "Deep link failed: ${e.message}")
+                                    }
+                                    pendingDeepLink = null
+                                }
                             }
 
                             DisposableEffect(homeViewModel) {
