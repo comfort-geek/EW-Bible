@@ -89,6 +89,24 @@ object CommentaryHelper {
         return t.trim()
     }
 
+    // FIX: Strip faint colours from DB HTML so commentary stays Black + Bold + Italic
+    private fun stripFaintColors(html: String): String {
+        var t = html
+        // <font color="#888"> / <font color='gray'>
+        t = t.replace(Regex("(?i)\\s+color\\s*=\\s*\"[^\"]*\""), "")
+        t = t.replace(Regex("(?i)\\s+color\\s*=\\s*'[^']*'"), "")
+        // style="color:#999" / style="color:gray" / style="color: #888; ..."
+        t = t.replace(Regex("(?i)color\\s*:\\s*#[0-9a-fA-F]{3,8}"), "")
+        t = t.replace(Regex("(?i)color\\s*:\\s*rgba?\\([^)]*\\)"), "")
+        t = t.replace(Regex("(?i)color\\s*:\\s*[a-zA-Z]+"), "")
+        // Unwrap <font> tags - keep text, drop tag
+        t = t.replace(Regex("(?i)</?font[^>]*>"), "")
+        // Clean up empty style="" left behind
+        t = t.replace(Regex("(?i)\\s+style\\s*=\\s*\"\\s*;?\\s*\""), "")
+        t = t.replace(Regex("(?i)\\s+style\\s*=\\s*'\\s*;?\\s*'"), "")
+        return t
+    }
+
     fun cleanHtml(html: String): String {
         if (html.isEmpty()) return ""
         var t = html
@@ -98,7 +116,7 @@ object CommentaryHelper {
         val hasBody = t.contains("<body", ignoreCase = true)
         if (!hasScript && !hasStyle && !hasHead && !hasBody) {
             val cleaned = if (t.isNotEmpty() && (t[0].isWhitespace() || t[t.length - 1].isWhitespace())) t.trim() else t
-            return startFromA(cleaned)
+            return startFromA(stripFaintColors(cleaned))
         }
         if (hasScript) t = removeTag(t, "script")
         if (hasStyle) t = removeTag(t, "style")
@@ -109,7 +127,7 @@ object CommentaryHelper {
             val end = t.lastIndexOf("</body>", ignoreCase = true)
             if (end != -1) t = t.substring(0, end)
         }
-        return startFromA(t).trim()
+        return startFromA(stripFaintColors(t)).trim()
     }
 
     private fun removeTag(html: String, tag: String): String {
