@@ -13,7 +13,9 @@ import android.text.style.UnderlineSpan
 import android.view.View
 import android.widget.TextView
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -35,8 +37,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,7 +48,6 @@ import com.ewbible.app.data.util.BookInfo
 
 private val VerseGold = android.graphics.Color.parseColor("#C9A227")
 
-// Single source of truth: BookCatalog only, no duplicate abbrev list here
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
         .sortedByDescending { it.length }
@@ -62,7 +61,6 @@ fun OpenEWTab(
     onReadBible: (String) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
@@ -72,6 +70,12 @@ fun OpenEWTab(
     var selectedVerse by remember { mutableStateOf<String?>(null) }
     var popupText by remember { mutableStateOf<String?>(null) }
     var popupLoading by remember { mutableStateOf(false) }
+
+    // SWIPE STATE - Horizontal only, vertical scroll passes through
+    var totalDrag by remember { mutableStateOf(0f) }
+    val swipeState = rememberDraggableState { delta ->
+        totalDrag += delta
+    }
 
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
@@ -177,6 +181,8 @@ fun OpenEWTab(
             }
         }
 
+        // NO Prev/Next buttons - swipe only
+
         if (state.isLoading && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -200,23 +206,22 @@ fun OpenEWTab(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(state.bookId, state.chapter) {
-                        var totalDrag = 0f
-                        var startX = -1f
-                        val edgeWidthPx = with(density) { 48.dp.toPx() }
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> startX = offset.x; totalDrag = 0f },
-                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
-                            onDragEnd = {
-                                val width = size.width.toFloat()
-                                val isLeftEdge = startX < edgeWidthPx
-                                val isRightEdge = startX > width - edgeWidthPx
-                                if (isLeftEdge && totalDrag > 150f) viewModel.previousChapter()
-                                else if (isRightEdge && totalDrag < -150f) viewModel.nextChapter()
-                            }
-                        )
-                    }
                     .padding(horizontal = 16.dp)
+                    // LEFT / RIGHT SWIPE - Horizontal only, vertical scroll NOT blocked
+                    .draggable(
+                        state = swipeState,
+                        orientation = Orientation.Horizontal,
+                        onDragStopped = {
+                            if (totalDrag > 120f) {
+                                // Swipe RIGHT = previous chapter
+                                viewModel.previousChapter()
+                            } else if (totalDrag < -120f) {
+                                // Swipe LEFT = next chapter
+                                viewModel.nextChapter()
+                            }
+                            totalDrag = 0f
+                        }
+                    )
             ) {
                 item {
                     if (state.html.isNotBlank()) {
