@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -54,6 +56,7 @@ private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
         .sortedByDescending { it.length }
         .joinToString("|") { Regex.escape(it) }
+    // Matches: John 3:16, John 4:5-13, 1 John 2:3, Song of Solomon 2:7 etc.
     Regex("\\b(?:$names)\\s+\\d+:\\d+(?:-\\d+)?\\b")
 }
 
@@ -62,14 +65,13 @@ private val VERSE_REGEX: Regex by lazy {
 fun OpenEWTab(
     viewModel: OpenEWViewModel,
     onReadBible: (String) -> Unit = {},
-    // FIX 3 - font size now comes from Settings, not hardcoded
     fontSizeSp: Float = 18f
 ) {
     val state by viewModel.state.collectAsState()
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
-    var expandedBookId by remember { mutableStateOf<String?>(null) }
+    var expandedBookId by remember { mutableStateOf<Int?>(null) }
 
     var selectedVerse by remember { mutableStateOf<String?>(null) }
     var popupText by remember { mutableStateOf<String?>(null) }
@@ -90,7 +92,7 @@ fun OpenEWTab(
         popupLoading = false
     }
 
-    // FIX 4 - Verse popup is now a BOTTOM SHEET, not a middle Dialog
+    // Verse popup - BOTTOM SHEET, squared top, scrolls inside itself only
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
@@ -100,7 +102,13 @@ fun OpenEWTab(
             containerColor = Color.White,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp).padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.75f)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9A227), modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
@@ -108,10 +116,17 @@ fun OpenEWTab(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                when {
-                    popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
-                    !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
-                    else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                // SCROLLABLE INSIDE THE CARD ONLY - tab behind does not move
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    when {
+                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
+                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                        else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
                 Button(
@@ -123,7 +138,7 @@ fun OpenEWTab(
         }
     }
 
-    // FIX 5 - Book picker: ONLY Old / New Testament, tap Book = expand / collapse chapters
+    // Book picker: ONLY Old / New Testament, tap Book = expand / collapse chapters
     if (showPicker) {
         ModalBottomSheet(
             onDismissRequest = { showPicker = false },
@@ -160,9 +175,8 @@ fun OpenEWTab(
         }
 
         if (state.isLoading && state.html.isBlank()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Wait..", fontSize = 15.sp)
-            }
+            // REMOVED Wait.. - instant load, just blank until commentary appears
+            Box(modifier = Modifier.fillMaxSize()) {}
         } else if (state.error != null && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -192,7 +206,6 @@ fun OpenEWTab(
                         AndroidView(
                             factory = { ctx ->
                                 TextView(ctx).apply {
-                                    // Default, will be overwritten in update
                                     textSize = fontSizeSp
                                     setLineSpacing(0f, 1.35f)
                                     movementMethod = LinkMovementMethod.getInstance()
@@ -200,7 +213,6 @@ fun OpenEWTab(
                                 }
                             },
                             update = { tv ->
-                                // FIX 3 - This is what makes Settings font size actually work
                                 if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
                                     tv.textSize = fontSizeSp
                                 }
@@ -247,7 +259,7 @@ private fun SectionHeader(title: String) {
 @Composable
 private fun BookRow(
     book: BookInfo,
-    expandedBookId: String?,
+    expandedBookId: Int?,
     onToggle: () -> Unit,
     onChapter: (Int) -> Unit
 ) {
