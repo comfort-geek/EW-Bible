@@ -69,4 +69,14 @@ class HomeViewModel(
         openEWViewModel.loadChapter(verse.bookId, verse.chapter)
         _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
     }
+
+    // ✅ NEW: For Commentary gold verse -> "John 3:16" String
+    // Parses via OpenEWViewModel, jumps Bible to that verse, switches tab
+    fun openVerseRef(ref: String) {
+        val parsed = openEWViewModel.parseVerseRef(ref) ?: return
+        if (!BookCatalog.isValid(parsed.bookId, parsed.chapter)) return
+        bibleViewModel.loadChapter(parsed.bookId, parsed.chapter, targetVerse = parsed.verseFrom)
+        openEWViewModel.loadChapter(parsed.bookId, parsed.chapter)
+        _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
+    }
 }
