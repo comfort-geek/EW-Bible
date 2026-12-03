@@ -435,8 +435,7 @@ class AiRepository {
     ): Flow<String> = flow {
         val effectiveRef = if (bibleContext.contains("PASSAGE:")) currentRef else ""
         val decision = decide(question, effectiveRef, history)
-        // ✅ FIX: If ViewModel already gave us DB context, this IS a Bible question.
-        // Don't let web search override it, and don't treat follow-ups as GENERAL.
+        // ✅ FIX: If ViewModel already gave DB context, this IS a Bible question. Skip web search.
         val context = if (bibleContext.isNotBlank()) ContextType.BIBLE else decision.type
         val webContext = if (image == null && bibleContext.isBlank()) getWebContext(question, effectiveRef, history) else ""
         val isBreakdown = context == ContextType.BREAKDOWN
@@ -807,7 +806,7 @@ class AiRepository {
             val openrouterCode = conn.responseCode
             if (openrouterCode !in 200..299) {
                 val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
-                Log.d("EW_AI", "OpenRouter FAILED model=$model code=$openrouterCode err=${err.take(500)}")
+                Log.d("EW_AI", "OpenRouter FAILED model=$openrouterCode err=${err.take(500)}")
                 throw Exception("OpenRouter $openrouterCode $err")
             }
             conn.inputStream.bufferedReader().use { reader ->
