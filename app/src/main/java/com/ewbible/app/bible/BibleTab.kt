@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
@@ -65,32 +67,48 @@ fun BibleTab(
         }
     }
 
-    // Book picker: ONLY Old / New Testament, tap Book = expand / collapse
+    // FIX 4: Book picker - FIXED LEFT PANE, was full-screen ModalBottomSheet 0.85f
     if (showPicker) {
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { showPicker = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-            containerColor = Color.White,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            val allBooks = BookCatalog.books
-            val otBooks = allBooks.take(39)
-            val ntBooks = allBooks.drop(39)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Tap outside to close, pane itself does NOT move
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { showPicker = false }
+                )
+                // FIXED LEFT PANE - 320dp wide, full height, not draggable
+                Box(
+                    modifier = Modifier
+                        .width(320.dp)
+                        .fillMaxHeight()
+                        .align(Alignment.CenterStart)
+                        .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    val allBooks = BookCatalog.books
+                    val otBooks = allBooks.take(39)
+                    val ntBooks = allBooks.drop(39)
 
-            LazyColumn(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                item { Text("Old Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
-                items(otBooks) { book ->
-                    BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                        showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                    })
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        item { Text("Old Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
+                        items(otBooks) { book ->
+                            BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                                showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                            })
+                        }
+                        item { Text("New Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
+                        items(ntBooks) { book ->
+                            BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                                showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                            })
+                        }
+                        item { Spacer(Modifier.height(32.dp)) }
+                    }
                 }
-                item { Text("New Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
-                items(ntBooks) { book ->
-                    BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                        showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                    })
-                }
-                item { Spacer(Modifier.height(32.dp)) }
             }
         }
     }
@@ -106,7 +124,6 @@ fun BibleTab(
         }
 
         if (state.isLoading && state.verses.isEmpty()) {
-            // REMOVED Wait.. - instant load, just blank until verses appear
             Box(modifier = Modifier.fillMaxSize()) {}
         } else if (state.error != null && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -172,7 +189,6 @@ fun BibleTab(
                             .background(highlightColor ?: Color.Transparent)
                             .combinedClickable(
                                 onClick = {
-                                    // Tap a verse with a note = view that note
                                     if (hasNote) {
                                         selectedVerse = verse.verse
                                         noteText = savedNote ?: ""
@@ -191,7 +207,6 @@ fun BibleTab(
                     ) {
                         Text(text = "${verse.verse}  ", fontSize = fontSizeSp.sp, fontWeight = FontWeight.Bold)
                         Text(text = verse.text, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
-                        // NOTE INDICATOR - same idea as highlight color, but for notes
                         if (hasNote) {
                             Text(text = "  🗒️", fontSize = 14.sp)
                         }
@@ -202,7 +217,7 @@ fun BibleTab(
         }
     }
 
-    // SMALL CARD ONLY - colors + plus
+    // SMALL CARD ONLY - colors + plus - UNCHANGED
     if (showHighlightNotes && selectedVerse != null && !showNotesEditor) {
         ModalBottomSheet(
             onDismissRequest = { showHighlightNotes = false },
@@ -220,7 +235,6 @@ fun BibleTab(
                     fontWeight = FontWeight.Bold,
                     color = Color.Gray
                 )
-                // If this verse already has a note, show it here so you can view it
                 val existingNote = notes[selectedVerse]
                 if (!existingNote.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
@@ -270,7 +284,7 @@ fun BibleTab(
         }
     }
 
-    // NOTES BOX ONLY - opens only when + is tapped, or when you tap a verse with a note
+    // NOTES BOX ONLY - UNCHANGED
     if (showNotesEditor && selectedVerse != null) {
         ModalBottomSheet(
             onDismissRequest = { showNotesEditor = false },
