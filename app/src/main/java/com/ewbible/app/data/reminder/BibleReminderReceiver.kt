@@ -10,8 +10,9 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.ewbible.app.mainactivity.MainActivity
 import com.ewbible.app.R
+import com.ewbible.app.data.daily.DailyVerseNotifier
+import com.ewbible.app.mainactivity.MainActivity
 
 class BibleReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -29,9 +30,12 @@ class BibleReminderReceiver : BroadcastReceiver() {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) return
         if (saved == null) return
 
-        // 3. NEW: Show Daily Verse notification too
-        // Uses ID 1002 so it does NOT overwrite the reminder below (1001)
-        DailyVerseNotifier.showDailyVerse(appContext)
+        // 3. Show Daily Verse notification too
+        // Uses ID 1002 inside DailyVerseNotifier so it does NOT overwrite the reminder below (1001)
+        // This is what makes your reminder time ALSO show a verse
+        try {
+            DailyVerseNotifier.showDailyVerse(appContext)
+        } catch (e: Exception) { }
 
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
