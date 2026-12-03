@@ -135,7 +135,7 @@ class AiRepository {
             "election", "results", "president", "minister", "government",
             "job", "jobs", "hiring", "vacancy", "vacancies", "apply", "salary",
             "news", "pope", "war", "football", "soccer", "score",
-            "price of", "exchange rate", "weather"
+            "price of", "exchange rate", "weather", "health", "sick", "hospital", "dead", "died"
         )
 
         val BREAKDOWN_PHRASES = listOf(
@@ -156,7 +156,15 @@ class AiRepository {
             "netherlands", "poland", "sweden", "norway", "denmark",
             "pakistan", "bangladesh", "indonesia", "thailand", "vietnam",
             "philippines", "saudi", "uae", "dubai", "qatar", "ethiopia",
-            "congo", "sudan", "somalia", "uganda", "rwanda", "botswana", "namibia", "angola", "madagascar"
+            "congo", "sudan", "somalia", "uganda", "rwanda", "botswana", "namibia", "angola", "madagascar",
+            "mutharika", "chakwera", "chilima", "lazarus"
+        )
+
+        // Pronoun follow-ups that inherit topic from history: "his health", "what about her", "and him?"
+        val PRONOUN_FOLLOWUP = listOf(
+            "his ", "her ", "their ", "him", "he ", "she ",
+            "what about", "and what", "tell me more", "more about",
+            "how is he", "how is she", "is he", "is she"
         )
     }
 
@@ -274,6 +282,18 @@ class AiRepository {
                q == "what's this about" || q == "whats this about"
     }
 
+    // FIX: Follow-up inherits topic from history. "his health" after Mutharika = NEWS, not BIBLE/GENERAL
+    private fun historyTopic(history: List<MessageEntity>): ContextType? {
+        val lastUser = history.lastOrNull { it.isUser }?.text?.lowercase() ?: return null
+        val lastAssistant = history.lastOrNull { !it.isUser }?.text?.lowercase() ?: ""
+        val combined = "$lastUser $lastAssistant"
+        if (BIBLE_REF_REGEX.containsMatchIn(combined) || NUMBERED_BOOK_REGEX.containsMatchIn(combined)) return ContextType.BIBLE
+        if (combined.contains("bible") || combined.contains("scripture") || combined.contains("verse") || combined.contains("psalm")) return ContextType.BIBLE
+        if (isWorldNewsQuery(combined)) return ContextType.NEWS
+        if (FACTUAL_INTENT.any { combined.contains(it) }) return ContextType.NEWS
+        return null
+    }
+
     private fun decide(
         question: String,
         currentRef: String = "",
@@ -283,6 +303,12 @@ class AiRepository {
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you"))
             return Decision(ContextType.GENERAL, listOf(ContextType.GENERAL), ActionType.NONE, 1.0)
         val action = detectAction(q)
+        // FIX: pronoun follow-up -> inherit from history before anything else
+        val isPronounFollowup = PRONOUN_FOLLOWUP.any { q.contains(it) } || q in listOf("him", "her", "him?", "her?", "his health", "how is he", "how is she")
+        if (isPronounFollowup && history.isNotEmpty()) {
+            val topic = historyTopic(history)
+            if (topic != null) return Decision(topic, listOf(topic), action)
+        }
         val d = decideWithoutAction(question, currentRef, history)
         return d.copy(action = action)
     }
@@ -308,6 +334,13 @@ class AiRepository {
             return Decision(ContextType.BIBLE, listOf(ContextType.BIBLE), action)
         if (FACTUAL_INTENT.any { q.contains(it) })
             return Decision(ContextType.NEWS, listOf(ContextType.NEWS), action)
+        // FIX: if question is vague ("his health") but history is NEWS, keep NEWS
+        if (history.isNotEmpty()) {
+            val topic = historyTopic(history)
+            if (topic == ContextType.NEWS && (q.length < 30 || PRONOUN_FOLLOWUP.any { q.contains(it) })) {
+                return Decision(ContextType.NEWS, listOf(ContextType.NEWS), action)
+            }
+        }
         val parts = q.split(SPLIT_AND_REGEX)
             .map { it.trim() }.filter { it.length > 3 }
         if (parts.size > 1) {
@@ -433,11 +466,19 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        val effectiveRef = if (bibleContext.contains("PASSAGE:")) currentRef else ""
-        val decision = decide(question, effectiveRef, history)
-        // ✅ FIX: If ViewModel already gave DB context, this IS a Bible question. Skip web search.
-        val context = if (bibleContext.isNotBlank()) ContextType.BIBLE else decision.type
-        val webContext = if (image == null && bibleContext.isBlank()) getWebContext(question, effectiveRef, history) else ""
+        // FIX: Bible is important even with NO passage.
+        // Bible mode = ViewModel sent BIBLE MODE / PASSAGE, OR decision says BIBLE/BREAKDOWN.
+        // Memory alone does NOT make it Bible - e.g. Mutharika memory + "his health" = NEWS, not BIBLE.
+        val hasPassage = bibleContext.contains("PASSAGE:")
+        val hasBibleModeBlock = bibleContext.contains("BIBLE MODE") || bibleContext.contains("BIBLE CONTEXT")
+        val decision = decide(question, if (hasPassage) currentRef else "", history)
+        val isRealBible = hasPassage || hasBibleModeBlock || decision.type == ContextType.BIBLE || decision.type == ContextType.BREAKDOWN
+        val effectiveRef = if (hasPassage) currentRef else if (hasBibleModeBlock) currentRef else ""
+        val context = if (isRealBible) {
+            if (decision.type == ContextType.BREAKDOWN) ContextType.BREAKDOWN else ContextType.BIBLE
+        } else decision.type
+        // FIX: Only skip web search for real Bible. Memory for non-Bible must still allow web search.
+        val webContext = if (image == null && !isRealBible) getWebContext(question, effectiveRef, history) else ""
         val isBreakdown = context == ContextType.BREAKDOWN
         val basePrompt = buildPrompt(question, effectiveRef, history, bibleContext, translation, webContext, isBreakdown, context, decision.action)
         val errors = mutableListOf<String>()
@@ -594,7 +635,8 @@ class AiRepository {
             ActionType.NONE -> ""
         }
         val sb = StringBuilder()
-        if (currentRef.isNotBlank() && bibleContext.contains("PASSAGE:")) {
+        // FIX: Bible context is important even with NO passage - don't require PASSAGE: to show Current reading
+        if (currentRef.isNotBlank()) {
             sb.append("Today is $today. Use $translation when quoting Scripture. Current reading: $currentRef.\n")
         } else {
             sb.append("Today is $today.\n")
@@ -604,9 +646,21 @@ class AiRepository {
         if (actionRule.isNotBlank()) sb.append("$actionRule\n")
         sb.append("\n")
         if (bibleContext.isNotBlank()) {
-            val bibleBudget = if (isBreakdown) 10000 else 9000
-            sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
-            sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
+            // FIX: Split memory vs passage. Memory alone must NOT force Bible, but Bible block must be kept.
+            if (bibleContext.contains("PASSAGE:") || bibleContext.contains("BIBLE MODE")) {
+                val bibleBudget = if (isBreakdown) 10000 else 9000
+                sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
+                if (bibleContext.contains("PASSAGE:")) {
+                    sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
+                } else {
+                    // No passage - still Bible question, e.g. "Who was David?" - answer from Scripture, don't ask for passage
+                    sb.append("RELEVANCE RULE: There is NO passage on screen. This is still a Bible question. Answer from Scripture directly in $translation. Do NOT ask 'which passage?' - there is no passage. Do NOT invent verses. If the question is unrelated (news, weather, general knowledge), IGNORE BIBLE CONTEXT and answer normally.\n\n")
+                }
+            } else {
+                // Memory-only (e.g. previous Mutharika chat) - keep as conversation memory, NOT as Bible context
+                sb.append("CONVERSATION MEMORY:\n${bibleContext.take(3000)}\n\n")
+                sb.append("Use MEMORY only to understand follow-ups like 'his health' = the person from memory. Do NOT force a Bible answer from memory if question is not Bible.\n\n")
+            }
         }
         if (webContext.isNotBlank()) {
             sb.append("WEB SEARCH RESULTS (true facts as of $today):\n${webContext.take(4000)}\n\n")
@@ -614,9 +668,9 @@ class AiRepository {
             sb.append("No web results were available. Answer from your general knowledge and note it may not be the very latest.\n\n")
         }
         if (history.isNotEmpty()) {
-            sb.append("CONVERSATION HISTORY (last 4):\n")
-            history.takeLast(4).forEach {
-                sb.append(if (it.isUser) "User: " else "Assistant: ").append(it.text.take(400)).append("\n")
+            sb.append("CONVERSATION HISTORY (last 6):\n")
+            history.takeLast(6).forEach {
+                sb.append(if (it.isUser) "User: " else "Assistant: ").append(it.text.take(600)).append("\n")
             }
             sb.append("\n")
         }
