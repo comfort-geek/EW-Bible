@@ -54,13 +54,24 @@ import java.util.Calendar
 
 enum class AppTheme { Light, Sepia, Dark }
 
+private fun AppTheme.toPrefString(): String = when (this) {
+    AppTheme.Light -> "light"
+    AppTheme.Sepia -> "sepia"
+    AppTheme.Dark -> "dark"
+}
+private fun String.toAppTheme(): AppTheme = when (this) {
+    "sepia" -> AppTheme.Sepia
+    "dark" -> AppTheme.Dark
+    else -> AppTheme.Light
+}
+
 // ---------- THIS IS THE SETTINGS SCREEN - call this one ----------
 @Composable
 fun SettingsScreen(
     onReminderClick: () -> Unit = {},
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
     onAskAiClick: () -> Unit = {},
-    preferences: AppPreferences? = null, // ✅ NEW: pass from HomeScreen / MainActivity
+    preferences: AppPreferences? = null, // ✅ NEW
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -71,14 +82,17 @@ fun SettingsScreen(
     val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    // ✅ FIXED: Read from Preferences (survives restart) instead of remember-only
-    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 18f) ?: remember { mutableStateOf(18f) }
-    val savedThemeName by preferences?.appTheme?.collectAsState(initial = AppTheme.Light.name) ?: remember { mutableStateOf(AppTheme.Light.name) }
-    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false) ?: remember { mutableStateOf(false) }
+    // ✅ FIXED: From DataStore, not remember-only
+    // Your AppPreferences: fontSize 12..20 default 16, appTheme "light"/"sepia"/"dark"
+    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 16f)
+        ?: remember { mutableStateOf(16f) }
+    val savedThemeString by preferences?.appTheme?.collectAsState(initial = "light")
+        ?: remember { mutableStateOf("light") }
+    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false)
+        ?: remember { mutableStateOf(false) }
 
-    // Local copies for Slider/Switch while dragging, synced from prefs
     var fontSize by remember(savedFontSize) { mutableStateOf(savedFontSize) }
-    var appTheme by remember(savedThemeName) { mutableStateOf(runCatching { AppTheme.valueOf(savedThemeName) }.getOrDefault(AppTheme.Light)) }
+    var appTheme by remember(savedThemeString) { mutableStateOf(savedThemeString.toAppTheme()) }
     var keepScreenOn by remember(savedKeepScreenOn) { mutableStateOf(savedKeepScreenOn) }
 
     var showReminderDialog by remember { mutableStateOf(false) }
@@ -102,17 +116,13 @@ fun SettingsScreen(
         fontSize = fontSize,
         onFontSizeChange = {
             fontSize = it
-            // ✅ FIXED: Save immediately
             if (preferences != null) scope.launch { preferences.setFontSize(it) }
         },
         appTheme = appTheme,
         onThemeChange = {
             appTheme = it
-            if (preferences != null) scope.launch {
-                preferences.setAppTheme(it.name)
-                // Keep MainActivity's dark mode in sync: Dark = true, others = false
-                preferences.setDarkMode(it == AppTheme.Dark)
-            }
+            // setAppTheme() in your AppPreferences already sets IS_DARK_MODE too
+            if (preferences != null) scope.launch { preferences.setAppTheme(it.toPrefString()) }
         },
         keepScreenOn = keepScreenOn,
         onKeepScreenOnChange = {
@@ -130,7 +140,7 @@ fun SettingsScreen(
                             if (preferences != null) preferences.setFontSize(v.toFloat())
                         }
                         (it["theme"] as? String)?.let { t ->
-                            appTheme = runCatching { AppTheme.valueOf(t) }.getOrDefault(AppTheme.Light)
+                            appTheme = t.toAppTheme()
                             if (preferences != null) preferences.setAppTheme(t)
                         }
                         (it["keepScreenOn"] as? Boolean)?.let { k ->
@@ -161,7 +171,7 @@ fun SettingsScreen(
     }
 }
 
-// ---------- UI ONLY - unchanged ----------
+// ---------- UI ONLY ----------
 @Composable
 fun SettingsTab(
     isSignedIn: Boolean,
@@ -185,7 +195,6 @@ fun SettingsTab(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. ACCOUNT
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 if (!isSignedIn) {
@@ -218,32 +227,24 @@ fun SettingsTab(
                         TextButton(onClick = onSignOutClick) { Text("Sign out") }
                     }
                 }
-
                 Spacer(modifier = Modifier.height(12.dp))
-
                 Text(
                     text = if (isOnline) "Sync now" else "Not yet synced",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = if (isOnline) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable(enabled = isOnline) { onSyncClick() }
+                    modifier = Modifier.clickable(enabled = isOnline) { onSyncClick() }
                         .padding(vertical = 4.dp)
                 )
-
                 Spacer(modifier = Modifier.height(12.dp))
-
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text("Ask anything about the Bible", fontSize = 13.sp)
@@ -253,8 +254,6 @@ fun SettingsTab(
                 }
             }
         }
-
-        // 2. FONT SIZE
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Font size", fontWeight = FontWeight.Bold)
@@ -263,7 +262,7 @@ fun SettingsTab(
                     Slider(
                         value = fontSize,
                         onValueChange = onFontSizeChange,
-                        valueRange = 12f..28f,
+                        valueRange = 12f..20f, // ✅ FIXED: matches your AppPreferences MIN/MAX
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                     )
                     Text("A+", fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -271,8 +270,6 @@ fun SettingsTab(
                 Text("${fontSize.toInt()}sp", fontSize = 12.sp)
             }
         }
-
-        // 3. APP THEME
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("App theme", fontWeight = FontWeight.Bold)
@@ -300,24 +297,18 @@ fun SettingsTab(
                 }
             }
         }
-
-        // 4. KEEP SCREEN ON
         Card(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Keep the screen on", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
             }
         }
-
-        // 5. REMINDER
         Card(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Reminder", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text(">")
             }
         }
-
-        // 6. READING PLAN
         Card(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Reading Plan", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -333,7 +324,6 @@ fun ReminderDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
     var showPicker by remember { mutableStateOf(false) }
-
     if (showPicker) {
         val now = Calendar.getInstance()
         android.app.TimePickerDialog(
@@ -350,7 +340,6 @@ fun ReminderDialog(onDismiss: () -> Unit) {
         ).show()
         return
     }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Reminder") },
@@ -380,12 +369,10 @@ fun ReadingPlanScreen(
     var selectedPlanId by remember { mutableStateOf<String?>(null) }
     val plans = remember { getAllPlans() }
     val plan = plans.firstOrNull { it.id == selectedPlanId }
-
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         TextButton(onClick = {
             if (plan != null) selectedPlanId = null else onBack()
         }) { Text("← Back") }
-
         if (plan == null) {
             Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
             Spacer(modifier = Modifier.height(12.dp))
