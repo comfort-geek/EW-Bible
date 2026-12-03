@@ -1,7 +1,6 @@
 package com.ewbible.app.data.database
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -50,24 +49,16 @@ abstract class AppDatabase : RoomDatabase() {
                     .build()
 
                 try {
-                    instance.openHelper.writableDatabase.close()
-                } catch (e: Exception) { }
-
-                try {
-                    val dbFile = ctx.getDatabasePath("ewbible.db")
-                    val seedFile = File(ctx.cacheDir, "seed.db")
-                    ctx.assets.open("ewbible_seed.db").use { input ->
-                        FileOutputStream(seedFile).use { out -> input.copyTo(out) }
-                    }
-                    val db = SQLiteDatabase.openDatabase(
-                        dbFile.absolutePath, null,
-                        SQLiteDatabase.OPEN_READWRITE
-                    )
+                    val db = instance.openHelper.writableDatabase
                     var count = 0L
-                    db.rawQuery("SELECT COUNT(*) FROM bible", null).use { c ->
+                    db.query("SELECT COUNT(*) FROM bible").use { c ->
                         if (c.moveToFirst()) count = c.getLong(0)
                     }
                     if (count == 0L) {
+                        val seedFile = File(ctx.cacheDir, "seed.db")
+                        ctx.assets.open("ewbible_seed.db").use { input ->
+                            FileOutputStream(seedFile).use { out -> input.copyTo(out) }
+                        }
                         db.execSQL("ATTACH DATABASE '${seedFile.absolutePath}' AS seed")
                         val tables = listOf(
                             "books",
@@ -87,9 +78,8 @@ abstract class AppDatabase : RoomDatabase() {
                             }
                         }
                         db.execSQL("DETACH DATABASE seed")
+                        seedFile.delete()
                     }
-                    db.close()
-                    seedFile.delete()
                 } catch (e: Exception) {
                     android.util.Log.e("SEED", "seed failed", e)
                 }
