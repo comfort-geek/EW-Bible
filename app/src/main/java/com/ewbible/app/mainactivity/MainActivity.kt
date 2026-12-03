@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.bible.BibleViewModel
@@ -91,6 +93,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // FIXED: Status bar - white bg + dark icons so time/battery visible
+        // Keep decorFitsSystemWindows = true so Google sign-in sheet is NOT cut
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
+        WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightStatusBars = true
+
         // ✅ FIXED: Start NetworkMonitor so Settings sync status works
         NetworkMonitor.start(applicationContext)
         // enableEdgeToEdge() REMOVED - was cutting Google sign-in sheet
@@ -179,6 +189,14 @@ class MainActivity : ComponentActivity() {
             }
 
             EWBibleTheme(darkTheme = useDarkTheme) {
+                // Update status bar when theme changes
+                SideEffect {
+                    val isLight = !useDarkTheme
+                    window.statusBarColor = if (isLight) Color.WHITE else Color.BLACK
+                    window.navigationBarColor = if (isLight) Color.WHITE else Color.BLACK
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .isAppearanceLightStatusBars = isLight
+                }
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
                         failed != null -> Box(
