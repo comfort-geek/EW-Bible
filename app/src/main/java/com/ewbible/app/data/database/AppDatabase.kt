@@ -1,10 +1,10 @@
 package com.ewbible.app.data.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.entity.BookEntity
@@ -40,54 +40,60 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
+                val ctx = context.applicationContext
                 val instance = Room.databaseBuilder(
-                    context.applicationContext,
+                    ctx,
                     AppDatabase::class.java,
                     "ewbible.db"
                 )
                     .fallbackToDestructiveMigration(true)
-                    .addCallback(object : RoomDatabase.Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            super.onCreate(db)
+                    .build()
+
+                try {
+                    instance.openHelper.writableDatabase.close()
+                } catch (e: Exception) { }
+
+                try {
+                    val dbFile = ctx.getDatabasePath("ewbible.db")
+                    val seedFile = File(ctx.cacheDir, "seed.db")
+                    ctx.assets.open("ewbible_seed.db").use { input ->
+                        FileOutputStream(seedFile).use { out -> input.copyTo(out) }
+                    }
+                    val db = SQLiteDatabase.openDatabase(
+                        dbFile.absolutePath, null,
+                        SQLiteDatabase.OPEN_READWRITE
+                    )
+                    var count = 0L
+                    db.rawQuery("SELECT COUNT(*) FROM bible", null).use { c ->
+                        if (c.moveToFirst()) count = c.getLong(0)
+                    }
+                    if (count == 0L) {
+                        db.execSQL("ATTACH DATABASE '${seedFile.absolutePath}' AS seed")
+                        val tables = listOf(
+                            "books",
+                            "bible",
+                            "commentary",
+                            "chats",
+                            "messages",
+                            "highlights",
+                            "notes",
+                            "reading_plan_progress"
+                        )
+                        for (table in tables) {
                             try {
-                                val ctx = context.applicationContext
-                                val seedFile = File(ctx.cacheDir, "seed.db")
-                                ctx.assets.open("ewbible_seed.db").use { input ->
-                                    FileOutputStream(seedFile).use { out ->
-                                        input.copyTo(out)
-                                    }
-                                }
-                                db.execSQL("ATTACH DATABASE '${seedFile.absolutePath}' AS seed")
-
-                                // ALL tables - in FK-safe order
-                                // chats BEFORE messages, because messages needs chatId
-                                val tables = listOf(
-                                    "books",
-                                    "bible",
-                                    "commentary",
-                                    "chats",
-                                    "messages",
-                                    "highlights",
-                                    "notes",
-                                    "reading_plan_progress"
-                                )
-                                for (table in tables) {
-                                    try {
-                                        db.execSQL("INSERT INTO $table SELECT * FROM seed.$table")
-                                        android.util.Log.d("SEED", "seeded $table")
-                                    } catch (e: Exception) {
-                                        android.util.Log.e("SEED", "seed failed for $table", e)
-                                    }
-                                }
-
-                                db.execSQL("DETACH DATABASE seed")
-                                seedFile.delete()
+                                db.execSQL("INSERT INTO $table SELECT * FROM seed.$table")
                             } catch (e: Exception) {
-                                android.util.Log.e("SEED", "seed failed", e)
+                                android.util.Log.e("SEED", "seed failed for $table", e)
                             }
                         }
-                    })
-                    .build()
+                        db.execSQL("DETACH DATABASE seed")
+                    }
+                    db.close()
+                    seedFile.delete()
+                } catch (e: Exception) {
+                    android.util.Log.e("SEED", "seed failed", e)
+                }
+
                 INSTANCE = instance
                 instance
             }
