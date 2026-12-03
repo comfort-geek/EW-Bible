@@ -5,7 +5,14 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.ewbible.app.data.dao.BibleDao
-import com.ewbible.app.data.entity.*
+import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.BookEntity
+import com.ewbible.app.data.entity.ChatEntity
+import com.ewbible.app.data.entity.CommentaryEntity
+import com.ewbible.app.data.entity.HighlightEntity
+import com.ewbible.app.data.entity.MessageEntity
+import com.ewbible.app.data.entity.NoteEntity
+import com.ewbible.app.data.entity.ReadingPlanProgressEntity
 
 @Database(
     entities = [
@@ -36,7 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "ewbible.db"
                 )
                     .createFromAsset("ewbible.db")
-                    .fallbackToDestructiveMigration(false)
+                    .fallbackToDestructiveMigration(true)
                     .build()
                 INSTANCE = instance
                 instance
