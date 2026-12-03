@@ -57,9 +57,13 @@ import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
 import com.ewbible.app.data.sync.CloudHighlight
 import com.ewbible.app.data.sync.CloudNote
+import com.ewbible.app.data.sync.CloudProgress
+import com.ewbible.app.data.sync.CloudReadingPlan
 import com.ewbible.app.data.sync.NetworkMonitor
 import com.ewbible.app.data.sync.SyncDownloadResult
 import com.ewbible.app.data.sync.SyncManager
+import com.ewbible.app.data.util.BookCatalog
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -82,7 +86,6 @@ private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Dark -> Color(0xFF121212)
 }
 
-// FIXED: CloudHighlight.color is String, HighlightEntity.color is Int
 private fun cloudColorToInt(color: String): Int {
     return try {
         when (color.lowercase().trim()) {
@@ -100,31 +103,92 @@ private fun cloudColorToInt(color: String): Int {
     }
 }
 
-private suspend fun restoreDownloadedToLocal(dao: BibleDao?, downloaded: SyncDownloadResult) {
-    if (dao == null) return
-    downloaded.notes.forEach { n: CloudNote ->
-        runCatching {
-            dao.upsertNote(
-                NoteEntity(
-                    bookId = n.bookId,
-                    chapter = n.chapter,
-                    verse = n.verse,
-                    noteText = n.noteText,
-                    timestamp = if (n.timestamp != 0L) n.timestamp else System.currentTimeMillis()
+// Build local Progress + Reading Plan from AppPreferences so they UPLOAD too
+private suspend fun buildLocalProgress(preferences: AppPreferences?): CloudProgress? {
+    if (preferences == null) return null
+    return runCatching {
+        val last = preferences.getLastReading()
+        val mode = preferences.lastMode.first()
+        val book = runCatching { BookCatalog.name(last.bookId) }.getOrNull() ?: "Genesis"
+        CloudProgress(
+            mode = mode,
+            book = book,
+            chapter = last.chapter,
+            verse = last.verse,
+            scrollIndex = last.scrollIndex,
+            scrollOffset = last.scrollOffset,
+            updatedAt = System.currentTimeMillis()
+        )
+    }.getOrNull()
+}
+
+private suspend fun buildLocalReadingPlan(preferences: AppPreferences?): CloudReadingPlan? {
+    if (preferences == null) return null
+    return runCatching {
+        val planId = preferences.readingPlanId.first()
+        val day = preferences.readingPlanDay.first()
+        CloudReadingPlan(
+            planId = planId,
+            currentDay = day,
+            doneDays = emptyList(),
+            updatedAt = System.currentTimeMillis()
+        )
+    }.getOrNull()
+}
+
+private suspend fun restoreDownloadedToLocal(
+    dao: BibleDao?,
+    preferences: AppPreferences?,
+    downloaded: SyncDownloadResult
+) {
+    if (dao != null) {
+        downloaded.notes.forEach { n: CloudNote ->
+            runCatching {
+                dao.upsertNote(
+                    NoteEntity(
+                        bookId = n.bookId,
+                        chapter = n.chapter,
+                        verse = n.verse,
+                        noteText = n.noteText,
+                        timestamp = if (n.timestamp != 0L) n.timestamp else System.currentTimeMillis()
+                    )
                 )
-            )
+            }
+        }
+        downloaded.highlights.forEach { h: CloudHighlight ->
+            runCatching {
+                dao.upsertHighlight(
+                    HighlightEntity(
+                        bookId = h.bookId,
+                        chapter = h.chapter,
+                        verse = h.verse,
+                        color = cloudColorToInt(h.color)
+                    )
+                )
+            }
         }
     }
-    downloaded.highlights.forEach { h: CloudHighlight ->
-        runCatching {
-            dao.upsertHighlight(
-                HighlightEntity(
-                    bookId = h.bookId,
-                    chapter = h.chapter,
-                    verse = h.verse,
-                    color = cloudColorToInt(h.color)
+    if (preferences != null) {
+        downloaded.progress?.let { p ->
+            runCatching {
+                preferences.saveReadingPosition(
+                    book = p.book,
+                    chapter = p.chapter,
+                    verse = p.verse,
+                    mode = p.mode,
+                    scrollIndex = p.scrollIndex,
+                    scrollOffset = p.scrollOffset
                 )
-            )
+            }
+        }
+        downloaded.readingPlan?.let { rp ->
+            runCatching {
+                preferences.saveReadingPlan(
+                    planId = rp.planId,
+                    day = rp.currentDay,
+                    done = rp.doneDays.toSet()
+                )
+            }
         }
     }
 }
@@ -201,7 +265,9 @@ fun SettingsScreen(
                 if (result.isSuccess) {
                     isSyncing = true
                     syncStatus = "Syncing..."
-                    val downloaded = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn).getOrNull()
+                    val progress = buildLocalProgress(preferences)
+                    val plan = buildLocalReadingPlan(preferences)
+                    val downloaded = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn, progress, plan).getOrNull()
                     downloaded?.let { d ->
                         d.settings?.let { s ->
                             fontSize = s.fontSize
@@ -211,7 +277,7 @@ fun SettingsScreen(
                             keepScreenOn = s.keepScreenOn
                             if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
                         }
-                        restoreDownloadedToLocal(dao, d)
+                        restoreDownloadedToLocal(dao, preferences, d)
                     }
                     isSyncing = false
                     syncStatus = "Synced"
@@ -228,7 +294,9 @@ fun SettingsScreen(
             scope.launch {
                 isSyncing = true
                 syncStatus = "Syncing..."
-                val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn)
+                val progress = buildLocalProgress(preferences)
+                val plan = buildLocalReadingPlan(preferences)
+                val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn, progress, plan)
                 if (result.isSuccess) {
                     result.getOrNull()?.let { d ->
                         d.settings?.let { s ->
@@ -239,7 +307,7 @@ fun SettingsScreen(
                             keepScreenOn = s.keepScreenOn
                             if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
                         }
-                        restoreDownloadedToLocal(dao, d)
+                        restoreDownloadedToLocal(dao, preferences, d)
                     }
                     syncStatus = "Synced"
                 } else {
