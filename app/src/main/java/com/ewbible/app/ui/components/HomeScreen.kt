@@ -51,7 +51,7 @@ fun HomeScreen(
     var showAiChat by remember { mutableStateOf(false) }
 
     // REWIRED: fontSize is a Flow<Float> in AppPreferences, so we collect it here
-    // This is what makes Settings -> Open EW font size actually live-update
+    // This is what makes Settings -> Bible + Open EW font size actually live-update
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
@@ -113,7 +113,7 @@ fun HomeScreen(
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
             when (state.selectedTab) {
-                HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
+                HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
                 HomeTab.OPEN_EW -> OpenEWTab(
                     viewModel = openEWViewModel,
                     onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
