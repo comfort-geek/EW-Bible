@@ -1,6 +1,7 @@
 package com.ewbible.app.ui.components
 
 import android.app.Activity
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -223,6 +224,7 @@ fun SettingsTab(
     onAskAiClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
     ) {
@@ -368,6 +370,24 @@ fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // --- Share - LAST ---
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
+                    }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Share", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("›", fontSize = 18.sp, color = Color.Gray)
                 }
             }
         }
