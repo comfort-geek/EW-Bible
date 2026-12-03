@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.daily.DailyVerseNotifier
 import com.ewbible.app.data.database.AppDatabase
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.sync.NetworkMonitor
@@ -52,11 +53,25 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    // DAILY VERSE: dao is only ready after startup, so hold it here
+    private var daoForDailyVerse: BibleDao? = null
+    private var dailyVerseFired = false
+
+    // DAILY VERSE: fire once per app open, never twice
+    private fun fireDailyVerse() {
+        if (dailyVerseFired) return
+        val dao = daoForDailyVerse ?: return
+        dailyVerseFired = true
+        DailyVerseNotifier.showVerseOnAppOpen(applicationContext, dao)
+    }
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         AppLogger.log("PERMISSION", "Notification permission granted=$granted")
         CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
+        // DAILY VERSE: user just granted it - fire now, don't wait for next open
+        if (granted) fireDailyVerse()
     }
 
     private fun askNotificationPermission() {
@@ -92,17 +107,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // FIXED: Status bar - white bg + dark icons so time/battery visible
-        // Keep decorFitsSystemWindows = true so Google sign-in sheet is NOT cut
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
 
-        // ✅ FIXED: Start NetworkMonitor so Settings sync status works
         NetworkMonitor.start(applicationContext)
-        // enableEdgeToEdge() REMOVED - was cutting Google sign-in sheet
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
         CrashReporter.breadcrumb(this, "MainActivity.onCreate")
@@ -168,7 +179,13 @@ class MainActivity : ComponentActivity() {
                 startupFailed = e.toString() + "\n" + (e.cause?.toString() ?: "")
                 null
             }
-            if (result != null) startup = result
+            if (result != null) {
+                startup = result
+                // DAILY VERSE: DAO is ready now - fire it here, not in onCreate
+                // Before: dao was null in onCreate, so notification never fired
+                daoForDailyVerse = result.dao
+                fireDailyVerse()
+            }
         }
 
         setContent {
@@ -188,7 +205,6 @@ class MainActivity : ComponentActivity() {
             }
 
             EWBibleTheme(darkTheme = useDarkTheme) {
-                // Update status bar when theme changes
                 SideEffect {
                     val isLight = !useDarkTheme
                     window.statusBarColor = if (isLight) Color.WHITE else Color.BLACK
@@ -206,8 +222,6 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        // REMOVED: CircularProgressIndicator - was showing as frozen dot, not spinning
-                        // Blank while DB loads, HomeScreen appears when ready
                         current == null -> Box(Modifier.fillMaxSize()) {}
                         current.startupError != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
