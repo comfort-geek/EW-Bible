@@ -49,6 +49,10 @@ class HomeViewModel(
     val allVerses: StateFlow<List<BibleEntity>> = _allVerses.asStateFlow()
     private var versesLoaded = false
 
+    // NEW: Search results - separate from allVerses so we don't wipe the cache
+    private val _searchResults = MutableStateFlow<List<BibleEntity>>(emptyList())
+    val searchResults: StateFlow<List<BibleEntity>> = _searchResults.asStateFlow()
+
     // Call this ONLY when user opens Search tab
     fun ensureVersesLoaded() {
         if (versesLoaded) return
@@ -56,6 +60,31 @@ class HomeViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val verses = try { dao.getAllVersesSync() } catch (e: Exception) { emptyList() }
             withContext(Dispatchers.Main) { _allVerses.value = verses }
+        }
+    }
+
+    // NEW: This was missing - this is what HomeScreen.kt calls
+    fun searchVerses(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            _searchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Make sure we have verses to search
+            if (!versesLoaded) {
+                val verses = try { dao.getAllVersesSync() } catch (e: Exception) { emptyList() }
+                versesLoaded = true
+                withContext(Dispatchers.Main) { _allVerses.value = verses }
+            }
+            val all = _allVerses.value
+            val lower = q.lowercase()
+            val filtered = all.filter {
+                it.text.lowercase().contains(lower) ||
+                BookCatalog.name(it.bookId).lowercase().contains(lower) ||
+                ("${BookCatalog.name(it.bookId)} ${it.chapter}:${it.verse}").lowercase().contains(lower)
+            }.take(200) // limit so UI doesn't freeze
+            withContext(Dispatchers.Main) { _searchResults.value = filtered }
         }
     }
 
