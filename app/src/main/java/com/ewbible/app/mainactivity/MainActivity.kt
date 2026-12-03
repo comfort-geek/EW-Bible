@@ -34,6 +34,7 @@ import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.database.AppDatabase
 import com.ewbible.app.data.preferences.AppPreferences
+import com.ewbible.app.data.sync.NetworkMonitor
 import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.logcat.AppLogger
 import com.ewbible.app.logcat.CrashReporter
@@ -42,7 +43,7 @@ import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.components.HomeScreen
 import com.ewbible.app.ui.theme.EWBibleTheme
 import com.ewbible.app.ui.viewmodel.ChatViewModel
-import com.ewbible.app.ui.viewmodel.ChatViewModelFactory // ✅ NEW
+import com.ewbible.app.ui.viewmodel.ChatViewModelFactory
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModelFactory
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // ✅ FIXED: Start NetworkMonitor so Settings sync status works
+        NetworkMonitor.start(applicationContext)
         enableEdgeToEdge()
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
@@ -208,7 +211,6 @@ class MainActivity : ComponentActivity() {
                                     syncManager = current.syncManager
                                 )
                             }
-                            // ✅ CLEANER: use ChatViewModelFactory instead of anonymous object
                             val chatFactory = remember(dao, aiRepository) {
                                 ChatViewModelFactory(
                                     dao = dao,
@@ -246,7 +248,7 @@ class MainActivity : ComponentActivity() {
                                 bibleViewModel = bibleViewModel,
                                 openEWViewModel = openEWViewModel,
                                 chatViewModel = chatViewModel,
-                                preferences = preferences // ✅ NEW: Settings can now save font/theme/keep-screen-on
+                                preferences = preferences
                             )
                         }
                     }
