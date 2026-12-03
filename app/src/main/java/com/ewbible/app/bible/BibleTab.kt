@@ -3,6 +3,9 @@ package com.ewbible.app.bible
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +40,12 @@ fun BibleTab(viewModel: BibleViewModel) {
     var showHighlightNotes by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
 
+    // SWIPE STATE - Horizontal only, vertical scroll passes through
+    var totalDrag by remember { mutableStateOf(0f) }
+    val swipeState = rememberDraggableState { delta ->
+        totalDrag += delta
+    }
+
     // Scroll: instant, NO animation
     LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         selectedVerse = null
@@ -44,7 +53,7 @@ fun BibleTab(viewModel: BibleViewModel) {
         if (state.targetVerse != null) {
             val index = state.targetVerse!!
             if (index < state.verses.size + 1) {
-                listState.scrollToItem(index) // instant, not animateScrollToItem
+                listState.scrollToItem(index)
             }
         } else {
             listState.scrollToItem(0)
@@ -115,14 +124,7 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
         }
 
-        // PREV / NEXT - replaces swipe gesture (swipe was fighting scroll = lag)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            TextButton(onClick = { viewModel.previousChapter() }) { Text("‹ Previous") }
-            TextButton(onClick = { viewModel.nextChapter() }) { Text("Next ›") }
-        }
+        // NO Prev/Next buttons - swipe only
 
         if (state.isLoading && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -145,10 +147,26 @@ fun BibleTab(viewModel: BibleViewModel) {
                 }
             }
         } else {
-            // NO pointerInput swipe here - plain fast LazyColumn
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+                    // LEFT / RIGHT SWIPE - Horizontal only, vertical scroll NOT blocked
+                    .draggable(
+                        state = swipeState,
+                        orientation = Orientation.Horizontal,
+                        onDragStopped = {
+                            if (totalDrag > 120f) {
+                                // Swipe RIGHT = previous chapter
+                                viewModel.previousChapter()
+                            } else if (totalDrag < -120f) {
+                                // Swipe LEFT = next chapter
+                                viewModel.nextChapter()
+                            }
+                            totalDrag = 0f
+                        }
+                    )
             ) {
                 item {
                     if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
