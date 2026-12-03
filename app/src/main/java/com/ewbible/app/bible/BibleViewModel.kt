@@ -41,8 +41,14 @@ class BibleViewModel(
     private val _highlights = MutableStateFlow<Map<Int, Color>>(emptyMap())
     val highlights: StateFlow<Map<Int, Color>> = _highlights
 
+    // ADDED: notes for current chapter - verse -> note text
+    // This is what makes 🗒️ appear in BibleTab
+    private val _notes = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val notes: StateFlow<Map<Int, String>> = _notes
+
     private var collectJob: Job? = null
     private var highlightJob: Job? = null
+    private var notesJob: Job? = null
 
     init {
         loadChapter(1, 1)
@@ -50,7 +56,6 @@ class BibleViewModel(
 
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
         if (!BookCatalog.isValid(bookId, chapter)) {
-            // FIX 1: Invalid book/chapter was silent before
             val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
             CrashReporter.bibleLog("BIBLE LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
             CrashReporter.recordNonFatal("BibleLoad", e)
@@ -59,11 +64,11 @@ class BibleViewModel(
         }
         collectJob?.cancel()
         highlightJob?.cancel()
+        notesJob?.cancel()
 
         val bookName = BookCatalog.name(bookId)
         val totalChapters = BookCatalog.chapters(bookId)
 
-        // Tell CrashReporter where we are - so crash reports show book/chapter
         CrashReporter.setState(bookName, chapter, "Bible", targetVerse ?: -1)
         CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
         _state.value = _state.value.copy(
@@ -82,17 +87,27 @@ class BibleViewModel(
                 }
         }
 
+        // ADDED: load notes for this chapter, same pattern as highlights
+        notesJob = viewModelScope.launch {
+            dao.getNotesForChapter(bookId, chapter)
+                .catch { e ->
+                    CrashReporter.bibleLog("NOTES FAILED book=$bookName chapter=$chapter error=${e.message}")
+                    CrashReporter.recordNonFatal("BibleNotes", e)
+                }
+                .collectLatest { rows ->
+                    _notes.value = rows.associate { it.verse to it.noteText }
+                }
+        }
+
         collectJob = viewModelScope.launch {
             dao.getVerses(bookId, chapter)
                 .catch { e ->
-                    // FIX 2: DB error now logged + shown - was silent before
                     CrashReporter.bibleLog("BIBLE LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
                     CrashReporter.recordNonFatal("BibleLoad", e)
                     _state.value = _state.value.copy(isLoading = false, error = "Failed to load: ${e.message}")
                 }
                 .collectLatest { rows ->
                     if (rows.isEmpty()) {
-                        // FIX 3: THIS WAS YOUR BUG - empty DB = silent stuck loading
                         val e = IllegalStateException("No verses in DB for bookId=$bookId ($bookName) chapter=$chapter - DB empty / not seeded / wrong bookId")
                         CrashReporter.bibleLog("BIBLE EMPTY book=$bookName ($bookId) chapter=$chapter - 0 rows from DB")
                         CrashReporter.recordNonFatal("BibleLoad-Empty", e)
@@ -156,6 +171,8 @@ class BibleViewModel(
                         timestamp = System.currentTimeMillis()
                     )
                 )
+                // Update instantly so 🗒️ appears without leaving the chapter
+                _notes.value = _notes.value + (verse to text)
             } catch (e: Exception) {
                 CrashReporter.bibleLog("SAVE NOTE FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}")
                 CrashReporter.recordNonFatal("SaveNote", e)
