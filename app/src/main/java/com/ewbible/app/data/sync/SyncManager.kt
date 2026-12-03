@@ -88,7 +88,6 @@ data class CloudSettings(
     val updatedAt: Long = 0
 )
 
-// What came back from the cloud on a full sync - Settings applies this
 data class SyncDownloadResult(
     val settings: CloudSettings? = null,
     val progress: CloudProgress? = null,
@@ -98,7 +97,6 @@ data class SyncDownloadResult(
     val highlights: List<CloudHighlight> = emptyList()
 )
 
-// What the app has locally to push up
 data class LocalSyncData(
     val notes: List<CloudNote> = emptyList(),
     val highlights: List<CloudHighlight> = emptyList(),
@@ -141,7 +139,6 @@ class SyncManager {
 
     private fun docId(bookId: Int, chapter: Int, verse: Int) = "${bookId}_${chapter}_${verse}"
 
-    // --- NOTES ---
     suspend fun uploadNote(bookId: Int, chapter: Int, verse: Int, text: String): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadNote")
         return runCatching {
@@ -166,7 +163,6 @@ class SyncManager {
         }.onFailure { logFail("deleteNote", it) }
     }
 
-    // --- HIGHLIGHTS ---
     suspend fun uploadHighlight(bookId: Int, chapter: Int, verse: Int, color: String): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadHighlight")
         return runCatching {
@@ -191,7 +187,6 @@ class SyncManager {
         }.onFailure { logFail("deleteHighlight", it) }
     }
 
-    // --- READING PROGRESS ---
     suspend fun uploadProgress(mode: String, book: String, chapter: Int, verse: Int, scrollIndex: Int, scrollOffset: Int): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadProgress")
         return runCatching {
@@ -208,7 +203,6 @@ class SyncManager {
         }.onFailure { logFail("getProgress", it) }
     }
 
-    // --- READING PLAN ---
     suspend fun uploadReadingPlan(planId: String, currentDay: Int, doneDays: Set<Int>): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadReadingPlan")
         return runCatching {
@@ -225,7 +219,6 @@ class SyncManager {
         }.onFailure { logFail("getReadingPlan", it) }
     }
 
-    // --- DAILY VERSE ---
     suspend fun uploadDailyVerse(date: String, bookId: Int, chapter: Int, verse: Int, text: String, ref: String, isRead: Boolean = false, isFavorite: Boolean = false): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadDailyVerse")
         return runCatching {
@@ -250,7 +243,6 @@ class SyncManager {
         }.onFailure { logFail("markDailyVerseRead", it) }
     }
 
-    // --- REMINDER ---
     suspend fun uploadReminder(enabled: Boolean, hour: Int, minute: Int): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadReminder")
         return runCatching {
@@ -267,7 +259,6 @@ class SyncManager {
         }.onFailure { logFail("getReminder", it) }
     }
 
-    // --- SETTINGS ---
     suspend fun uploadSettings(fontSize: Float, theme: String, keepScreenOn: Boolean): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("uploadSettings")
         return runCatching {
@@ -294,7 +285,6 @@ class SyncManager {
         }
     }
 
-    // --- AI CHAT ---
     suspend fun createChat(chatId: String, title: String, type: String = "general", context: String = "", bibleRef: String = "", translation: String = ""): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("createChat")
         return runCatching {
@@ -333,7 +323,6 @@ class SyncManager {
     suspend fun deleteChat(chatId: String): Result<Unit> {
         val uid = userId() ?: return notLoggedIn("deleteChat")
         return runCatching {
-            // FIX: chunked delete - old code failed if chat had >500 messages (1 batch limit)
             var last: com.google.firebase.firestore.DocumentSnapshot? = null
             while (true) {
                 var q = messagesRef(uid, chatId).orderBy("timestamp").limit(400)
@@ -366,12 +355,9 @@ class SyncManager {
         }.onFailure { logFail("syncMessages", it) }
     }
 
-    // --- FULL SYNC: UPLOAD local + DOWNLOAD cloud ---
-    // Old syncAll() only uploaded Notes + Highlights and never downloaded. This fixes it.
     suspend fun syncAll(local: LocalSyncData = LocalSyncData()): Result<SyncDownloadResult> {
         val uid = userId() ?: return notLoggedIn("syncAll")
         return runCatching {
-            // 1. UPLOAD everything we have locally (skip nulls / empties)
             if (local.notes.isNotEmpty()) {
                 local.notes.chunked(400).forEach { chunk ->
                     val batch = db.batch()
@@ -394,7 +380,6 @@ class SyncManager {
             local.chats.forEach { chat -> chatsRef(uid).document(chat.chatId).set(chat, SetOptions.merge()).await() }
             local.messagesByChat.forEach { (chatId, msgs) -> syncMessages(chatId, msgs).getOrThrow() }
 
-            // 2. DOWNLOAD everything from cloud
             SyncDownloadResult(
                 settings = settingsRef(uid).get().await().toObject(CloudSettings::class.java),
                 progress = progressRef(uid).document("lastReading").get().await().toObject(CloudProgress::class.java),
@@ -406,7 +391,6 @@ class SyncManager {
         }.onFailure { logFail("syncAll", it) }
     }
 
-    // Backwards compat: old callers used syncAll(notes, highlights)
     suspend fun syncAll(localNotes: List<CloudNote>, localHighlights: List<CloudHighlight>): Result<Unit> {
         return syncAll(LocalSyncData(notes = localNotes, highlights = localHighlights)).map { }
     }
@@ -418,8 +402,6 @@ class SyncManager {
             return SyncManager().getSettingsMap()
         }
 
-        // FIXED: old syncNow only uploaded settings. Now it uploads + downloads settings,
-        // so tapping Sync actually pulls cloud settings on a new phone.
         suspend fun syncNow(googleAuth: GoogleAuth, fontSize: Float, theme: String, keepScreenOn: Boolean): Result<Map<String, Any>> {
             val mgr = SyncManager()
             val up = mgr.uploadSettings(fontSize, theme, keepScreenOn)
@@ -427,10 +409,24 @@ class SyncManager {
             return mgr.getSettingsMap()
         }
 
-        // Full sync from Settings - uploads local settings + downloads cloud settings/plan/reminder/progress
-        suspend fun syncAllFromSettings(googleAuth: GoogleAuth, fontSize: Float, theme: String, keepScreenOn: Boolean): Result<SyncDownloadResult> {
+        // FIXED: now accepts progress + readingPlan - matches SettingsScreen.kt call
+        // Old version had only 4 params, so Settings wouldn't compile and progress was never uploaded.
+        suspend fun syncAllFromSettings(
+            googleAuth: GoogleAuth,
+            fontSize: Float,
+            theme: String,
+            keepScreenOn: Boolean,
+            progress: CloudProgress? = null,
+            readingPlan: CloudReadingPlan? = null
+        ): Result<SyncDownloadResult> {
             val mgr = SyncManager()
-            return mgr.syncAll(LocalSyncData(settings = CloudSettings(fontSize, theme, keepScreenOn, System.currentTimeMillis())))
+            return mgr.syncAll(
+                LocalSyncData(
+                    settings = CloudSettings(fontSize, theme, keepScreenOn, System.currentTimeMillis()),
+                    progress = progress,
+                    readingPlan = readingPlan
+                )
+            )
         }
     }
 }
