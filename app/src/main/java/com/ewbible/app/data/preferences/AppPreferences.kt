@@ -1,265 +1,412 @@
-package com.ewbible.app.data.preferences
+package com.ewbible.app.ui.components
 
-import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import com.ewbible.app.data.util.BookCatalog
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.io.IOException
+import android.app.Activity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.preferences.AppPreferences
+import com.ewbible.app.data.readingplan.PlanProgress
+import com.ewbible.app.data.readingplan.getAllPlans
+import com.ewbible.app.data.reminder.ReminderManager
+import com.ewbible.app.data.sync.NetworkMonitor
+import com.ewbible.app.data.sync.SyncManager
+import kotlinx.coroutines.launch
+import java.util.Calendar
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ewbible_settings")
+enum class AppTheme { Light, Sepia, Dark }
 
-class AppPreferences(context: Context) {
-    private val appContext = context.applicationContext
+private fun AppTheme.toPrefString(): String = when (this) {
+    AppTheme.Light -> "light"
+    AppTheme.Sepia -> "sepia"
+    AppTheme.Dark -> "dark"
+}
+private fun String.toAppTheme(): AppTheme = when (this) {
+    "sepia" -> AppTheme.Sepia
+    "dark" -> AppTheme.Dark
+    else -> AppTheme.Light
+}
 
-    companion object {
-        private val writeMutex = Mutex()
+// ---------- THIS IS THE SETTINGS SCREEN - call this one ----------
+@Composable
+fun SettingsScreen(
+    onReminderClick: () -> Unit = {},
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
+    onAskAiClick: () -> Unit = {},
+    preferences: AppPreferences? = null, // ✅ NEW
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = context as Activity
+    val scope = rememberCoroutineScope()
+    val googleAuth = remember { GoogleAuth(context) }
 
-        val LAST_MODE = stringPreferencesKey("last_mode")
-        val LAST_BOOK_ID = intPreferencesKey("last_book_id")
-        val LAST_BOOK = stringPreferencesKey("last_book")
-        val LAST_CHAPTER = intPreferencesKey("last_chapter")
-        val LAST_VERSE = intPreferencesKey("last_verse")
-        val IS_DARK_MODE = booleanPreferencesKey("is_dark_mode")
-        val APP_THEME = stringPreferencesKey("app_theme")
-        val FONT_SIZE = floatPreferencesKey("font_size")
-        val USER_NAME = stringPreferencesKey("user_name")
-        val USER_EMAIL = stringPreferencesKey("user_email")
-        val LAST_SCROLL_INDEX = intPreferencesKey("last_scroll_index")
-        val LAST_SCROLL_OFFSET = intPreferencesKey("last_scroll_offset")
+    val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
+    val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-        // --- Reading Plan: only id/day/started here ---
-        // Checkmarks live ONLY in DB: reading_plan_progress via BibleDao
-        val READING_PLAN_ID = stringPreferencesKey("reading_plan_id")
-        val READING_PLAN_DAY = intPreferencesKey("reading_plan_day")
-        val READING_PLAN_STARTED = booleanPreferencesKey("reading_plan_started")
+    // ✅ FIXED: From DataStore, not remember-only
+    // Your AppPreferences: fontSize 12..20 default 16, appTheme "light"/"sepia"/"dark"
+    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 16f)
+        ?: remember { mutableStateOf(16f) }
+    val savedThemeString by preferences?.appTheme?.collectAsState(initial = "light")
+        ?: remember { mutableStateOf("light") }
+    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false)
+        ?: remember { mutableStateOf(false) }
 
-        const val MIN_FONT_SIZE = 12f
-        const val MAX_FONT_SIZE = 20f
-        const val DEFAULT_FONT_SIZE = 16f
-    }
+    var fontSize by remember(savedFontSize) { mutableStateOf(savedFontSize) }
+    var appTheme by remember(savedThemeString) { mutableStateOf(savedThemeString.toAppTheme()) }
+    var keepScreenOn by remember(savedKeepScreenOn) { mutableStateOf(savedKeepScreenOn) }
 
-    private val data: Flow<Preferences> = appContext.dataStore.data
-        .catch { e ->
-            if (e is IOException) emit(emptyPreferences()) else throw e
-        }
+    var showReminderDialog by remember { mutableStateOf(false) }
+    var showPlans by remember { mutableStateOf(false) }
 
-    val lastMode: Flow<String> = data.map { it[LAST_MODE] ?: "New King James Version" }
-    val lastBook: Flow<String> = data.map { it[LAST_BOOK] ?: "Genesis" }
-    val lastChapter: Flow<Int> = data.map { it[LAST_CHAPTER] ?: 1 }
-    val lastVerse: Flow<Int> = data.map { it[LAST_VERSE] ?: 1 }
-    val isDarkMode: Flow<Boolean?> = data.map { it[IS_DARK_MODE] }
-    val appTheme: Flow<String> = data.map { prefs ->
-        val saved = prefs[APP_THEME]
-        if (!saved.isNullOrBlank()) {
-            when (saved) {
-                "midnight" -> "dark"
-                "light", "sepia", "dark" -> saved
-                else -> "light"
+    if (showPlans) {
+        ReadingPlanScreen(
+            onBack = { showPlans = false },
+            onOpenChapter = { bookId, chapter ->
+                showPlans = false
+                onOpenChapter(bookId, chapter)
             }
-        } else {
-            if (prefs[IS_DARK_MODE] == true) "dark" else "light"
-        }
-    }
-    val fontSize: Flow<Float> = data.map {
-        (it[FONT_SIZE] ?: DEFAULT_FONT_SIZE).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
-    }
-    val userName: Flow<String> = data.map { it[USER_NAME] ?: "Guest" }
-    val userEmail: Flow<String> = data.map { it[USER_EMAIL] ?: "" }
-    val lastScrollIndex: Flow<Int> = data.map { it[LAST_SCROLL_INDEX] ?: 0 }
-    val lastScrollOffset: Flow<Int> = data.map { it[LAST_SCROLL_OFFSET] ?: 0 }
-
-    // --- Reading Plan Flows ---
-    val readingPlanId: Flow<String> = data.map { it[READING_PLAN_ID] ?: "bible_1yr" }
-    val readingPlanDay: Flow<Int> = data.map { (it[READING_PLAN_DAY] ?: 1).coerceAtLeast(1) }
-    val readingPlanStarted: Flow<Boolean> = data.map { it[READING_PLAN_STARTED] ?: false }
-
-    suspend fun saveReadingPosition(
-        bookId: Int? = null,
-        book: String? = null,
-        chapter: Int? = null,
-        verse: Int? = null,
-        mode: String? = null,
-        scrollIndex: Int? = null,
-        scrollOffset: Int? = null,
-    ) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                if (mode != null) prefs[LAST_MODE] = mode
-                val resolvedId = bookId
-                    ?: book?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
-                val resolvedBook = resolvedId?.let { runCatching { BookCatalog.name(it) }.getOrNull() }
-                    ?: book
-                if (resolvedId != null && resolvedId in 1..66) prefs[LAST_BOOK_ID] = resolvedId
-                if (!resolvedBook.isNullOrBlank()) prefs[LAST_BOOK] = resolvedBook
-                if (chapter != null) prefs[LAST_CHAPTER] = chapter
-                if (verse != null) prefs[LAST_VERSE] = verse
-                if (scrollIndex != null) prefs[LAST_SCROLL_INDEX] = scrollIndex.coerceAtLeast(0)
-                if (scrollOffset != null) prefs[LAST_SCROLL_OFFSET] = scrollOffset.coerceAtLeast(0)
-            }
-        }
-    }
-
-    suspend fun saveReading(mode: String, book: String, chapter: Int, verse: Int) {
-        saveReadingPosition(mode = mode, book = book, chapter = chapter, verse = verse)
-    }
-
-    suspend fun saveLastReading(bookId: Int, chapter: Int, verse: Int, scrollIndex: Int, scrollOffset: Int) {
-        saveReadingPosition(bookId = bookId, chapter = chapter, verse = verse, scrollIndex = scrollIndex, scrollOffset = scrollOffset)
-    }
-
-    suspend fun getLastBookId(): Int {
-        return getLastReading().bookId
-    }
-
-    suspend fun getLastChapter(): Int {
-        return getLastReading().chapter
-    }
-
-    suspend fun getLastScroll(): Pair<Int, Int> {
-        val reading = getLastReading()
-        return reading.scrollIndex to reading.scrollOffset
-    }
-
-    suspend fun getLastReading(): LastReading {
-        val prefs = data.first()
-        val storedId = prefs[LAST_BOOK_ID]
-        val storedBook = prefs[LAST_BOOK]
-        val bookIdFromName = storedBook?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
-            ?.takeIf { it in 1..66 }
-
-        var bookId = storedId?.takeIf { it in 1..66 } ?: bookIdFromName ?: 1
-        if (storedId != null && bookIdFromName != null && storedId != bookIdFromName) {
-            bookId = bookIdFromName
-            val fixedId = bookId
-            writeMutex.withLock {
-                appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
-            }
-        } else if (storedId == null && bookIdFromName != null) {
-            val fixedId = bookIdFromName
-            writeMutex.withLock {
-                appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
-            }
-        }
-
-        val maxChapter = runCatching { BookCatalog.chapters(bookId) }.getOrDefault(1).coerceAtLeast(1)
-        val chapter = (prefs[LAST_CHAPTER] ?: 1).coerceIn(1, maxChapter)
-
-        return LastReading(
-            bookId = bookId,
-            chapter = chapter,
-            verse = (prefs[LAST_VERSE] ?: 1).coerceAtLeast(1),
-            scrollIndex = (prefs[LAST_SCROLL_INDEX] ?: 0).coerceAtLeast(0),
-            scrollOffset = (prefs[LAST_SCROLL_OFFSET] ?: 0).coerceAtLeast(0)
         )
+        return
     }
 
-    suspend fun setDarkMode(enabled: Boolean) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[IS_DARK_MODE] = enabled }
-        }
-    }
-
-    suspend fun setAppTheme(theme: String) {
-        val safe = when (theme) {
-            "midnight" -> "dark"
-            "light", "sepia", "dark" -> theme
-            else -> "light"
-        }
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[APP_THEME] = safe
-                prefs[IS_DARK_MODE] = safe == "dark"
+    SettingsTab(
+        isSignedIn = firebaseUser != null,
+        userName = firebaseUser?.displayName,
+        isOnline = isOnline,
+        fontSize = fontSize,
+        onFontSizeChange = {
+            fontSize = it
+            if (preferences != null) scope.launch { preferences.setFontSize(it) }
+        },
+        appTheme = appTheme,
+        onThemeChange = {
+            appTheme = it
+            // setAppTheme() in your AppPreferences already sets IS_DARK_MODE too
+            if (preferences != null) scope.launch { preferences.setAppTheme(it.toPrefString()) }
+        },
+        keepScreenOn = keepScreenOn,
+        onKeepScreenOnChange = {
+            keepScreenOn = it
+            if (preferences != null) scope.launch { preferences.setKeepScreenOn(it) }
+        },
+        onSignInClick = {
+            scope.launch {
+                val result = googleAuth.signInWithGoogle(activity)
+                if (result.isSuccess) {
+                    val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
+                    loaded?.let {
+                        (it["fontSize"] as? Number)?.let { v ->
+                            fontSize = v.toFloat()
+                            if (preferences != null) preferences.setFontSize(v.toFloat())
+                        }
+                        (it["theme"] as? String)?.let { t ->
+                            appTheme = t.toAppTheme()
+                            if (preferences != null) preferences.setAppTheme(t)
+                        }
+                        (it["keepScreenOn"] as? Boolean)?.let { k ->
+                            keepScreenOn = k
+                            if (preferences != null) preferences.setKeepScreenOn(k)
+                        }
+                    }
+                }
             }
-        }
-    }
-
-    suspend fun setFontSize(size: Float) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[FONT_SIZE] = size.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE) }
-        }
-    }
-
-    suspend fun saveSettings(darkMode: Boolean, fontSize: Float) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[IS_DARK_MODE] = darkMode
-                prefs[FONT_SIZE] = fontSize.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
+        },
+        onSignOutClick = { scope.launch { googleAuth.signOut() } },
+        onSyncClick = {
+            scope.launch {
+                SyncManager.syncNow(googleAuth, fontSize, appTheme.name, keepScreenOn)
             }
-        }
+        },
+        onReminderClick = {
+            onReminderClick()
+            showReminderDialog = true
+        },
+        onReadingPlanClick = { showPlans = true },
+        onAskAiClick = onAskAiClick,
+        modifier = modifier
+    )
+
+    if (showReminderDialog) {
+        ReminderDialog(onDismiss = { showReminderDialog = false })
     }
+}
 
-    suspend fun saveUser(name: String, email: String) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[USER_NAME] = name
-                prefs[USER_EMAIL] = email
-            }
-        }
-    }
-
-    suspend fun saveScroll(index: Int, offset: Int) {
-        saveReadingPosition(scrollIndex = index, scrollOffset = offset)
-    }
-
-    suspend fun saveScrollPosition(index: Int, offset: Int) = saveScroll(index, offset)
-
-    // --- Reading Plan Save ---
-    // done is now stored in DB via BibleDao.savePlanProgress / deletePlanProgress
-    // This only stores id/day/started here
-    suspend fun saveReadingPlan(planId: String, day: Int = 1, done: Set<Int> = emptySet()) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[READING_PLAN_ID] = planId
-                prefs[READING_PLAN_DAY] = day.coerceAtLeast(1)
-                if (day <= 1 && done.isEmpty()) {
-                    prefs[READING_PLAN_STARTED] = false
+// ---------- UI ONLY ----------
+@Composable
+fun SettingsTab(
+    isSignedIn: Boolean,
+    userName: String?,
+    isOnline: Boolean,
+    fontSize: Float,
+    onFontSizeChange: (Float) -> Unit,
+    appTheme: AppTheme,
+    onThemeChange: (AppTheme) -> Unit,
+    keepScreenOn: Boolean,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    onSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    onSyncClick: () -> Unit,
+    onReminderClick: () -> Unit,
+    onReadingPlanClick: () -> Unit = {},
+    onAskAiClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                if (!isSignedIn) {
+                    Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = onSignInClick, modifier = Modifier.fillMaxWidth()) {
+                        Text("Sign in with Google")
+                    }
                 } else {
-                    prefs[READING_PLAN_STARTED] = true
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (userName?.firstOrNull() ?: "C").toString(),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            userName ?: "Comfort Chatuwa",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onSignOutClick) { Text("Sign out") }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (isOnline) "Sync now" else "Not yet synced",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isOnline) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable(enabled = isOnline) { onSyncClick() }
+                        .padding(vertical = 4.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Ask anything about the Bible", fontSize = 13.sp)
+                        }
+                        Text(">", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
                 }
             }
         }
-    }
-
-    suspend fun saveReadingPlanDay(day: Int) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_DAY] = day.coerceAtLeast(1) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Font size", fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("A-", fontSize = 14.sp)
+                    Slider(
+                        value = fontSize,
+                        onValueChange = onFontSizeChange,
+                        valueRange = 12f..20f, // ✅ FIXED: matches your AppPreferences MIN/MAX
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                    )
+                    Text("A+", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+                Text("${fontSize.toInt()}sp", fontSize = 12.sp)
+            }
         }
-    }
-
-    suspend fun saveReadingPlanStarted(started: Boolean = true) {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs -> prefs[READING_PLAN_STARTED] = started }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("App theme", fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppTheme.entries.forEach { theme ->
+                        val selected = theme == appTheme
+                        Box(
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .clickable { onThemeChange(theme) }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                theme.name,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
         }
-    }
-
-    suspend fun clearUser() {
-        writeMutex.withLock {
-            appContext.dataStore.edit { prefs ->
-                prefs[USER_NAME] = "Guest"
-                prefs[USER_EMAIL] = ""
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep the screen on", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
+            }
+        }
+        Card(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Reminder", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(">")
+            }
+        }
+        Card(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Reading Plan", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(">")
             }
         }
     }
 }
 
-data class LastReading(
-    val bookId: Int,
-    val chapter: Int,
-    val verse: Int,
-    val scrollIndex: Int,
-    val scrollOffset: Int
-)
+// ---------- REMINDER DIALOG ----------
+@Composable
+fun ReminderDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val current by ReminderManager.reminderFlow.collectAsState()
+    var showPicker by remember { mutableStateOf(false) }
+    if (showPicker) {
+        val now = Calendar.getInstance()
+        android.app.TimePickerDialog(
+            context,
+            { _, hour: Int, minute: Int ->
+                ReminderManager.setReminder(context, hour, minute)
+                ReminderManager.requestExactAlarmPermission(context)
+                showPicker = false
+                onDismiss()
+            },
+            current?.first ?: now.get(Calendar.HOUR_OF_DAY),
+            current?.second ?: now.get(Calendar.MINUTE),
+            false
+        ).show()
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reminder") },
+        text = { Text(if (current == null) "Set a daily time to read" else "Current: ${ReminderManager.getReminderText(context)}") },
+        confirmButton = {
+            TextButton(onClick = { showPicker = true }) {
+                Text(if (current == null) "Set Time" else "Change Time")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                if (current != null) ReminderManager.cancelReminder(context)
+                onDismiss()
+            }) { Text(if (current != null) "Cancel Reminder" else "Close") }
+        }
+    )
+}
+
+// ---------- READING PLAN SCREEN ----------
+@Composable
+fun ReadingPlanScreen(
+    onBack: () -> Unit,
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit
+) {
+    val context = LocalContext.current
+    val done by PlanProgress.doneFlow.collectAsState()
+    var selectedPlanId by remember { mutableStateOf<String?>(null) }
+    val plans = remember { getAllPlans() }
+    val plan = plans.firstOrNull { it.id == selectedPlanId }
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        TextButton(onClick = {
+            if (plan != null) selectedPlanId = null else onBack()
+        }) { Text("← Back") }
+        if (plan == null) {
+            Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
+            Spacer(modifier = Modifier.height(12.dp))
+            plans.forEach { p ->
+                val completed = p.days.count { PlanProgress.isDone(p.id, it.day) }
+                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clickable { selectedPlanId = p.id }) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(p.title, style = MaterialTheme.typography.titleMedium)
+                        Text(p.subtitle)
+                        Text("$completed / ${p.totalDays} days done")
+                    }
+                }
+            }
+        } else {
+            Text(plan.title, style = MaterialTheme.typography.headlineSmall)
+            Text(plan.subtitle)
+            Spacer(modifier = Modifier.height(12.dp))
+            LazyColumn {
+                items(plan.days) { day ->
+                    val isDone = done.contains("${plan.id}_${day.day}")
+                    Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) {
+                                Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium)
+                                Text(day.title)
+                            }
+                            Checkbox(
+                                checked = isDone,
+                                onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
