@@ -3,8 +3,6 @@ package com.ewbible.app.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,44 +62,7 @@ fun HomeScreen(
     }
 
     Scaffold(
-        modifier = modifier,
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = state.selectedTab == HomeTab.BIBLE,
-                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) },
-                    icon = { Text("B") },
-                    label = { Text("Bible") }
-                )
-                NavigationBarItem(
-                    selected = state.selectedTab == HomeTab.OPEN_EW,
-                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) },
-                    icon = { Text("O") },
-                    label = { Text("Open EW") }
-                )
-                NavigationBarItem(
-                    selected = state.selectedTab == HomeTab.SEARCH,
-                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) },
-                    icon = { Text("S") },
-                    label = { Text("Search") }
-                )
-                NavigationBarItem(
-                    selected = state.selectedTab == HomeTab.SETTINGS,
-                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) },
-                    icon = { Text("G") },
-                    label = { Text("Settings") }
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = {
-                        onAskAiClick()
-                        showAiChat = true
-                    },
-                    icon = { Text("A") },
-                    label = { Text("Ask AI") }
-                )
-            }
-        }
+        modifier = modifier
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
             when (state.selectedTab) {
