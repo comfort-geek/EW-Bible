@@ -59,7 +59,8 @@ private fun AppTheme.toPrefString(): String = when (this) {
     AppTheme.Sepia -> "sepia"
     AppTheme.Dark -> "dark"
 }
-private fun String.toAppTheme(): AppTheme = when (this) {
+// ✅ FIXED: case-insensitive, "Dark" / "dark" / "DARK" all work
+private fun String.toAppTheme(): AppTheme = when (this.lowercase()) {
     "sepia" -> AppTheme.Sepia
     "dark" -> AppTheme.Dark
     else -> AppTheme.Light
@@ -71,7 +72,7 @@ fun SettingsScreen(
     onReminderClick: () -> Unit = {},
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
     onAskAiClick: () -> Unit = {},
-    preferences: AppPreferences? = null, // ✅ NEW
+    preferences: AppPreferences? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -82,8 +83,6 @@ fun SettingsScreen(
     val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    // ✅ FIXED: From DataStore, not remember-only
-    // Your AppPreferences: fontSize 12..20 default 16, appTheme "light"/"sepia"/"dark"
     val savedFontSize by preferences?.fontSize?.collectAsState(initial = 16f)
         ?: remember { mutableStateOf(16f) }
     val savedThemeString by preferences?.appTheme?.collectAsState(initial = "light")
@@ -121,7 +120,6 @@ fun SettingsScreen(
         appTheme = appTheme,
         onThemeChange = {
             appTheme = it
-            // setAppTheme() in your AppPreferences already sets IS_DARK_MODE too
             if (preferences != null) scope.launch { preferences.setAppTheme(it.toPrefString()) }
         },
         keepScreenOn = keepScreenOn,
@@ -154,7 +152,8 @@ fun SettingsScreen(
         onSignOutClick = { scope.launch { googleAuth.signOut() } },
         onSyncClick = {
             scope.launch {
-                SyncManager.syncNow(googleAuth, fontSize, appTheme.name, keepScreenOn)
+                // ✅ FIXED: save "dark" not "Dark" to cloud
+                SyncManager.syncNow(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn)
             }
         },
         onReminderClick = {
@@ -262,7 +261,7 @@ fun SettingsTab(
                     Slider(
                         value = fontSize,
                         onValueChange = onFontSizeChange,
-                        valueRange = 12f..20f, // ✅ FIXED: matches your AppPreferences MIN/MAX
+                        valueRange = 12f..20f,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                     )
                     Text("A+", fontSize = 22.sp, fontWeight = FontWeight.Bold)
