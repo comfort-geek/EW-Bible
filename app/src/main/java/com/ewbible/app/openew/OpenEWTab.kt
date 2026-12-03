@@ -50,7 +50,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
-private val VerseGold = android.graphics.Color.parseColor("#C9A227")
+// CHANGED: Gold -> Dark Blue for ALL links / popups
+private val VerseDarkBlue = android.graphics.Color.parseColor("#1E3A8A")
+private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
 
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
@@ -78,12 +80,8 @@ fun OpenEWTab(
 
     var totalDrag by remember { mutableStateOf(0f) }
 
-    // FIX: Latest click handler - so cached Spanned always calls current selectedVerse setter
-    // Without this, remember(html) would capture a stale selectedVerse lambda
     val onVerseClickState = rememberUpdatedState { ref: String -> selectedVerse = ref }
 
-    // FIX: Parse HTML + regex + spans ONCE per chapter, NOT on every recompose
-    // Before: AndroidView update={} re-parsed 50k chars on every scroll/tab/font recompose
     val cachedSpanned: Spanned? = remember(state.html) {
         if (state.html.isBlank()) null else buildSpanned(state.html) { ref ->
             onVerseClickState.value(ref)
@@ -119,7 +117,8 @@ fun OpenEWTab(
                     .padding(bottom = 24.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9A227), modifier = Modifier.weight(1f))
+                    // CHANGED: Gold -> Dark Blue
+                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = VerseDarkBlueCompose, modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
                     }
@@ -132,7 +131,8 @@ fun OpenEWTab(
                 ) {
                     when {
                         popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
-                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Bold)
+                        // CHANGED: Was FontWeight.Bold for everything - now Normal, like Bible
+                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Normal)
                         else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
                     }
                 }
@@ -140,7 +140,8 @@ fun OpenEWTab(
                 Button(
                     onClick = { val toOpen = displayName; selectedVerse = null; onReadBible(toOpen) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC9A227))
+                    // CHANGED: Gold -> Dark Blue
+                    colors = ButtonDefaults.buttonColors(containerColor = VerseDarkBlueCompose)
                 ) { Text("Read Bible", color = Color.White, fontWeight = FontWeight.Bold) }
             }
         }
@@ -157,13 +158,25 @@ fun OpenEWTab(
                         .fillMaxSize()
                         .clickable { showPicker = false }
                 )
+                // CHANGED: Menu smaller - 280dp wide, 88% height, not full screen
+                // CHANGED: Left swipe to close ONLY - swipe left closes picker, does NOT change chapter
+                var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(320.dp)
-                        .fillMaxHeight()
+                        .width(280.dp)
+                        .fillMaxHeight(0.88f)
                         .align(Alignment.CenterStart)
                         .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (pickerDrag < -80f) showPicker = false
+                                    pickerDrag = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     val allBooks = BookCatalog.books
                     val otBooks = allBooks.take(39)
@@ -178,7 +191,7 @@ fun OpenEWTab(
                         items(ntBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
                             showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
                         }) }
-                        item { Spacer(Modifier.height(32.dp)) }
+                        item { Spacer(Modifier.height(24.dp)) }
                     }
                 }
             }
@@ -208,7 +221,6 @@ fun OpenEWTab(
                 }
             }
         } else {
-            // FIX: Swipe on OUTER Box, NOT on LazyColumn - vertical scroll is free now
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -226,7 +238,6 @@ fun OpenEWTab(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
-                    // NO draggable here anymore
                 ) {
                     item(contentType = "commentary") {
                         if (cachedSpanned != null) {
@@ -234,15 +245,19 @@ fun OpenEWTab(
                                 factory = { ctx ->
                                     TextView(ctx).apply {
                                         textSize = fontSizeSp
-                                        setLineSpacing(0f, 1.35f)
+                                        // CHANGED: 1.35 -> 1.5 line spacing, like Bible, + justified
+                                        setLineSpacing(0f, 1.5f)
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                            justificationMode = android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
+                                        }
                                         movementMethod = LinkMovementMethod.getInstance()
                                         highlightColor = android.graphics.Color.TRANSPARENT
                                         setTextColor(android.graphics.Color.BLACK)
-                                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+                                        // CHANGED: Was BOLD_ITALIC for everything - now NORMAL
+                                        // Bold / Italic now comes ONLY from HTML <b> / <i>
+                                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                                     }
                                 },
-                                // FIX: update{} is now CHEAP - just set text + font size
-                                // Heavy Html.fromHtml + regex happens once in remember(state.html) above
                                 update = { tv ->
                                     if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
                                         tv.textSize = fontSizeSp
@@ -264,35 +279,28 @@ fun OpenEWTab(
     }
 }
 
-// FIX: Heavy work extracted out of composition - runs once per html change
+// FIX: Do NOT force Bold/Italic on whole text - respect HTML
 private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned {
     val spanned = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
     val builder = SpannableStringBuilder(spanned)
     if (builder.isEmpty()) return builder
-    builder.setSpan(
-        StyleSpan(Typeface.BOLD_ITALIC),
-        0, builder.length,
-        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-    )
-    builder.setSpan(
-        ForegroundColorSpan(android.graphics.Color.BLACK),
-        0, builder.length,
-        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-    )
+    // REMOVED: StyleSpan(BOLD_ITALIC) over 0..length - this made EVERYTHING bold
+    // REMOVED: ForegroundColorSpan(BLACK) over 0..length - Html already handles color
     VERSE_REGEX.findAll(builder.toString()).forEach { match ->
         val ref = match.value
         val start = match.range.first
         val end = match.range.last + 1
-        builder.setSpan(BackgroundColorSpan(VerseGold), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // CHANGED: Gold background -> Dark Blue background
+        builder.setSpan(BackgroundColorSpan(VerseDarkBlue), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(
             object : ClickableSpan() {
-                override fun onClick(widget: View) { onVerseClick(ref) }
+                override fun onClick(widget: View) { onClick(widget) }
                 override fun updateDrawState(ds: TextPaint) {
                     ds.color = android.graphics.Color.WHITE
-                    ds.bgColor = VerseGold
+                    ds.bgColor = VerseDarkBlue
                     ds.isUnderlineText = true
                     ds.isFakeBoldText = true
                 }
@@ -305,7 +313,8 @@ private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned 
 
 @Composable
 private fun SectionHeader(title: String) {
-    Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp))
+    // CHANGED: Smaller header - 16sp -> 14sp, less padding
+    Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 8.dp))
 }
 
 @Composable
@@ -318,18 +327,20 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 12.dp),
+            // CHANGED: 12dp -> 8dp padding, 16sp -> 15sp
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = book.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(text = book.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    fontSize = 15.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
+                    // CHANGED: 15sp -> 14sp, tighter padding
+                    fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
                 )
             }
         }
