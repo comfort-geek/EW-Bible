@@ -412,9 +412,8 @@ fun AiChatScreen(
     }
 
     val gray = remember { Color.Gray }
-    val titleText = "Ask Anything"
+    val titleText = "AI Mode"
     val thinkingText = "Thinking..."
-    // ✅ FIX: Header follows LIVE Bible position, not old saved chat
     val headerRef = currentRef.ifBlank { state.currentBibleRef }
     val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
@@ -598,7 +597,6 @@ fun AiChatScreen(
                     onClick = {
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
-                        // ✅ FIX: Send uses LIVE Bible ref, not old chat ref
                         val refToSend = currentRef.ifBlank { state.currentBibleRef }
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
