@@ -88,6 +88,5 @@ data class NoteEntity(
 @Entity(tableName = "reading_plan_progress", primaryKeys = ["planId", "day"])
 data class ReadingPlanProgressEntity(
     @ColumnInfo(name = "planId") val planId: String,
-    @ColumnInfo(name = "day") val day: Int,
-    @ColumnInfo(name = "completedAt") val completedAt: Long
+    @ColumnInfo(name = "day") val day: Int
 )
