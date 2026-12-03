@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.ConnectivityManager
@@ -57,12 +58,41 @@ class MainActivity : ComponentActivity() {
     private var daoForDailyVerse: BibleDao? = null
     private var dailyVerseFired = false
 
+    // DAILY VERSE: tap on notification -> open that chapter
+    // Holds (bookId, chapter) from DailyVerseNotifier intent extras
+    private var pendingDeepLink by mutableStateOf<Pair<Int, Int>?>(null)
+
+    private fun readDeepLinkFromIntent(intent: Intent?) {
+        if (intent == null) return
+        val bookId = intent.getIntExtra("open_book_id", -1)
+        val chapter = intent.getIntExtra("open_chapter", -1)
+        if (bookId != -1 && chapter != -1) {
+            pendingDeepLink = bookId to chapter
+            AppLogger.log("DAILY_VERSE", "Deep link: book=$bookId chapter=$chapter")
+        }
+    }
+
     // DAILY VERSE: fire once per app open, never twice
+    // FIX: don't mark as fired if permission not granted yet,
+    // otherwise the permission callback can never retry it
     private fun fireDailyVerse() {
         if (dailyVerseFired) return
         val dao = daoForDailyVerse ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) return
+        }
         dailyVerseFired = true
         DailyVerseNotifier.showVerseOnAppOpen(applicationContext, dao)
+    }
+
+    // DAILY VERSE: when app is already open and user taps notification,
+    // onCreate() does NOT run again - this does. Without it tap is lost.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readDeepLinkFromIntent(intent)
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -112,6 +142,9 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.WHITE
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
+
+        // DAILY VERSE: read tap extras from cold start (app was closed)
+        readDeepLinkFromIntent(intent)
 
         NetworkMonitor.start(applicationContext)
         askNotificationPermission()
@@ -252,6 +285,20 @@ class MainActivity : ComponentActivity() {
                             val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
                             val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
+
+                            // DAILY VERSE: deep link is ready here, after ViewModels exist.
+                            // Wire this to your HomeViewModel's open-chapter function.
+                            // Example - replace with your real function name:
+                            // LaunchedEffect(pendingDeepLink) {
+                            //     val link = pendingDeepLink ?: return@LaunchedEffect
+                            //     homeViewModel.openChapter(link.first, link.second)
+                            //     pendingDeepLink = null
+                            // }
+                            // For now we just log it so tap doesn't get lost silently.
+                            LaunchedEffect(pendingDeepLink) {
+                                val link = pendingDeepLink ?: return@LaunchedEffect
+                                AppLogger.log("DAILY_VERSE", "Pending deep link waiting: book=${link.first} chapter=${link.second}")
+                            }
 
                             DisposableEffect(homeViewModel) {
                                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
