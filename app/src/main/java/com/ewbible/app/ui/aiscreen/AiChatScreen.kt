@@ -415,6 +415,7 @@ fun AiChatScreen(
     val titleText = "AI Mode"
     val thinkingText = "Thinking..."
     val headerRef = currentRef.ifBlank { state.currentBibleRef }
+    // Kept for logic / history - just not shown on screen anymore
     val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
     if (showHistory) {
@@ -480,15 +481,8 @@ fun AiChatScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (currentChatTitle.isNotBlank()) {
-                            Text(
-                                text = currentChatTitle,
-                                color = gray,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        // HIDDEN: faint black Nehemiah 1 under AI Mode - was currentChatTitle
+                        // Logic kept above, just not drawn. AI still gets context from headerRef / currentRef.
                     }
                     if (headerRef.isNotBlank()) {
                         Text(
