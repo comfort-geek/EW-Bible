@@ -1,10 +1,14 @@
 package com.ewbible.app.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,9 +18,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
@@ -41,9 +48,7 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // ✅ FIX: Build live ref from BibleViewModel - this is the ONLY source of truth
-    // for where the user is in the Bible. HomeViewModel.currentRef never updates
-    // when you change chapter in BibleTab, that's why it was stuck on Genesis 1.
+    // Build live ref from BibleViewModel - ONLY source of truth
     val bibleState by bibleViewModel.state.collectAsState()
     val currentRef = "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
 
@@ -69,35 +74,40 @@ fun HomeScreen(
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
+            // FIXED: Custom bar - all 4 tabs EXACT same size, no NavigationBarItem pill offset
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomTab(
+                    title = "Bible",
                     selected = state.selectedTab == HomeTab.BIBLE,
-                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) },
-                    icon = { Text("Bible", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                    label = null
+                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) }
                 )
-                NavigationBarItem(
+                BottomTab(
+                    title = "Open EW",
                     selected = state.selectedTab == HomeTab.OPEN_EW,
-                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) },
-                    icon = { Text("Open EW", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                    label = null
+                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) }
                 )
-                NavigationBarItem(
+                BottomTab(
+                    title = "Search",
                     selected = state.selectedTab == HomeTab.SEARCH,
-                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) },
-                    icon = { Text("Search", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                    label = null
+                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) }
                 )
-                NavigationBarItem(
+                BottomTab(
+                    title = "Settings",
                     selected = state.selectedTab == HomeTab.SETTINGS,
-                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) },
-                    icon = { Text("Settings", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                    label = null
+                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) }
                 )
             }
         }
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
+            // NO animation - instant switch, fast
             when (state.selectedTab) {
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
                 HomeTab.OPEN_EW -> OpenEWTab(
@@ -120,5 +130,35 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+// One reusable tab - all identical size
+@Composable
+private fun RowScope.BottomTab(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                else Color.Transparent
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
     }
 }
