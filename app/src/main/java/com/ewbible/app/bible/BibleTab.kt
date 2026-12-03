@@ -20,14 +20,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
+import androidx.compose.foundation.text.InlineTextContent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,11 +46,9 @@ fun BibleTab(
     val notes by viewModel.notes.collectAsState()
     val listState = rememberLazyListState()
 
-    // Book picker - OT / NT only
     var showPicker by remember { mutableStateOf(false) }
     var expandedBookId by remember { mutableStateOf<Int?>(null) }
 
-    // Long-press - small card first, notes only on +
     var selectedVerse by remember { mutableStateOf<Int?>(null) }
     var showHighlightNotes by remember { mutableStateOf(false) }
     var showNotesEditor by remember { mutableStateOf(false) }
@@ -67,20 +71,18 @@ fun BibleTab(
         }
     }
 
-    // FIX 4: Book picker - FIXED LEFT PANE, was full-screen ModalBottomSheet 0.85f
+    // FIX 4: Book picker - FIXED LEFT PANE
     if (showPicker) {
         Dialog(
             onDismissRequest = { showPicker = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Tap outside to close, pane itself does NOT move
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable { showPicker = false }
                 )
-                // FIXED LEFT PANE - 320dp wide, full height, not draggable
                 Box(
                     modifier = Modifier
                         .width(320.dp)
@@ -184,7 +186,50 @@ fun BibleTab(
                     val highlightColor = highlights[verse.verse]
                     val savedNote = notes[verse.verse]
                     val hasNote = !savedNote.isNullOrBlank()
-                    Row(
+
+                    // FIX: 🗒️ flows INSIDE the text, moves with last line
+                    val verseText = remember(verse.text, hasNote, fontSizeSp) {
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = fontSizeSp.sp)) {
+                                append("${verse.verse}  ")
+                            }
+                            append(verse.text)
+                            if (hasNote) {
+                                append(" ") // space so icon never sticks to last word
+                                appendInlineContent("noteIcon", "🗒️")
+                            }
+                        }
+                    }
+                    val inlineContent = remember(hasNote) {
+                        if (!hasNote) emptyMap<String, InlineTextContent>() else mapOf(
+                            "noteIcon" to InlineTextContent(
+                                placeholder = Placeholder(
+                                    width = 32.sp,
+                                    height = fontSizeSp.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                                )
+                            ) {
+                                // Big tap target - 32dp, not 14sp text
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFFFF3CD))
+                                        .clickable {
+                                            selectedVerse = verse.verse
+                                            noteText = savedNote ?: ""
+                                            showHighlightNotes = false
+                                            showNotesEditor = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = "🗒️", fontSize = 16.sp)
+                                }
+                            }
+                        )
+                    }
+
+                    Box(
                         modifier = Modifier.fillMaxWidth()
                             .background(highlightColor ?: Color.Transparent)
                             .combinedClickable(
@@ -203,13 +248,14 @@ fun BibleTab(
                                     showNotesEditor = false
                                 }
                             )
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 10.dp, end = 4.dp)
                     ) {
-                        Text(text = "${verse.verse}  ", fontSize = fontSizeSp.sp, fontWeight = FontWeight.Bold)
-                        Text(text = verse.text, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
-                        if (hasNote) {
-                            Text(text = "  🗒️", fontSize = 14.sp)
-                        }
+                        Text(
+                            text = verseText,
+                            inlineContent = inlineContent,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.5f).sp
+                        )
                     }
                 }
                 item { Spacer(Modifier.height(32.dp)) }
