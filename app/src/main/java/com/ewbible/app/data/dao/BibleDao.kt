@@ -1,7 +1,18 @@
 package com.ewbible.app.data.dao
 
-import androidx.room.*
-import com.ewbible.app.data.entity.*
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.BookEntity
+import com.ewbible.app.data.entity.ChatEntity
+import com.ewbible.app.data.entity.HighlightEntity
+import com.ewbible.app.data.entity.MessageEntity
+import com.ewbible.app.data.entity.NoteEntity
+import com.ewbible.app.data.entity.ReadingPlanProgressEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
