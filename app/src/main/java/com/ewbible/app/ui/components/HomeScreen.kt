@@ -143,12 +143,13 @@ private fun RowScope.BottomTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    // Matched to Search pills: NOT round, small corners + border
+    // FIX 3: Bottom pills - match Read Bible button, not faint orange/grey
     val shape = RoundedCornerShape(10.dp)
-    val selectedBg = Color(0xFFFF7B00) // orange, as you asked
+    val gold = Color(0xFFC9A227) // <-- was 0xFFFF7B00 orange
+    val selectedBg = gold
     val selectedText = Color.White
-    val unselectedText = Color(0xFF333333)
-    val unselectedBorder = Color(0xFF999999)
+    val unselectedText = Color.Black // <-- was 0xFF333333 faint grey
+    val unselectedBorder = gold // <-- was 0xFF999999 faint grey
 
     Box(
         modifier = Modifier
@@ -171,7 +172,7 @@ private fun RowScope.BottomTab(
         Text(
             text = title,
             fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold, // <-- always Bold now, was SemiBold when unselected
             color = if (selected) selectedText else unselectedText,
             maxLines = 1
         )
