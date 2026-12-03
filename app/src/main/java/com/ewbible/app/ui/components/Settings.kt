@@ -33,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import com.ewbible.app.data.sync.NetworkMonitor
 import com.ewbible.app.data.sync.SyncDownloadResult
 import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.data.util.BookCatalog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -103,7 +105,6 @@ private fun cloudColorToInt(color: String): Int {
     }
 }
 
-// Build local Progress + Reading Plan from AppPreferences so they UPLOAD too
 private suspend fun buildLocalProgress(preferences: AppPreferences?): CloudProgress? {
     if (preferences == null) return null
     return runCatching {
@@ -217,15 +218,35 @@ fun SettingsScreen(
     val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false)
         ?: remember { mutableStateOf(false) }
 
-    var fontSize by remember(savedFontSize) { mutableStateOf(savedFontSize) }
-    var appTheme by remember(savedThemeString) { mutableStateOf(savedThemeString.toAppTheme()) }
-    var keepScreenOn by remember(savedKeepScreenOn) { mutableStateOf(savedKeepScreenOn) }
+    // FIX: Local state only - don't reset on every DataStore emit
+    // Before: remember(savedFontSize) { ... } reset Slider on every emit = jumpy
+    var fontSize by remember { mutableStateOf(savedFontSize) }
+    var appTheme by remember { mutableStateOf(savedThemeString.toAppTheme()) }
+    var keepScreenOn by remember { mutableStateOf(savedKeepScreenOn) }
 
     var syncStatus by remember { mutableStateOf("Not yet synced") }
     var isSyncing by remember { mutableStateOf(false) }
 
     var showTimePicker by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
+
+    // FIX: Debounced saves - 1 write after you stop dragging, not 100 writes
+    LaunchedEffect(fontSize) {
+        delay(400)
+        if (preferences != null && fontSize != savedFontSize) {
+            preferences.setFontSize(fontSize)
+        }
+    }
+    LaunchedEffect(appTheme) {
+        if (preferences != null && appTheme.toPrefString() != savedThemeString) {
+            preferences.setAppTheme(appTheme.toPrefString())
+        }
+    }
+    LaunchedEffect(keepScreenOn) {
+        if (preferences != null && keepScreenOn != savedKeepScreenOn) {
+            preferences.setKeepScreenOn(keepScreenOn)
+        }
+    }
 
     if (showPlans) {
         ReadingPlanScreen(
@@ -245,20 +266,12 @@ fun SettingsScreen(
         syncStatus = syncStatus,
         isSyncing = isSyncing,
         fontSize = fontSize,
-        onFontSizeChange = {
-            fontSize = it
-            if (preferences != null) scope.launch { preferences.setFontSize(it) }
-        },
+        // FIX: Local only - save happens in LaunchedEffect above
+        onFontSizeChange = { fontSize = it },
         appTheme = appTheme,
-        onThemeChange = {
-            appTheme = it
-            if (preferences != null) scope.launch { preferences.setAppTheme(it.toPrefString()) }
-        },
+        onThemeChange = { appTheme = it },
         keepScreenOn = keepScreenOn,
-        onKeepScreenOnChange = {
-            keepScreenOn = it
-            if (preferences != null) scope.launch { preferences.setKeepScreenOn(it) }
-        },
+        onKeepScreenOnChange = { keepScreenOn = it },
         onSignInClick = {
             scope.launch {
                 val result = googleAuth.signInWithGoogle(activity)
@@ -482,15 +495,19 @@ fun DirectReminderPicker(
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
     val now = Calendar.getInstance()
-    android.app.TimePickerDialog(
-        context,
-        { _, hour: Int, minute: Int -> onTimePicked(hour, minute) },
-        current?.first ?: now.get(Calendar.HOUR_OF_DAY),
-        current?.second ?: now.get(Calendar.MINUTE),
-        false
-    ).apply {
-        setOnDismissListener { onDismiss() }
-    }.show()
+    // FIX: Dialog is a side-effect - must be in LaunchedEffect, not in composition
+    // Before: .show() in composition could show twice / on every recompose
+    LaunchedEffect(Unit) {
+        val dialog = android.app.TimePickerDialog(
+            context,
+            { _, hour: Int, minute: Int -> onTimePicked(hour, minute) },
+            current?.first ?: now.get(Calendar.HOUR_OF_DAY),
+            current?.second ?: now.get(Calendar.MINUTE),
+            false
+        )
+        dialog.setOnDismissListener { onDismiss() }
+        dialog.show()
+    }
 }
 
 @Composable
@@ -509,7 +526,8 @@ fun ReadingPlanScreen(
             Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
             Spacer(modifier = Modifier.height(12.dp))
             plans.forEach { p ->
-                val completed = p.days.count { PlanProgress.isDone(p.id, it.day) }
+                // FIX: Use done Flow set, not PlanProgress.isDone() disk hit per row
+                val completed = p.days.count { done.contains("${p.id}_${it.day}") }
                 Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clickable { selectedPlanId = p.id }) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(p.title, style = MaterialTheme.typography.titleMedium)
@@ -523,7 +541,7 @@ fun ReadingPlanScreen(
             Text(plan.subtitle)
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn {
-                items(plan.days) { day ->
+                items(plan.days, key = { it.day }) { day ->
                     val isDone = done.contains("${plan.id}_${day.day}")
                     Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
