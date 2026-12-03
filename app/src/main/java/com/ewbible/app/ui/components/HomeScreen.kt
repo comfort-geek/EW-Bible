@@ -50,6 +50,11 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
+    // REWIRED: fontSize is a Flow<Float> in AppPreferences, so we collect it here
+    // This is what makes Settings -> Open EW font size actually live-update
+    val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
+    val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
+
     val bibleState by bibleViewModel.state.collectAsState()
     val currentRef = "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
 
@@ -111,7 +116,8 @@ fun HomeScreen(
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
                 HomeTab.OPEN_EW -> OpenEWTab(
                     viewModel = openEWViewModel,
-                    onReadBible = { ref -> homeViewModel.openVerseRef(ref) }
+                    onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
+                    fontSizeSp = fontSize
                 )
                 HomeTab.SEARCH -> SearchTab(
                     allVerses = state.allVerses,
@@ -138,8 +144,6 @@ private fun RowScope.BottomTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    // FIX 1 - No ripple / no re-click if already selected = light tap
-    // FIX 2 - Dark, high-contrast selected state, no more faint purple
     val selectedBg = Color(0xFF4A2E9E)
     val selectedText = Color.White
     val unselectedText = Color(0xFF5A5A5A)
