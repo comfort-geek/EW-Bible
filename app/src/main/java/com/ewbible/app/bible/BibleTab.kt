@@ -28,6 +28,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
+private val DarkBlue = Color(0xFF1E3A8A)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BibleTab(
@@ -47,14 +49,12 @@ fun BibleTab(
     var showNotesEditor by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
 
-    // Swipe state - OUTSIDE LazyColumn, so it doesn't fight vertical scroll
     var totalDrag by remember { mutableStateOf(0f) }
 
     LaunchedEffect(state.bookId, state.chapter) {
         selectedVerse = null
         showHighlightNotes = false
         showNotesEditor = false
-        // Only scroll on chapter change, NOT on targetVerse recompose storm
         if (state.targetVerse != null) {
             val index = state.targetVerse!!
             if (index < state.verses.size + 1) {
@@ -72,31 +72,42 @@ fun BibleTab(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize().clickable { showPicker = false })
+                // CHANGED: Menu smaller - 280dp, 88% height, left swipe to close ONLY
+                var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(320.dp)
-                        .fillMaxHeight()
+                        .width(280.dp)
+                        .fillMaxHeight(0.88f)
                         .align(Alignment.CenterStart)
                         .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (pickerDrag < -80f) showPicker = false
+                                    pickerDrag = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     val allBooks = BookCatalog.books
                     val otBooks = allBooks.take(39)
                     val ntBooks = allBooks.drop(39)
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        item { Text("Old Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
+                        item { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 8.dp)) }
                         items(otBooks) { book ->
                             BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
                                 showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
                             })
                         }
-                        item { Text("New Testament", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 12.dp)) }
+                        item { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 8.dp)) }
                         items(ntBooks) { book ->
                             BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
                                 showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
                             })
                         }
-                        item { Spacer(Modifier.height(32.dp)) }
+                        item { Spacer(Modifier.height(24.dp)) }
                     }
                 }
             }
@@ -128,7 +139,7 @@ fun BibleTab(
                 }
             }
         } else {
-            // FIX 1: Swipe detector on OUTER Box, NOT on LazyColumn
+            // Swipe still works here when menu is CLOSED - left = next, right = previous
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -147,7 +158,6 @@ fun BibleTab(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     contentPadding = PaddingValues(bottom = 32.dp)
-                    // NO draggable here anymore - vertical scroll is free
                 ) {
                     item(contentType = "header") {
                         if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
@@ -178,7 +188,6 @@ fun BibleTab(
                         }
                     }
 
-                    // FIX 2: Separate VerseRow + contentType = only changed verse recomposes
                     items(
                         state.verses,
                         key = { it.verse },
@@ -238,7 +247,8 @@ fun BibleTab(
                         showHighlightNotes = false
                         showNotesEditor = true
                     }, contentAlignment = Alignment.Center) {
-                        Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E))
+                        // CHANGED: Purple -> Dark Blue
+                        Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = DarkBlue)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -261,7 +271,8 @@ fun BibleTab(
                     selectedVerse = selectedVerse,
                     noteText = noteText,
                     panel = MaterialTheme.colorScheme.surfaceVariant,
-                    gold = MaterialTheme.colorScheme.primary,
+                    // CHANGED: Was primary (gold-ish) -> Dark Blue
+                    gold = DarkBlue,
                     textColor = MaterialTheme.colorScheme.onSurface,
                     onNoteTextChange = { noteText = it },
                     onSaveNote = {
@@ -274,7 +285,6 @@ fun BibleTab(
     }
 }
 
-// FIX 2: Isolated row - Compose can skip it if its inputs didn't change
 @Composable
 private fun VerseRow(
     verseNum: Int,
@@ -304,8 +314,6 @@ private fun VerseRow(
             modifier = Modifier.weight(1f, fill = false)
         )
         if (hasNote) {
-            // Cheap Row, not FlowRow - icon stays at end, but with 32dp tap target + 8dp gap
-            // It will NOT get clipped now because Text has weight(1f, fill=false)
             Box(
                 modifier = Modifier
                     .size(32.dp)
@@ -330,18 +338,20 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 12.dp),
+            // CHANGED: 12dp -> 8dp, 16sp -> 15sp - same as OpenEW
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = book.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(text = book.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    fontSize = 15.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
+                    // CHANGED: 15sp -> 14sp, tighter padding
+                    fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
                 )
             }
         }
