@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.readingplan.PlanProgress
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
@@ -59,6 +60,7 @@ fun SettingsScreen(
     onReminderClick: () -> Unit = {},
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
     onAskAiClick: () -> Unit = {},
+    preferences: AppPreferences? = null, // ✅ NEW: pass from HomeScreen / MainActivity
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -69,9 +71,15 @@ fun SettingsScreen(
     val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    var fontSize by remember { mutableStateOf(18f) }
-    var appTheme by remember { mutableStateOf(AppTheme.Light) }
-    var keepScreenOn by remember { mutableStateOf(false) }
+    // ✅ FIXED: Read from Preferences (survives restart) instead of remember-only
+    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 18f) ?: remember { mutableStateOf(18f) }
+    val savedThemeName by preferences?.appTheme?.collectAsState(initial = AppTheme.Light.name) ?: remember { mutableStateOf(AppTheme.Light.name) }
+    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false) ?: remember { mutableStateOf(false) }
+
+    // Local copies for Slider/Switch while dragging, synced from prefs
+    var fontSize by remember(savedFontSize) { mutableStateOf(savedFontSize) }
+    var appTheme by remember(savedThemeName) { mutableStateOf(runCatching { AppTheme.valueOf(savedThemeName) }.getOrDefault(AppTheme.Light)) }
+    var keepScreenOn by remember(savedKeepScreenOn) { mutableStateOf(savedKeepScreenOn) }
 
     var showReminderDialog by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
@@ -92,20 +100,43 @@ fun SettingsScreen(
         userName = firebaseUser?.displayName,
         isOnline = isOnline,
         fontSize = fontSize,
-        onFontSizeChange = { fontSize = it },
+        onFontSizeChange = {
+            fontSize = it
+            // ✅ FIXED: Save immediately
+            if (preferences != null) scope.launch { preferences.setFontSize(it) }
+        },
         appTheme = appTheme,
-        onThemeChange = { appTheme = it },
+        onThemeChange = {
+            appTheme = it
+            if (preferences != null) scope.launch {
+                preferences.setAppTheme(it.name)
+                // Keep MainActivity's dark mode in sync: Dark = true, others = false
+                preferences.setDarkMode(it == AppTheme.Dark)
+            }
+        },
         keepScreenOn = keepScreenOn,
-        onKeepScreenOnChange = { keepScreenOn = it },
+        onKeepScreenOnChange = {
+            keepScreenOn = it
+            if (preferences != null) scope.launch { preferences.setKeepScreenOn(it) }
+        },
         onSignInClick = {
             scope.launch {
                 val result = googleAuth.signInWithGoogle(activity)
                 if (result.isSuccess) {
                     val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
                     loaded?.let {
-                        (it["fontSize"] as? Number)?.let { v -> fontSize = v.toFloat() }
-                        (it["theme"] as? String)?.let { t -> appTheme = AppTheme.valueOf(t) }
-                        (it["keepScreenOn"] as? Boolean)?.let { k -> keepScreenOn = k }
+                        (it["fontSize"] as? Number)?.let { v ->
+                            fontSize = v.toFloat()
+                            if (preferences != null) preferences.setFontSize(v.toFloat())
+                        }
+                        (it["theme"] as? String)?.let { t ->
+                            appTheme = runCatching { AppTheme.valueOf(t) }.getOrDefault(AppTheme.Light)
+                            if (preferences != null) preferences.setAppTheme(t)
+                        }
+                        (it["keepScreenOn"] as? Boolean)?.let { k ->
+                            keepScreenOn = k
+                            if (preferences != null) preferences.setKeepScreenOn(k)
+                        }
                     }
                 }
             }
@@ -130,7 +161,7 @@ fun SettingsScreen(
     }
 }
 
-// ---------- UI ONLY ----------
+// ---------- UI ONLY - unchanged ----------
 @Composable
 fun SettingsTab(
     isSignedIn: Boolean,
@@ -190,7 +221,6 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // SYNC - CLEAN TEXT ONLY, TAPPABLE
                 Text(
                     text = if (isOnline) "Sync now" else "Not yet synced",
                     fontSize = 14.sp,
@@ -204,7 +234,6 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // ASK AI - WIRED: tap -> onAskAiClick() -> HomeScreen showAiChat = true -> AiChatScreen
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
                     colors = CardDefaults.cardColors(
