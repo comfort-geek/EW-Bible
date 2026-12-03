@@ -120,7 +120,7 @@ fun HomeScreen(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            beyondBoundsPageCount = 3,
+            beyondViewportPageCount = 3,
             userScrollEnabled = false
         ) { page ->
             when (tabs[page]) {
