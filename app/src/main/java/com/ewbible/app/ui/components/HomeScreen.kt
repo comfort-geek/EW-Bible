@@ -7,9 +7,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -17,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,10 +58,34 @@ fun HomeScreen(
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
+    // FIX: Don't collect whole Bible state here - only book/chapter.
+    // Before: every verse load recomposed whole HomeScreen + bottom bar
     val bibleState by bibleViewModel.state.collectAsState()
-    val currentRef = "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
+    val currentRef by remember {
+        derivedStateOf { "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef } }
+    }
 
-    LaunchedEffect(showAiChat, currentRef) {
+    // FIX: Pager keeps all tabs alive - no destroy/rebuild on switch
+    val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
+    val pagerState = rememberPagerState(
+        initialPage = tabs.indexOf(state.selectedTab).coerceIn(0, 3),
+        pageCount = { tabs.size }
+    )
+
+    // Tab click -> pager
+    LaunchedEffect(state.selectedTab) {
+        val target = tabs.indexOf(state.selectedTab)
+        if (target >= 0 && pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
+    // Pager swipe (if enabled) -> ViewModel
+    LaunchedEffect(pagerState.currentPage) {
+        val tab = tabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+        if (tab != state.selectedTab) homeViewModel.selectTab(tab)
+    }
+
+    LaunchedEffect(showAiChat) {
         if (showAiChat && currentRef.isNotBlank()) {
             chatViewModel.setScreenContext(currentRef, "NKJV")
         }
@@ -87,31 +115,22 @@ fun HomeScreen(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BottomTab(
-                    title = "Bible",
-                    selected = state.selectedTab == HomeTab.BIBLE,
-                    onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) }
-                )
-                BottomTab(
-                    title = "Open EW",
-                    selected = state.selectedTab == HomeTab.OPEN_EW,
-                    onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) }
-                )
-                BottomTab(
-                    title = "Search",
-                    selected = state.selectedTab == HomeTab.SEARCH,
-                    onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) }
-                )
-                BottomTab(
-                    title = "Settings",
-                    selected = state.selectedTab == HomeTab.SETTINGS,
-                    onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) }
-                )
+                BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
+                BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
+                BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
+                BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
-            when (state.selectedTab) {
+        // FIX: HorizontalPager with beyondBounds = all tabs stay composed
+        // Switching = just scrollToPage, no rebuild, scroll position kept
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            beyondBoundsPageCount = 3,
+            userScrollEnabled = false // FIX: don't fight BibleTab's chapter swipe
+        ) { page ->
+            when (tabs[page]) {
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
                 HomeTab.OPEN_EW -> OpenEWTab(
                     viewModel = openEWViewModel,
@@ -143,13 +162,12 @@ private fun RowScope.BottomTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    // FIX 3: Bottom pills - match Read Bible button, not faint orange/grey
     val shape = RoundedCornerShape(10.dp)
-    val gold = Color(0xFFC9A227) // <-- was 0xFFFF7B00 orange
+    val gold = Color(0xFFC9A227)
     val selectedBg = gold
     val selectedText = Color.White
-    val unselectedText = Color.Black // <-- was 0xFF333333 faint grey
-    val unselectedBorder = gold // <-- was 0xFF999999 faint grey
+    val unselectedText = Color.Black
+    val unselectedBorder = gold
 
     Box(
         modifier = Modifier
@@ -158,11 +176,7 @@ private fun RowScope.BottomTab(
             .padding(horizontal = 2.dp)
             .clip(shape)
             .background(if (selected) selectedBg else Color.White)
-            .border(
-                width = 1.dp,
-                color = if (selected) selectedBg else unselectedBorder,
-                shape = shape
-            )
+            .border(width = 1.dp, color = if (selected) selectedBg else unselectedBorder, shape = shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -172,7 +186,7 @@ private fun RowScope.BottomTab(
         Text(
             text = title,
             fontSize = 14.sp,
-            fontWeight = FontWeight.Bold, // <-- always Bold now, was SemiBold when unselected
+            fontWeight = FontWeight.Bold,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1
         )
