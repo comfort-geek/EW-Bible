@@ -15,9 +15,7 @@ import android.view.View
 import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -78,7 +77,18 @@ fun OpenEWTab(
     var popupLoading by remember { mutableStateOf(false) }
 
     var totalDrag by remember { mutableStateOf(0f) }
-    val swipeState = rememberDraggableState { delta -> totalDrag += delta }
+
+    // FIX: Latest click handler - so cached Spanned always calls current selectedVerse setter
+    // Without this, remember(html) would capture a stale selectedVerse lambda
+    val onVerseClickState = rememberUpdatedState { ref: String -> selectedVerse = ref }
+
+    // FIX: Parse HTML + regex + spans ONCE per chapter, NOT on every recompose
+    // Before: AndroidView update={} re-parsed 50k chars on every scroll/tab/font recompose
+    val cachedSpanned: Spanned? = remember(state.html) {
+        if (state.html.isBlank()) null else buildSpanned(state.html) { ref ->
+            onVerseClickState.value(ref)
+        }
+    }
 
     LaunchedEffect(state.bookId, state.chapter) {
         listState.scrollToItem(0)
@@ -92,7 +102,6 @@ fun OpenEWTab(
         popupLoading = false
     }
 
-    // FIX 2: Verse popup - HALF screen, was 0.75f
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
@@ -105,7 +114,7 @@ fun OpenEWTab(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.5f) // <-- HALF, was 0.75f
+                    .fillMaxHeight(0.5f)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp)
             ) {
@@ -137,20 +146,17 @@ fun OpenEWTab(
         }
     }
 
-    // FIX 4: Book picker - FIXED LEFT PANE, was full-screen ModalBottomSheet
     if (showPicker) {
         Dialog(
             onDismissRequest = { showPicker = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Tap outside to close, pane itself does NOT move
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable { showPicker = false }
                 )
-                // FIXED LEFT PANE - 320dp wide, full height, not draggable
                 Box(
                     modifier = Modifier
                         .width(320.dp)
@@ -202,84 +208,99 @@ fun OpenEWTab(
                 }
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
-                    .draggable(
-                        state = swipeState,
-                        orientation = Orientation.Horizontal,
-                        onDragStopped = {
-                            if (totalDrag > 120f) viewModel.previousChapter()
-                            else if (totalDrag < -120f) viewModel.nextChapter()
-                            totalDrag = 0f
-                        }
-                    )
-            ) {
-                item {
-                    if (state.html.isNotBlank()) {
-                        AndroidView(
-                            factory = { ctx ->
-                                TextView(ctx).apply {
-                                    textSize = fontSizeSp
-                                    setLineSpacing(0f, 1.35f)
-                                    movementMethod = LinkMovementMethod.getInstance()
-                                    highlightColor = android.graphics.Color.TRANSPARENT
-                                    // FIX 1: Commentary - BLACK + BOLD + ITALIC (kept italic)
-                                    setTextColor(android.graphics.Color.BLACK)
-                                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
-                                }
+            // FIX: Swipe on OUTER Box, NOT on LazyColumn - vertical scroll is free now
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(state.bookId, state.chapter) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (totalDrag > 120f) viewModel.previousChapter()
+                                else if (totalDrag < -120f) viewModel.nextChapter()
+                                totalDrag = 0f
                             },
-                            update = { tv ->
-                                if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
-                                    tv.textSize = fontSizeSp
-                                }
-                                val spanned = Html.fromHtml(state.html, Html.FROM_HTML_MODE_COMPACT)
-                                val builder = SpannableStringBuilder(spanned)
-                                // FIX 1: Force whole commentary to BOLD_ITALIC + BLACK so HTML grey/thin can't make it faint
-                                builder.setSpan(
-                                    StyleSpan(Typeface.BOLD_ITALIC),
-                                    0, builder.length,
-                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                                )
-                                builder.setSpan(
-                                    ForegroundColorSpan(android.graphics.Color.BLACK),
-                                    0, builder.length,
-                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                                )
-                                VERSE_REGEX.findAll(builder.toString()).forEach { match ->
-                                    val ref = match.value
-                                    val start = match.range.first
-                                    val end = match.range.last + 1
-                                    // FIX 3: Verse pill - GOLD background + WHITE bold text, same as Read Bible button
-                                    builder.setSpan(BackgroundColorSpan(VerseGold), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                    builder.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                    builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                    builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                    builder.setSpan(
-                                        object : ClickableSpan() {
-                                            override fun onClick(widget: View) { selectedVerse = ref }
-                                            override fun updateDrawState(ds: TextPaint) {
-                                                ds.color = android.graphics.Color.WHITE
-                                                ds.bgColor = VerseGold
-                                                ds.isUnderlineText = true
-                                                ds.isFakeBoldText = true
-                                            }
-                                        },
-                                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                                    )
-                                }
-                                tv.text = builder
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
                         )
-                    } else if (!state.isLoading) {
-                        Text("No commentary for this chapter.", fontSize = fontSizeSp.sp)
                     }
-                    Spacer(Modifier.height(32.dp))
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+                    // NO draggable here anymore
+                ) {
+                    item(contentType = "commentary") {
+                        if (cachedSpanned != null) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    TextView(ctx).apply {
+                                        textSize = fontSizeSp
+                                        setLineSpacing(0f, 1.35f)
+                                        movementMethod = LinkMovementMethod.getInstance()
+                                        highlightColor = android.graphics.Color.TRANSPARENT
+                                        setTextColor(android.graphics.Color.BLACK)
+                                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+                                    }
+                                },
+                                // FIX: update{} is now CHEAP - just set text + font size
+                                // Heavy Html.fromHtml + regex happens once in remember(state.html) above
+                                update = { tv ->
+                                    if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
+                                        tv.textSize = fontSizeSp
+                                    }
+                                    if (tv.text !== cachedSpanned) {
+                                        tv.text = cachedSpanned
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else if (!state.isLoading) {
+                            Text("No commentary for this chapter.", fontSize = fontSizeSp.sp)
+                        }
+                        Spacer(Modifier.height(32.dp))
+                    }
                 }
             }
         }
     }
+}
+
+// FIX: Heavy work extracted out of composition - runs once per html change
+private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned {
+    val spanned = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
+    val builder = SpannableStringBuilder(spanned)
+    if (builder.isEmpty()) return builder
+    builder.setSpan(
+        StyleSpan(Typeface.BOLD_ITALIC),
+        0, builder.length,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+    )
+    builder.setSpan(
+        ForegroundColorSpan(android.graphics.Color.BLACK),
+        0, builder.length,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+    )
+    VERSE_REGEX.findAll(builder.toString()).forEach { match ->
+        val ref = match.value
+        val start = match.range.first
+        val end = match.range.last + 1
+        builder.setSpan(BackgroundColorSpan(VerseGold), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        builder.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        builder.setSpan(
+            object : ClickableSpan() {
+                override fun onClick(widget: View) { onVerseClick(ref) }
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.color = android.graphics.Color.WHITE
+                    ds.bgColor = VerseGold
+                    ds.isUnderlineText = true
+                    ds.isFakeBoldText = true
+                }
+            },
+            start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+    }
+    return builder
 }
 
 @Composable
