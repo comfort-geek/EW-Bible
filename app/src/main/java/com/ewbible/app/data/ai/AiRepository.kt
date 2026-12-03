@@ -274,6 +274,12 @@ class AiRepository {
                q.contains("about this") || q.contains("about the passage") ||
                q.contains("with the passage") || q.contains("with this passage") ||
                q.contains("the passage") || q.contains("this chapter") ||
+               // FIX: "tell me what this chapter means" was missing.
+               // It contains "this chapter" but not "what does this mean",
+               // so add the patterns it actually uses.
+               q.contains("tell me what") || q.contains("what this") ||
+               q.contains("this chapter means") || q.contains("what does this chapter") ||
+               q.contains("this means") || q.contains("about this chapter") ||
                q == "explain" || q == "explain?" || q == "summarize" ||
                q == "summarise" || q == "help me" || q == "help" ||
                q == "what does this mean?" || q == "what is this about?" ||
@@ -464,13 +470,22 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        val hasPassage = bibleContext.contains("PASSAGE:")
+        // FIX: ChatViewModel sends "Current passage: Genesis 1", not "PASSAGE:".
+        // Old check: bibleContext.contains("PASSAGE:") -> always false -> Bible context dropped.
+        // New check: match what ViewModel actually sends, case-insensitive.
+        val lowerContext = bibleContext.lowercase()
+        val hasPassage = lowerContext.contains("current passage:") ||
+            lowerContext.contains("passage:") ||
+            bibleContext.contains("BIBLE MODE") ||
+            bibleContext.contains("BIBLE CONTEXT")
         val hasBibleModeBlock = bibleContext.contains("BIBLE MODE") || bibleContext.contains("BIBLE CONTEXT")
         // FIX: User explicitly asked for web - this overrides Bible web block
         val userForcedWeb = bibleContext.contains("USER EXPLICITLY REQUESTED WEB SEARCH")
-        val decision = decide(question, if (hasPassage) currentRef else "", history)
+        // FIX: Always pass currentRef to decide(). Old code passed "" when hasPassage was false,
+        // so shouldUseCurrentRef() could never return true.
+        val decision = decide(question, currentRef, history)
         val isRealBible = hasPassage || hasBibleModeBlock || decision.type == ContextType.BIBLE || decision.type == ContextType.BREAKDOWN
-        val effectiveRef = if (hasPassage) currentRef else if (hasBibleModeBlock) currentRef else ""
+        val effectiveRef = if (hasPassage || hasBibleModeBlock) currentRef else if (decision.type == ContextType.BIBLE || decision.type == ContextType.BREAKDOWN) currentRef else ""
         val context = if (isRealBible) {
             if (decision.type == ContextType.BREAKDOWN) ContextType.BREAKDOWN else ContextType.BIBLE
         } else decision.type
@@ -591,10 +606,10 @@ class AiRepository {
     private fun maxTokensFor(question: String, isBreakdown: Boolean): Int {
         if (isBreakdown) return MAX_TOKENS
         return when {
-            question.length < 20 -> 1024
-            question.length < 60 -> 1536
-            question.length < 150 -> 2048
-            else -> 2048
+            question.length < 20 -> 1500
+            question.length < 60 -> 2048
+   		       question.length < 150 -> 3200
+            else ->3200
         }
     }
 
@@ -643,14 +658,13 @@ class AiRepository {
         if (actionRule.isNotBlank()) sb.append("$actionRule\n")
         sb.append("\n")
         if (bibleContext.isNotBlank()) {
-            if (bibleContext.contains("PASSAGE:") || bibleContext.contains("BIBLE MODE")) {
+            // FIX: Was checking "PASSAGE:" / "BIBLE MODE" only.
+            // ViewModel sends "Current passage: Genesis 1" - now matches.
+            val hasBibleBlock = bibleContext.lowercase().contains("current passage:") ||
+                bibleContext.contains("PASSAGE:") || bibleContext.contains("BIBLE MODE")
+            if (hasBibleBlock) {
                 val bibleBudget = if (isBreakdown) 10000 else 9000
                 sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
-                if (bibleContext.contains("PASSAGE:")) {
-                    sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
-                } else {
-                    sb.append("RELEVANCE RULE: There is NO passage on screen. This is still a Bible question. Answer from Scripture directly in $translation. Do NOT ask 'which passage?' - there is no passage. Do NOT invent verses. If the question is unrelated (news, weather, general knowledge), IGNORE BIBLE CONTEXT and answer normally.\n\n")
-                }
             } else {
                 sb.append("CONVERSATION MEMORY:\n${bibleContext.take(3000)}\n\n")
                 sb.append("Use MEMORY only to understand follow-ups like 'his health' = the person from memory. Do NOT force a Bible answer from memory if question is not Bible.\n\n")
