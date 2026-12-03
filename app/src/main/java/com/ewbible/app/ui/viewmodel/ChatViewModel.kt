@@ -244,10 +244,13 @@ class ChatViewModel(
                 bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis()))
             }
 
+            // ✅ FIX: Load history BEFORE deciding if it's Bible-related
+            // so follow-ups in an existing Bible chat stay Bible
             val history = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
 
             val wantsWebSources = userAskedForWebSources(q)
-            val isBible = isBibleRelated(q)
+            // ✅ FIX: If there's already a Bible conversation, keep it Bible
+            val isBible = isBibleRelated(q) || (history.isNotEmpty() && useRef.isNotBlank() && !isClearlyUnrelated(q))
             val breakdown = isBreakdown(q)
             val effectiveRef = if (isBible) useRef else ""
             val bibleContext = if (isBible && useRef.isNotBlank()) {
@@ -314,18 +317,49 @@ class ChatViewModel(
         ).any { q.contains(it) }
     }
 
+    // ✅ FIX: Topics that should NEVER be treated as Bible even in a Bible chat
+    private fun isClearlyUnrelated(question: String): Boolean {
+        val q = question.lowercase()
+        return listOf(
+            "weather", "news", "football", "soccer", "cricket", "stock", "bitcoin",
+            "crypto", "coding", "code", "python", "kotlin", "android studio",
+            "recipe", "cooking", "movie", "song", "music", "game"
+        ).any { q.contains(it) }
+    }
+
     private fun isBibleRelated(question: String): Boolean {
         val q = question.lowercase().trim()
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
         if (isBreakdown(q)) return true
         if (extractVerseRef(q) != null) return true
         if (listOf("bible", "scripture", "verse", "psalm", "gospel", "pray", "prayer").any { q.contains(it) }) return true
-        return listOf(
+        if (listOf(
             "this verse", "this chapter", "this passage", "the passage", "this psalm",
             "this scripture", "explain this", "summarize this", "summarise this",
             "what does this mean", "what does it mean", "explain it", "meaning of this",
             "help me with", "help me understand", "about this", "what is this about"
-        ).any { q.contains(it) } || q in listOf("explain", "summarize", "summarise", "help me", "help")
+        ).any { q.contains(it) } || q in listOf("explain", "summarize", "summarise", "help me", "help")) return true
+
+        // ✅ FIX: Follow-ups - pronouns / short questions mean CURRENT PASSAGE
+        // "why did he do that?", "who is he?", "why at night?", "what happened next?"
+        val isFollowUp = listOf(
+            "why did he", "why did she", "why did they", "why did it",
+            "why would he", "why would she", "who is he", "who is she", "who are they",
+            "what did he", "what did she", "what happened", "what next",
+            "why at night", "why then", "why there", "and then", "what about him",
+            "what about her", "tell me more", "go on", "continue", "and", "why"
+        ).any { q.contains(it) } ||
+        q.startsWith("why ") || q.startsWith("who ") || q.startsWith("what ") ||
+        q.startsWith("how ") || q.startsWith("when ") || q.startsWith("where ") ||
+        q in listOf("why?", "who?", "what?", "how?", "really?", "and then?")
+
+        if (isFollowUp) return true
+
+        // ✅ FIX: If user is in a Bible chat with history and asks a short question,
+        // assume it's about the passage, not a random topic
+        if (q.split(" ").size <= 8 && _state.value.messages.isNotEmpty()) return true
+
+        return false
     }
 
     private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false): String {
@@ -380,6 +414,12 @@ class ChatViewModel(
             val sourceRule = if (wantsWebSources) {
                 "User explicitly asked for web sources / links. You MAY add a 'Sources' section at the very end with up to 3 real web links."
             } else {
+                "User explicitly asked for web sources / links. You MAY add a 'Sources' section at the very end with up to 3 real web links."
+            }
+
+            val sourceRuleFixed = if (wantsWebSources) {
+                "User explicitly asked for web sources / links. You MAY add a 'Sources' section at the very end with up to 3 real web links."
+            } else {
                 "User did NOT ask for web sources / links. Do NOT add any Sources section, do NOT add any links, do NOT add any URLs, do NOT add any web references."
             }
 
@@ -387,7 +427,7 @@ class ChatViewModel(
             $translationInstruction
 
             SOURCE RULE - VERY IMPORTANT:
-            $sourceRule
+            $sourceRuleFixed
 
             BIBLE SOURCE RULE:
             - The verses / summary / commentary below come from the LOCAL DATABASE (NKJV DB on the device). They are NOT from the web.
