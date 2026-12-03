@@ -2,6 +2,7 @@ package com.ewbible.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -49,7 +50,6 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // Build live ref from BibleViewModel - ONLY source of truth
     val bibleState by bibleViewModel.state.collectAsState()
     val currentRef = "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
 
@@ -75,7 +75,6 @@ fun HomeScreen(
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            // FIXED: Custom bar - all 4 tabs EXACT same size, no NavigationBarItem pill offset
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -87,28 +86,27 @@ fun HomeScreen(
                 BottomTab(
                     title = "Bible",
                     selected = state.selectedTab == HomeTab.BIBLE,
-                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) }
+                    onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) }
                 )
                 BottomTab(
                     title = "Open EW",
                     selected = state.selectedTab == HomeTab.OPEN_EW,
-                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) }
+                    onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) }
                 )
                 BottomTab(
                     title = "Search",
                     selected = state.selectedTab == HomeTab.SEARCH,
-                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) }
+                    onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) }
                 )
                 BottomTab(
                     title = "Settings",
                     selected = state.selectedTab == HomeTab.SETTINGS,
-                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) }
+                    onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) }
                 )
             }
         }
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
-            // NO animation - instant switch, fast
             when (state.selectedTab) {
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
                 HomeTab.OPEN_EW -> OpenEWTab(
@@ -134,31 +132,35 @@ fun HomeScreen(
     }
 }
 
-// One reusable tab - all identical size
 @Composable
 private fun RowScope.BottomTab(
     title: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    // FIX 1 - No ripple / no re-click if already selected = light tap
+    // FIX 2 - Dark, high-contrast selected state, no more faint purple
+    val selectedBg = Color(0xFF4A2E9E)
+    val selectedText = Color.White
+    val unselectedText = Color(0xFF5A5A5A)
+
     Box(
         modifier = Modifier
             .weight(1f)
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                else Color.Transparent
-            )
-            .clickable { onClick() },
+            .background(if (selected) selectedBg else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
             fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) selectedText else unselectedText,
             maxLines = 1
         )
     }
