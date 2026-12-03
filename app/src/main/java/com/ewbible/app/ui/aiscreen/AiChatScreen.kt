@@ -58,11 +58,11 @@ private val ITALIC_STAR_REGEX = Regex("(?<!\\*)\\*([^\\*\\n]+?)\\*(?!\\*)")
 private val ITALIC_UNDER_REGEX = Regex("_(.+?)_")
 private val HR_REGEX = Regex("(?m)^---\\s*$")
 private val TRAILING_HASH_REGEX = Regex("#+\\s*$")
-private val LINK_MD_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""")
-private val RAW_URL_REGEX = Regex("""https?://[^\s)]+""")
+private val LINK_MD_REGEX = Regex("""\\[([^\\]]+)\\]\\((https?://[^)]+)\\)""")
+private val RAW_URL_REGEX = Regex("""https?://[^\\s)]+""")
 private val SOURCES_HEADING_REGEX = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
-private val SOURCE_EXTRACT_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
-private val LINK_TEXT_REGEX = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
+private val SOURCE_EXTRACT_REGEX = Regex("""\\[([^\\]]+)\\]\\((https?://[^)]+)\\)|(https?://[^\\s)]+)""")
+private val LINK_TEXT_REGEX = Regex("""\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|_(.+?)_|\\[([^\\]]+)\\]\\((https?://[^)]+)\\)|(https?://[^\\s)]+)""")
 private val BOLD_CLEAN_REGEX = Regex("\\*\\*(.+?)\\*\\*")
 private val UNDER_CLEAN_REGEX = Regex("__(.+?)__")
 
@@ -417,8 +417,10 @@ fun AiChatScreen(
     val gray = remember { Color.Gray }
     val titleText = "Ask Anything"
     val thinkingText = "Thinking..."
-    // Show current chat ref if any, else screen ref
-    val headerRef = state.currentBibleRef.ifBlank { currentRef }
+    // ✅ FIX: Header must follow LIVE Bible position, not old saved chat
+    // currentRef comes from Bible screen and changes when you change chapter
+    // state.currentBibleRef is stale - it's from the last chat you opened
+    val headerRef = currentRef.ifBlank { state.currentBibleRef }
     val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
     if (showHistory) {
@@ -604,9 +606,8 @@ fun AiChatScreen(
                     onClick = {
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
-                        // ✅ Send uses current chat's ref if set, else screen ref
-                        // This keeps Genesis 12 chat on Genesis 12 even after you switch Bible tabs
-                        val refToSend = state.currentBibleRef.ifBlank { currentRef }
+                        // ✅ FIX: Send uses LIVE Bible ref, not old chat ref
+                        val refToSend = currentRef.ifBlank { state.currentBibleRef }
                         viewModel.send(q, refToSend, selectedImage, selectedTranslation)
                         input = ""
                         selectedImage = null
