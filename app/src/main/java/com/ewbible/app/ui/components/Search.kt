@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,8 +76,6 @@ fun SearchTab(
 
     val allowedIds = remember(filter) { bookIdsFor(filter) }
 
-    // FIX: Debounce + DAO query, NOT filtering 31k on main thread
-    // Typing "jesus" = 1 query after 300ms, not 5 scans of 31k verses
     LaunchedEffect(query, filter) {
         val q = query.trim()
         if (q.length < 2) {
@@ -84,11 +83,10 @@ fun SearchTab(
             isSearching = false
             return@LaunchedEffect
         }
-        delay(300) // wait for user to stop typing
+        delay(300)
         isSearching = true
         try {
             val found = onSearch(q)
-            // Filter is cheap now - only 100 rows, not 31k
             results = found.filter { it.bookId in allowedIds }.take(100)
         } catch (e: Exception) {
             CrashReporter.bibleLog("SEARCH FAILED query='$query' filter=$filter: ${e.message}")
@@ -160,13 +158,32 @@ fun SearchTab(
                                         f.label,
                                         modifier = Modifier.fillMaxWidth(),
                                         textAlign = TextAlign.Center,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        softWrap = false
                                     )
                                 },
+                                // CHANGED: Match Home tabs, NO gold
+                                // Selected: Black bg / White text
+                                // Unselected: surfaceVariant bg / Black text / Black border
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFFC9A227),
-                                    selectedLabelColor = Color.White
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = Color.Black,
+                                    iconColor = Color.Black,
+                                    selectedContainerColor = Color.Black,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
                                 ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = filter == f,
+                                    borderColor = Color.Black,
+                                    selectedBorderColor = Color.Black,
+                                    borderWidth = 1.dp,
+                                    selectedBorderWidth = 1.dp
+                                ),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
