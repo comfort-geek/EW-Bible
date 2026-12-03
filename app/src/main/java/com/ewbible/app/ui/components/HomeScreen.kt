@@ -105,7 +105,6 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(68.dp)
-                    // CHANGED: same as the summary card above
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -156,11 +155,11 @@ private fun RowScope.BottomTab(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val gold = Color(0xFFC9A227)
-    val selectedBg = gold
+    // CHANGED: No gold - Black instead, to match Search pills
+    val selectedBg = Color.Black
     val selectedText = Color.White
     val unselectedText = Color.Black
-    val unselectedBorder = gold
+    val unselectedBorder = Color.Black
 
     Box(
         modifier = Modifier
@@ -168,7 +167,6 @@ private fun RowScope.BottomTab(
             .height(52.dp)
             .padding(horizontal = 1.dp)
             .clip(shape)
-            // CHANGED: unselected pills = same as card / bar, not white
             .background(if (selected) selectedBg else MaterialTheme.colorScheme.surfaceVariant)
             .border(width = 1.dp, color = if (selected) selectedBg else unselectedBorder, shape = shape)
             .clickable(
@@ -179,12 +177,10 @@ private fun RowScope.BottomTab(
     ) {
         Text(
             text = title,
-            // CHANGED: 14sp -> 16sp, still fits because padding is tighter + height is taller
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
-            // Keeps "Open EW" / "Settings" from wrapping on small phones
             softWrap = false
         )
     }
