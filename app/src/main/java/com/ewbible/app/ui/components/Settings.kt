@@ -48,11 +48,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.entity.HighlightEntity
+import com.ewbible.app.data.entity.NoteEntity
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.readingplan.PlanProgress
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
+import com.ewbible.app.data.sync.CloudHighlight
+import com.ewbible.app.data.sync.CloudNote
 import com.ewbible.app.data.sync.NetworkMonitor
+import com.ewbible.app.data.sync.SyncDownloadResult
 import com.ewbible.app.data.sync.SyncManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -76,12 +82,48 @@ private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Dark -> Color(0xFF121212)
 }
 
+// Restore cloud -> local DB. If your NoteEntity / HighlightEntity field names differ,
+// Android Studio will red-underline here - just rename to match your entity.
+private suspend fun restoreDownloadedToLocal(dao: BibleDao?, downloaded: SyncDownloadResult) {
+    if (dao == null) return
+    downloaded.notes.forEach { n: CloudNote ->
+        runCatching {
+            dao.upsertNote(
+                NoteEntity(
+                    bookId = n.bookId,
+                    chapter = n.chapter,
+                    verse = n.verse,
+                    noteText = n.noteText,
+                    timestamp = if (n.timestamp != 0L) n.timestamp else System.currentTimeMillis()
+                )
+            )
+        }
+    }
+    downloaded.highlights.forEach { h: CloudHighlight ->
+        runCatching {
+            dao.upsertHighlight(
+                HighlightEntity(
+                    bookId = h.bookId,
+                    chapter = h.chapter,
+                    verse = h.verse,
+                    color = h.color
+                )
+            )
+        }
+    }
+    // Progress / ReadingPlan / Reminder are in `downloaded` too.
+    // They live in DataStore / PlanProgress in your app, not in BibleDao,
+    // so Settings only restores Settings + Notes + Highlights here.
+    // Chats are restored by ChatViewModel via SyncManager.getChatList() / getMessages().
+}
+
 @Composable
 fun SettingsScreen(
     onReminderClick: () -> Unit = {},
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
     onAskAiClick: () -> Unit = {},
     preferences: AppPreferences? = null,
+    dao: BibleDao? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -106,7 +148,6 @@ fun SettingsScreen(
     var syncStatus by remember { mutableStateOf("Not yet synced") }
     var isSyncing by remember { mutableStateOf(false) }
 
-    // REMINDER: direct picker, no prompt dialog
     var showTimePicker by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
 
@@ -148,18 +189,18 @@ fun SettingsScreen(
                 if (result.isSuccess) {
                     isSyncing = true
                     syncStatus = "Syncing..."
-                    // FIXED: full sync on sign-in - upload + download, not just settings
                     val downloaded = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn).getOrNull()
-                    downloaded?.settings?.let { s ->
-                        fontSize = s.fontSize
-                        if (preferences != null) preferences.setFontSize(s.fontSize)
-                        appTheme = s.theme.toAppTheme()
-                        if (preferences != null) preferences.setAppTheme(s.theme)
-                        keepScreenOn = s.keepScreenOn
-                        if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                    downloaded?.let { d ->
+                        d.settings?.let { s ->
+                            fontSize = s.fontSize
+                            if (preferences != null) preferences.setFontSize(s.fontSize)
+                            appTheme = s.theme.toAppTheme()
+                            if (preferences != null) preferences.setAppTheme(s.theme)
+                            keepScreenOn = s.keepScreenOn
+                            if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                        }
+                        restoreDownloadedToLocal(dao, d)
                     }
-                    // downloaded.notes / highlights / progress / readingPlan / reminder
-                    // are now available in `downloaded` - wire to DAO in next step if needed
                     isSyncing = false
                     syncStatus = "Synced"
                 }
@@ -175,16 +216,18 @@ fun SettingsScreen(
             scope.launch {
                 isSyncing = true
                 syncStatus = "Syncing..."
-                // FIXED: was syncNow() = upload 3 settings only. Now full sync.
                 val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn)
                 if (result.isSuccess) {
-                    result.getOrNull()?.settings?.let { s ->
-                        fontSize = s.fontSize
-                        if (preferences != null) preferences.setFontSize(s.fontSize)
-                        appTheme = s.theme.toAppTheme()
-                        if (preferences != null) preferences.setAppTheme(s.theme)
-                        keepScreenOn = s.keepScreenOn
-                        if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                    result.getOrNull()?.let { d ->
+                        d.settings?.let { s ->
+                            fontSize = s.fontSize
+                            if (preferences != null) preferences.setFontSize(s.fontSize)
+                            appTheme = s.theme.toAppTheme()
+                            if (preferences != null) preferences.setAppTheme(s.theme)
+                            keepScreenOn = s.keepScreenOn
+                            if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                        }
+                        restoreDownloadedToLocal(dao, d)
                     }
                     syncStatus = "Synced"
                 } else {
@@ -193,14 +236,12 @@ fun SettingsScreen(
                 isSyncing = false
             }
         },
-        // DIRECT: no dialog, just open picker
         onReminderClick = { showTimePicker = true },
         onReadingPlanClick = { showPlans = true },
         onAskAiClick = onAskAiClick,
         modifier = modifier
     )
 
-    // DIRECT TIME PICKER - no AlertDialog prompt before it
     if (showTimePicker) {
         DirectReminderPicker(
             onDismiss = { showTimePicker = false },
@@ -238,11 +279,8 @@ fun SettingsTab(
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
     ) {
-        // ===== ONE CARD ONLY =====
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-
-                // --- Profile ---
                 if (!isSignedIn) {
                     Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Spacer(modifier = Modifier.height(12.dp))
@@ -285,15 +323,10 @@ fun SettingsTab(
                     modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }
                         .padding(vertical = 4.dp)
                 )
-
                 Spacer(modifier = Modifier.height(12.dp))
-
-                // --- Ask AI (inside same card) ---
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    )
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -302,10 +335,7 @@ fun SettingsTab(
                         }
                     }
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 16.dp))
-
-                // --- Font size - SMALL slider ---
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Font size", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("${fontSize.toInt()}sp", fontSize = 12.sp)
@@ -313,85 +343,45 @@ fun SettingsTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("A-", fontSize = 12.sp)
                     Box(modifier = Modifier.weight(1f).height(24.dp), contentAlignment = Alignment.Center) {
-                        Slider(
-                            value = fontSize,
-                            onValueChange = onFontSizeChange,
-                            valueRange = 12f..20f,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                        )
+                        Slider(value = fontSize, onValueChange = onFontSizeChange, valueRange = 12f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
                     }
                     Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 16.dp))
-
-                // --- App theme - SMALL boxes ---
                 Text("App theme", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     AppTheme.entries.forEach { theme ->
                         val selected = theme == appTheme
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onThemeChange(theme) }
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onThemeChange(theme) }) {
                             Box(
                                 modifier = Modifier.size(40.dp).clip(CircleShape)
                                     .background(theme.previewColor())
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f),
-                                        shape = CircleShape
-                                    )
+                                    .border(width = if (selected) 2.dp else 1.dp, color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f), shape = CircleShape)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                theme.name,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                            )
+                            Text(theme.name, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 16.dp))
-
-                // --- Keep screen on ---
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Keep the screen on", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // --- Reminder - direct ---
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // --- Reading Plan ---
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 }
-
                 Divider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // --- Share - LAST ---
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
+                        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
                         context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
                     }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -404,7 +394,6 @@ fun SettingsTab(
     }
 }
 
-// ---------- REMINDER: DIRECT PICKER, NO PROMPT ----------
 @Composable
 fun DirectReminderPicker(
     onDismiss: () -> Unit,
@@ -413,7 +402,6 @@ fun DirectReminderPicker(
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
     val now = Calendar.getInstance()
-    // Opens immediately, no AlertDialog before it
     android.app.TimePickerDialog(
         context,
         { _, hour: Int, minute: Int -> onTimePicked(hour, minute) },
@@ -425,7 +413,6 @@ fun DirectReminderPicker(
     }.show()
 }
 
-// ---------- READING PLAN SCREEN (unchanged) ----------
 @Composable
 fun ReadingPlanScreen(
     onBack: () -> Unit,
@@ -437,9 +424,7 @@ fun ReadingPlanScreen(
     val plans = remember { getAllPlans() }
     val plan = plans.firstOrNull { it.id == selectedPlanId }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = {
-            if (plan != null) selectedPlanId = null else onBack()
-        }) { Text("Back") }
+        TextButton(onClick = { if (plan != null) selectedPlanId = null else onBack() }) { Text("Back") }
         if (plan == null) {
             Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
             Spacer(modifier = Modifier.height(12.dp))
@@ -466,10 +451,7 @@ fun ReadingPlanScreen(
                                 Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium)
                                 Text(day.title)
                             }
-                            Checkbox(
-                                checked = isDone,
-                                onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) }
-                            )
+                            Checkbox(checked = isDone, onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) })
                         }
                     }
                 }
