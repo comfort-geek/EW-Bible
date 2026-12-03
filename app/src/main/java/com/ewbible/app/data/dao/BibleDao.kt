@@ -68,6 +68,10 @@ interface BibleDao {
     @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse ORDER BY timestamp DESC")
     fun getNotesForVerse(bookId: Int, chapter: Int, verse: Int): Flow<List<NoteEntity>>
 
+    // ADDED: needed by BibleViewModel to show 🗒️ on all verses in a chapter
+    @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter ORDER BY timestamp DESC")
+    fun getNotesForChapter(bookId: Int, chapter: Int): Flow<List<NoteEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: NoteEntity)
 
