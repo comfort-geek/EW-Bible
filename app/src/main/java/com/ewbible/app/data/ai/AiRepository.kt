@@ -681,7 +681,7 @@ class AiRepository {
                 applyWorkerHeaders()
                 setRequestProperty("Accept", "application/json, text/event-stream, */*")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                connectTimeout = 1000
+                connectTimeout = 1500
                 readTimeout = 80000
                 doOutput = true
             }
@@ -695,7 +695,12 @@ class AiRepository {
                 .put("generationConfig", JSONObject().put("maxOutputTokens", maxTokensFor(question, isBreakdown)).put("temperature", 0.85))
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) throw Exception("Gemini ${conn.responseCode}")
+            val geminiCode = conn.responseCode
+            if (geminiCode !in 200..299) {
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                Log.d("EW_AI", "Gemini FAILED model=$model code=$geminiCode err=${err.take(500)}")
+                throw Exception("Gemini $geminiCode $err")
+            }
             conn.inputStream.bufferedReader().use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -745,7 +750,12 @@ class AiRepository {
                 .put("temperature", 0.85)
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) throw Exception("Groq ${conn.responseCode}")
+            val groqCode = conn.responseCode
+            if (groqCode !in 200..299) {
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                Log.d("EW_AI", "Groq FAILED model=$model code=$groqCode err=${err.take(500)}")
+                throw Exception("Groq $groqCode $err")
+            }
             conn.inputStream.bufferedReader().use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -792,7 +802,12 @@ class AiRepository {
                 .put("temperature", 0.85)
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) throw Exception("OpenRouter ${conn.responseCode}")
+            val openrouterCode = conn.responseCode
+            if (openrouterCode !in 200..299) {
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                Log.d("EW_AI", "OpenRouter FAILED model=$model code=$openrouterCode err=${err.take(500)}")
+                throw Exception("OpenRouter $openrouterCode $err")
+            }
             conn.inputStream.bufferedReader().use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
