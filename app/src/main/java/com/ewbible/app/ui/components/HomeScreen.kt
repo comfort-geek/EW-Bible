@@ -57,7 +57,6 @@ fun HomeScreen(
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
-    // FIX: only book/chapter, not whole Bible state. Recompute only when those change.
     val bibleState by bibleViewModel.state.collectAsState()
     val currentRef = remember(bibleState.bookName, bibleState.chapter, state.currentRef) {
         "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
@@ -105,9 +104,10 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .height(68.dp)
+                    // CHANGED: same as the summary card above
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
@@ -130,7 +130,6 @@ fun HomeScreen(
                     onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
                     fontSizeSp = fontSize
                 )
-                // FIX: No allVerses anymore. Search queries DAO on demand.
                 HomeTab.SEARCH -> SearchTab(
                     onSearch = { q -> homeViewModel.searchVerses(q) },
                     onResultClick = { homeViewModel.openVerse(it) }
@@ -166,10 +165,11 @@ private fun RowScope.BottomTab(
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(48.dp)
-            .padding(horizontal = 2.dp)
+            .height(52.dp)
+            .padding(horizontal = 1.dp)
             .clip(shape)
-            .background(if (selected) selectedBg else Color.White)
+            // CHANGED: unselected pills = same as card / bar, not white
+            .background(if (selected) selectedBg else MaterialTheme.colorScheme.surfaceVariant)
             .border(width = 1.dp, color = if (selected) selectedBg else unselectedBorder, shape = shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -179,10 +179,13 @@ private fun RowScope.BottomTab(
     ) {
         Text(
             text = title,
-            fontSize = 14.sp,
+            // CHANGED: 14sp -> 16sp, still fits because padding is tighter + height is taller
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             color = if (selected) selectedText else unselectedText,
-            maxLines = 1
+            maxLines = 1,
+            // Keeps "Open EW" / "Settings" from wrapping on small phones
+            softWrap = false
         )
     }
 }
