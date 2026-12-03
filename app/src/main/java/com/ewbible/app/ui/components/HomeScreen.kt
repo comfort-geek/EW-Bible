@@ -92,7 +92,11 @@ fun HomeScreen(
         Box(modifier = Modifier.padding(padding)) {
             when (state.selectedTab) {
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel)
-                HomeTab.OPEN_EW -> OpenEWTab(viewModel = openEWViewModel)
+                // ✅ FIXED: Wire Read Bible button to HomeViewModel
+                HomeTab.OPEN_EW -> OpenEWTab(
+                    viewModel = openEWViewModel,
+                    onReadBible = { ref -> homeViewModel.openVerseRef(ref) }
+                )
                 HomeTab.SEARCH -> SearchTab(
                     allVerses = state.allVerses,
                     onResultClick = { homeViewModel.openVerse(it) }
