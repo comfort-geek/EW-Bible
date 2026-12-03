@@ -39,21 +39,11 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // ✅ FIXED: Real current passage, not ""
-    // ⚠️ CHECK NAMES: if your HomeState uses different names, change these 2 lines only
-    // e.g. if you have state.currentRef: String, use: val currentRef = state.currentRef
-    val currentRef = remember(state.currentBook, state.currentChapter) {
-        val book = state.currentBook.trim()
-        val chapter = state.currentChapter
-        if (book.isBlank() || chapter <= 0) "" else "$book $chapter"
-    }
-    // Fallback: also try BibleViewModel if HomeState is empty
-    // If BibleViewModel has its own state, uncomment and use it instead:
-    // val bibleState by bibleViewModel.state.collectAsState()
-    // val currentRef = "${bibleState.book} ${bibleState.chapter}"
+    // ✅ CLEANED: HomeState already has currentRef = "$currentBook $currentChapter"
+    // e.g. "Genesis 1" / "John 3" — no manual remember needed
+    val currentRef = state.currentRef
 
-    // ✅ FIXED: Tell ChatViewModel what user is reading, as soon as AI opens
-    // This makes "explain this / summarize this / verse 5" work
+    // ✅ Tell ChatViewModel what user is reading, as soon as AI opens
     LaunchedEffect(showAiChat, currentRef) {
         if (showAiChat && currentRef.isNotBlank()) {
             chatViewModel.setScreenContext(currentRef, "NKJV")
@@ -63,7 +53,7 @@ fun HomeScreen(
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
-            currentRef = currentRef, // ✅ FIXED: was ""
+            currentRef = currentRef,
             background = MaterialTheme.colorScheme.background,
             textColor = MaterialTheme.colorScheme.onBackground,
             gold = Color(0xFFC9A227),
