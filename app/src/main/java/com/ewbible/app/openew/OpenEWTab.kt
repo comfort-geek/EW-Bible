@@ -6,12 +6,14 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.widget.TextView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -29,12 +31,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
@@ -56,7 +57,6 @@ private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
         .sortedByDescending { it.length }
         .joinToString("|") { Regex.escape(it) }
-    // Matches: John 3:16, John 4:5-13, 1 John 2:3, Song of Solomon 2:7 etc.
     Regex("\\b(?:$names)\\s+\\d+:\\d+(?:-\\d+)?\\b")
 }
 
@@ -92,7 +92,7 @@ fun OpenEWTab(
         popupLoading = false
     }
 
-    // Verse popup - BOTTOM SHEET, squared top, scrolls inside itself only
+    // FIX 2: Verse popup - HALF screen, was 0.75f
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
@@ -105,7 +105,7 @@ fun OpenEWTab(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.75f)
+                    .fillMaxHeight(0.5f) // <-- HALF, was 0.75f
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp)
             ) {
@@ -116,7 +116,6 @@ fun OpenEWTab(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                // SCROLLABLE INSIDE THE CARD ONLY - tab behind does not move
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
@@ -124,7 +123,7 @@ fun OpenEWTab(
                 ) {
                     when {
                         popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
-                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Bold)
                         else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
                     }
                 }
@@ -138,28 +137,44 @@ fun OpenEWTab(
         }
     }
 
-    // Book picker: ONLY Old / New Testament, tap Book = expand / collapse chapters
+    // FIX 4: Book picker - FIXED LEFT PANE, was full-screen ModalBottomSheet
     if (showPicker) {
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { showPicker = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-            containerColor = Color.White,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            val allBooks = BookCatalog.books
-            val otBooks = allBooks.take(39)
-            val ntBooks = allBooks.drop(39)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Tap outside to close, pane itself does NOT move
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { showPicker = false }
+                )
+                // FIXED LEFT PANE - 320dp wide, full height, not draggable
+                Box(
+                    modifier = Modifier
+                        .width(320.dp)
+                        .fillMaxHeight()
+                        .align(Alignment.CenterStart)
+                        .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    val allBooks = BookCatalog.books
+                    val otBooks = allBooks.take(39)
+                    val ntBooks = allBooks.drop(39)
 
-            LazyColumn(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                item { SectionHeader("Old Testament") }
-                items(otBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                    showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                }) }
-                item { SectionHeader("New Testament") }
-                items(ntBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                    showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                }) }
-                item { Spacer(Modifier.height(32.dp)) }
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        item { SectionHeader("Old Testament") }
+                        items(otBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                            showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                        }) }
+                        item { SectionHeader("New Testament") }
+                        items(ntBooks) { book -> BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
+                            showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
+                        }) }
+                        item { Spacer(Modifier.height(32.dp)) }
+                    }
+                }
             }
         }
     }
@@ -175,7 +190,6 @@ fun OpenEWTab(
         }
 
         if (state.isLoading && state.html.isBlank()) {
-            // REMOVED Wait.. - instant load, just blank until commentary appears
             Box(modifier = Modifier.fillMaxSize()) {}
         } else if (state.error != null && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -210,6 +224,9 @@ fun OpenEWTab(
                                     setLineSpacing(0f, 1.35f)
                                     movementMethod = LinkMovementMethod.getInstance()
                                     highlightColor = android.graphics.Color.TRANSPARENT
+                                    // FIX 1: Commentary - BLACK + BOLD + ITALIC (kept italic)
+                                    setTextColor(android.graphics.Color.BLACK)
+                                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
                                 }
                             },
                             update = { tv ->
@@ -218,18 +235,32 @@ fun OpenEWTab(
                                 }
                                 val spanned = Html.fromHtml(state.html, Html.FROM_HTML_MODE_COMPACT)
                                 val builder = SpannableStringBuilder(spanned)
+                                // FIX 1: Force whole commentary to BOLD_ITALIC + BLACK so HTML grey/thin can't make it faint
+                                builder.setSpan(
+                                    StyleSpan(Typeface.BOLD_ITALIC),
+                                    0, builder.length,
+                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                                )
+                                builder.setSpan(
+                                    ForegroundColorSpan(android.graphics.Color.BLACK),
+                                    0, builder.length,
+                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                                )
                                 VERSE_REGEX.findAll(builder.toString()).forEach { match ->
                                     val ref = match.value
                                     val start = match.range.first
                                     val end = match.range.last + 1
-                                    builder.setSpan(ForegroundColorSpan(VerseGold), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    // FIX 3: Verse pill - GOLD background + WHITE bold text, same as Read Bible button
+                                    builder.setSpan(BackgroundColorSpan(VerseGold), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    builder.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                     builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                     builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                     builder.setSpan(
                                         object : ClickableSpan() {
                                             override fun onClick(widget: View) { selectedVerse = ref }
                                             override fun updateDrawState(ds: TextPaint) {
-                                                ds.color = VerseGold
+                                                ds.color = android.graphics.Color.WHITE
+                                                ds.bgColor = VerseGold
                                                 ds.isUnderlineText = true
                                                 ds.isFakeBoldText = true
                                             }
