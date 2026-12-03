@@ -21,11 +21,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -69,7 +69,6 @@ private fun String.toAppTheme(): AppTheme = when (this.lowercase()) {
     else -> AppTheme.Light
 }
 
-// Real color for each theme - so you can see it
 private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Light -> Color(0xFFFFFFFF)
     AppTheme.Sepia -> Color(0xFFF5E6C8)
@@ -103,11 +102,11 @@ fun SettingsScreen(
     var appTheme by remember(savedThemeString) { mutableStateOf(savedThemeString.toAppTheme()) }
     var keepScreenOn by remember(savedKeepScreenOn) { mutableStateOf(savedKeepScreenOn) }
 
-    // Real sync status - not just online/offline
     var syncStatus by remember { mutableStateOf("Not yet synced") }
     var isSyncing by remember { mutableStateOf(false) }
 
-    var showReminderDialog by remember { mutableStateOf(false) }
+    // REMINDER: direct picker, no prompt dialog
+    var showTimePicker by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
 
     if (showPlans) {
@@ -183,17 +182,23 @@ fun SettingsScreen(
                 syncStatus = if (result.isSuccess) "Synced" else "Sync failed - tap to try again"
             }
         },
-        onReminderClick = {
-            onReminderClick()
-            showReminderDialog = true
-        },
+        // DIRECT: no dialog, just open picker
+        onReminderClick = { showTimePicker = true },
         onReadingPlanClick = { showPlans = true },
         onAskAiClick = onAskAiClick,
         modifier = modifier
     )
 
-    if (showReminderDialog) {
-        ReminderDialog(onDismiss = { showReminderDialog = false })
+    // DIRECT TIME PICKER - no AlertDialog prompt before it
+    if (showTimePicker) {
+        DirectReminderPicker(
+            onDismiss = { showTimePicker = false },
+            onTimePicked = { hour, minute ->
+                ReminderManager.setReminder(context, hour, minute)
+                ReminderManager.requestExactAlarmPermission(context)
+                showTimePicker = false
+            }
+        )
     }
 }
 
@@ -218,13 +223,14 @@ fun SettingsTab(
     onAskAiClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // FIXED: Now scrollable - so Reading Plan + Reminders below are reachable
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
     ) {
+        // ===== ONE CARD ONLY =====
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
+
+                // --- Profile ---
                 if (!isSignedIn) {
                     Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Spacer(modifier = Modifier.height(12.dp))
@@ -255,8 +261,7 @@ fun SettingsTab(
                         TextButton(onClick = onSignOutClick) { Text("Sign out") }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                // FIXED: Real sync status, not just online
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = if (!isSignedIn) "Sign in to sync"
                     else if (isSyncing) "Syncing..."
@@ -268,7 +273,10 @@ fun SettingsTab(
                     modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }
                         .padding(vertical = 4.dp)
                 )
+
                 Spacer(modifier = Modifier.height(12.dp))
+
+                // --- Ask AI (inside same card) ---
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
                     colors = CardDefaults.cardColors(
@@ -280,21 +288,19 @@ fun SettingsTab(
                             Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text("Ask anything about the Bible", fontSize = 13.sp)
                         }
-                        // REMOVED: ">" symbol
                     }
                 }
-            }
-        }
-        // FIXED: Smaller / compact font slider
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+
+                Divider(modifier = Modifier.padding(vertical = 16.dp))
+
+                // --- Font size - SMALL slider ---
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Font size", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("${fontSize.toInt()}sp", fontSize = 12.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("A-", fontSize = 12.sp)
-                    Box(modifier = Modifier.weight(1f).height(28.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.weight(1f).height(24.dp), contentAlignment = Alignment.Center) {
                         Slider(
                             value = fontSize,
                             onValueChange = onFontSizeChange,
@@ -302,111 +308,94 @@ fun SettingsTab(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                         )
                     }
-                    Text("A+", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
-            }
-        }
-        // FIXED: Theme shows its real color
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("App theme", fontWeight = FontWeight.Bold)
+
+                Divider(modifier = Modifier.padding(vertical = 16.dp))
+
+                // --- App theme - SMALL boxes ---
+                Text("App theme", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     AppTheme.entries.forEach { theme ->
                         val selected = theme == appTheme
                         Column(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(
-                                    width = if (selected) 2.dp else 0.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable { onThemeChange(theme) }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable { onThemeChange(theme) }
                         ) {
-                            // Real theme color dot
                             Box(
-                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                                modifier = Modifier.size(40.dp).clip(CircleShape)
                                     .background(theme.previewColor())
-                                    .border(1.dp, Color.Gray, CircleShape)
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    )
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 theme.name,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                             )
                         }
                     }
                 }
+
+                Divider(modifier = Modifier.padding(vertical = 16.dp))
+
+                // --- Keep screen on ---
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Keep the screen on", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // --- Reminder - direct ---
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // --- Reading Plan ---
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                }
             }
         }
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Keep the screen on", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
-            }
-        }
-        // These were hidden before because screen didn't scroll - now visible below
-        Card(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }) {
-            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Reminder", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                // REMOVED: ">" symbol
-            }
-        }
-        Card(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }) {
-            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Reading Plan", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                // REMOVED: ">" symbol
-            }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
-// ---------- REMINDER DIALOG ----------
+// ---------- REMINDER: DIRECT PICKER, NO PROMPT ----------
 @Composable
-fun ReminderDialog(onDismiss: () -> Unit) {
+fun DirectReminderPicker(
+    onDismiss: () -> Unit,
+    onTimePicked: (hour: Int, minute: Int) -> Unit
+) {
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
-    var showPicker by remember { mutableStateOf(false) }
-    if (showPicker) {
-        val now = Calendar.getInstance()
-        android.app.TimePickerDialog(
-            context,
-            { _, hour: Int, minute: Int ->
-                ReminderManager.setReminder(context, hour, minute)
-                ReminderManager.requestExactAlarmPermission(context)
-                showPicker = false
-                onDismiss()
-            },
-            current?.first ?: now.get(Calendar.HOUR_OF_DAY),
-            current?.second ?: now.get(Calendar.MINUTE),
-            false
-        ).show()
-        return
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Reminder") },
-        text = { Text(if (current == null) "Set a daily time to read" else "Current: ${ReminderManager.getReminderText(context)}") },
-        confirmButton = {
-            TextButton(onClick = { showPicker = true }) {
-                Text(if (current == null) "Set Time" else "Change Time")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                if (current != null) ReminderManager.cancelReminder(context)
-                onDismiss()
-            }) { Text(if (current != null) "Cancel Reminder" else "Close") }
-        }
-    )
+    val now = Calendar.getInstance()
+    // Opens immediately, no AlertDialog before it
+    android.app.TimePickerDialog(
+        context,
+        { _, hour: Int, minute: Int -> onTimePicked(hour, minute) },
+        current?.first ?: now.get(Calendar.HOUR_OF_DAY),
+        current?.second ?: now.get(Calendar.MINUTE),
+        false
+    ).apply {
+        setOnDismissListener { onDismiss() }
+    }.show()
 }
 
-// ---------- READING PLAN SCREEN ----------
+// ---------- READING PLAN SCREEN (unchanged) ----------
 @Composable
 fun ReadingPlanScreen(
     onBack: () -> Unit,
