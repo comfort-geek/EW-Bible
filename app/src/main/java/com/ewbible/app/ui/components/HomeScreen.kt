@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
+import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.aiscreen.AiChatScreen
@@ -31,6 +32,7 @@ fun HomeScreen(
     openEWViewModel: OpenEWViewModel,
     chatViewModel: ChatViewModel,
     onAskAiClick: () -> Unit = {},
+    preferences: AppPreferences? = null, // ✅ NEW: wired from MainActivity
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
@@ -108,7 +110,8 @@ fun HomeScreen(
                     onAskAiClick = {
                         onAskAiClick()
                         showAiChat = true
-                    }
+                    },
+                    preferences = preferences // ✅ NEW: Settings now saves font/theme/keep-screen-on
                 )
             }
         }
