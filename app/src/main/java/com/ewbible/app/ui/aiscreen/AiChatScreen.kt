@@ -530,25 +530,9 @@ fun AiChatScreen(
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
-            // ✅ Empty state for multi-chat: show hint, don't auto-create DB chat
+            // ✅ Empty state: clean, no junk text
             if (state.messages.isEmpty() && !state.isLoading) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (state.currentChatId == null && state.chats.isNotEmpty()) "Resuming your last chat..." else if (headerRef.isNotBlank()) "Ask about $headerRef" else "Ask anything",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            color = textColor
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Tap + for a new conversation.\nTap History to switch chats.",
-                            fontSize = 13.sp,
-                            color = gray,
-                            lineHeight = 19.sp
-                        )
-                    }
-                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
                 LazyColumn(
                     state = listState,
