@@ -1,6 +1,7 @@
 package com.ewbible.app.data.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -48,12 +49,15 @@ abstract class AppDatabase : RoomDatabase() {
                     .fallbackToDestructiveMigration(true)
                     .build()
 
+                // Seed using Room's OWN open connection - NEVER close it
                 try {
-                    val db = instance.openHelper.writableDatabase
+                    val db = instance.openHelper.writableDatabase // creates tables, stays open
+
                     var count = 0L
                     db.query("SELECT COUNT(*) FROM bible").use { c ->
                         if (c.moveToFirst()) count = c.getLong(0)
                     }
+
                     if (count == 0L) {
                         val seedFile = File(ctx.cacheDir, "seed.db")
                         ctx.assets.open("ewbible_seed.db").use { input ->
@@ -80,6 +84,7 @@ abstract class AppDatabase : RoomDatabase() {
                         db.execSQL("DETACH DATABASE seed")
                         seedFile.delete()
                     }
+                    // DO NOT call db.close() here - Room needs it open
                 } catch (e: Exception) {
                     android.util.Log.e("SEED", "seed failed", e)
                 }
