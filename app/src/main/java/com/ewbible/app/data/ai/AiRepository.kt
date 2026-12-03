@@ -160,7 +160,6 @@ class AiRepository {
             "mutharika", "chakwera", "chilima", "lazarus"
         )
 
-        // Pronoun follow-ups that inherit topic from history: "his health", "what about her", "and him?"
         val PRONOUN_FOLLOWUP = listOf(
             "his ", "her ", "their ", "him", "he ", "she ",
             "what about", "and what", "tell me more", "more about",
@@ -282,7 +281,6 @@ class AiRepository {
                q == "what's this about" || q == "whats this about"
     }
 
-    // FIX: Follow-up inherits topic from history. "his health" after Mutharika = NEWS, not BIBLE/GENERAL
     private fun historyTopic(history: List<MessageEntity>): ContextType? {
         val lastUser = history.lastOrNull { it.isUser }?.text?.lowercase() ?: return null
         val lastAssistant = history.lastOrNull { !it.isUser }?.text?.lowercase() ?: ""
@@ -303,7 +301,6 @@ class AiRepository {
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you"))
             return Decision(ContextType.GENERAL, listOf(ContextType.GENERAL), ActionType.NONE, 1.0)
         val action = detectAction(q)
-        // FIX: pronoun follow-up -> inherit from history before anything else
         val isPronounFollowup = PRONOUN_FOLLOWUP.any { q.contains(it) } || q in listOf("him", "her", "him?", "her?", "his health", "how is he", "how is she")
         if (isPronounFollowup && history.isNotEmpty()) {
             val topic = historyTopic(history)
@@ -334,7 +331,6 @@ class AiRepository {
             return Decision(ContextType.BIBLE, listOf(ContextType.BIBLE), action)
         if (FACTUAL_INTENT.any { q.contains(it) })
             return Decision(ContextType.NEWS, listOf(ContextType.NEWS), action)
-        // FIX: if question is vague ("his health") but history is NEWS, keep NEWS
         if (history.isNotEmpty()) {
             val topic = historyTopic(history)
             if (topic == ContextType.NEWS && (q.length < 30 || PRONOUN_FOLLOWUP.any { q.contains(it) })) {
@@ -350,7 +346,9 @@ class AiRepository {
         return Decision(ContextType.GENERAL, listOf(ContextType.GENERAL), action)
     }
 
-    private fun needsWebSearch(question: String, currentRef: String = "", history: List<MessageEntity> = emptyList()): Boolean {
+    // FIX: userForcedWeb overrides Bible block
+    private fun needsWebSearch(question: String, currentRef: String = "", history: List<MessageEntity> = emptyList(), userForcedWeb: Boolean = false): Boolean {
+        if (userForcedWeb) return true
         val q = question.lowercase().trim()
         if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
         if (shouldUseCurrentRef(question, currentRef)) return false
@@ -362,10 +360,10 @@ class AiRepository {
 
     private fun chooseSearchDepth(question: String): String { return "auto" }
 
-    private suspend fun getWebContext(question: String, currentRef: String = "", history: List<MessageEntity> = emptyList()): String {
-        if (!needsWebSearch(question, currentRef, history)) return ""
+    private suspend fun getWebContext(question: String, currentRef: String = "", history: List<MessageEntity> = emptyList(), userForcedWeb: Boolean = false): String {
+        if (!needsWebSearch(question, currentRef, history, userForcedWeb)) return ""
         val key = question.trim().lowercase()
-        if (key == cachedQuery && System.currentTimeMillis() - cachedAt < WEB_CACHE_MS && cachedWeb.isNotBlank()) {
+        if (!userForcedWeb && key == cachedQuery && System.currentTimeMillis() - cachedAt < WEB_CACHE_MS && cachedWeb.isNotBlank()) {
             Log.d("EW_SEARCH", "CACHE HIT query=$question")
             return cachedWeb
         }
@@ -466,19 +464,18 @@ class AiRepository {
         bibleContext: String,
         translation: String = "NKJV"
     ): Flow<String> = flow {
-        // FIX: Bible is important even with NO passage.
-        // Bible mode = ViewModel sent BIBLE MODE / PASSAGE, OR decision says BIBLE/BREAKDOWN.
-        // Memory alone does NOT make it Bible - e.g. Mutharika memory + "his health" = NEWS, not BIBLE.
         val hasPassage = bibleContext.contains("PASSAGE:")
         val hasBibleModeBlock = bibleContext.contains("BIBLE MODE") || bibleContext.contains("BIBLE CONTEXT")
+        // FIX: User explicitly asked for web - this overrides Bible web block
+        val userForcedWeb = bibleContext.contains("USER EXPLICITLY REQUESTED WEB SEARCH")
         val decision = decide(question, if (hasPassage) currentRef else "", history)
         val isRealBible = hasPassage || hasBibleModeBlock || decision.type == ContextType.BIBLE || decision.type == ContextType.BREAKDOWN
         val effectiveRef = if (hasPassage) currentRef else if (hasBibleModeBlock) currentRef else ""
         val context = if (isRealBible) {
             if (decision.type == ContextType.BREAKDOWN) ContextType.BREAKDOWN else ContextType.BIBLE
         } else decision.type
-        // FIX: Only skip web search for real Bible. Memory for non-Bible must still allow web search.
-        val webContext = if (image == null && !isRealBible) getWebContext(question, effectiveRef, history) else ""
+        // FIX: Allow web if NOT Bible OR user forced web for Bible
+        val webContext = if (image == null && (!isRealBible || userForcedWeb)) getWebContext(question, effectiveRef, history, userForcedWeb) else ""
         val isBreakdown = context == ContextType.BREAKDOWN
         val basePrompt = buildPrompt(question, effectiveRef, history, bibleContext, translation, webContext, isBreakdown, context, decision.action)
         val errors = mutableListOf<String>()
@@ -613,14 +610,15 @@ class AiRepository {
         action: ActionType = ActionType.NONE
     ): String {
         val today = SimpleDateFormat("dd MMMM yyyy", Locale.ENGLISH).format(Date())
+        val userForcedWeb = bibleContext.contains("USER EXPLICITLY REQUESTED WEB SEARCH")
         val lengthRule = if (isBreakdown) {
             "The user explicitly asked for a detailed breakdown. Keep it readable: bold title + small paragraph per idea, with blank lines between ideas. But do NOT use a fixed Verse -> Meaning -> Application template, and do NOT start every breakdown with 'Day 1' or 'Verse excerpt'. Choose a fresh shape for THIS passage only - for example: walk through it like a story, or unpack 2-3 key moments, or follow one theme through the chapter, or answer it as questions the passage raises. Finish fully."
         } else {
             "Let the length fit the question. Simple question = short answer. Complex question = fuller answer. Always finish fully, never stop mid-sentence. Keep it readable: bold title + small paragraph per idea, blank line between ideas."
         }
         val contextRule = when (context) {
-            ContextType.BIBLE -> "This looks like a Bible question. Answer from Scripture, quote $translation where helpful, and end with a practical application if natural. Do not force news or a Sources section. Keep readability: bold + small paragraphs + spacing, but vary your structure - do not use the same headings as last time."
-            ContextType.BREAKDOWN -> "This looks like a Bible breakdown request. Go through the passage in a natural way that fits THIS passage. Keep readability: bold + small paragraphs + spacing. Do not force verse-by-verse headings if a story / theme flow works better."
+            ContextType.BIBLE -> if (userForcedWeb) "This is a Bible question AND user explicitly asked for WEB search. Use BOTH: Scripture / DB verses below + WEB SEARCH RESULTS below. Ground verses in $translation, add web insight where helpful. If user asked for web sources, give real web URLs from results + verse refs. Never invent URLs." else "This looks like a Bible question. Answer from Scripture, quote $translation where helpful, and end with a practical application if natural. Do not force news or a Sources section. Keep readability: bold + small paragraphs + spacing, but vary your structure - do not use the same headings as last time."
+            ContextType.BREAKDOWN -> if (userForcedWeb) "This is a Bible breakdown AND user asked for WEB search. Use BOTH: DB passage below + WEB SEARCH RESULTS below." else "This looks like a Bible breakdown request. Go through the passage in a natural way that fits THIS passage. Keep readability: bold + small paragraphs + spacing. Do not force verse-by-verse headings if a story / theme flow works better."
             ContextType.NEWS -> "This looks like a factual / news question. Use the WEB SEARCH RESULTS below if they are provided. If no results are provided, still answer helpfully from your general knowledge and say this may have changed, check for latest update. Do not refuse. Do NOT add a Sources section unless the user explicitly asks for links or sources. Never invent a URL, title or date. Use ONLY titles and URLs from the results if user asks for them. Keep readability: bold + small paragraphs + spacing."
             ContextType.GENERAL -> "This looks like a general question. Answer helpfully and directly. If WEB SEARCH RESULTS are provided below, use them for facts. Do not force Bible verses. Do NOT add a Sources section unless the user explicitly asks for links or sources. Never invent a URL. Use ONLY titles and URLs from the results if user asks for them. Keep readability: bold + small paragraphs + spacing."
             ContextType.MIXED -> "This question has MULTIPLE different parts. Answer EACH part separately under its own heading, e.g. **Part 1**, **Part 2**. For the Bible part, use Scripture. For the news/factual part, use ONLY WEB SEARCH RESULTS if provided, otherwise answer from general knowledge and note it may have changed. Do NOT add a Sources section unless the user explicitly asks for links or sources. Do not force Bible verses into the non-Bible parts. Keep readability: bold + small paragraphs + spacing for each part."
@@ -635,7 +633,6 @@ class AiRepository {
             ActionType.NONE -> ""
         }
         val sb = StringBuilder()
-        // FIX: Bible context is important even with NO passage - don't require PASSAGE: to show Current reading
         if (currentRef.isNotBlank()) {
             sb.append("Today is $today. Use $translation when quoting Scripture. Current reading: $currentRef.\n")
         } else {
@@ -646,18 +643,15 @@ class AiRepository {
         if (actionRule.isNotBlank()) sb.append("$actionRule\n")
         sb.append("\n")
         if (bibleContext.isNotBlank()) {
-            // FIX: Split memory vs passage. Memory alone must NOT force Bible, but Bible block must be kept.
             if (bibleContext.contains("PASSAGE:") || bibleContext.contains("BIBLE MODE")) {
                 val bibleBudget = if (isBreakdown) 10000 else 9000
                 sb.append("BIBLE CONTEXT:\n${bibleContext.take(bibleBudget)}\n\n")
                 if (bibleContext.contains("PASSAGE:")) {
                     sb.append("RELEVANCE RULE: If the question is about the passage / Bible / verse / meaning / lesson / summary, even if phrased vaguely, it refers to the passage in BIBLE CONTEXT above. Answer about THAT passage. Do NOT ask which passage - you already know it from Current reading and plus you have access to the Bible, Summary and the Commentary in the database. If the question is unrelated (news, weather, programming, general knowledge, etc.), IGNORE BIBLE CONTEXT completely and answer normally. Do NOT force a Bible answer.\n\n")
                 } else {
-                    // No passage - still Bible question, e.g. "Who was David?" - answer from Scripture, don't ask for passage
                     sb.append("RELEVANCE RULE: There is NO passage on screen. This is still a Bible question. Answer from Scripture directly in $translation. Do NOT ask 'which passage?' - there is no passage. Do NOT invent verses. If the question is unrelated (news, weather, general knowledge), IGNORE BIBLE CONTEXT and answer normally.\n\n")
                 }
             } else {
-                // Memory-only (e.g. previous Mutharika chat) - keep as conversation memory, NOT as Bible context
                 sb.append("CONVERSATION MEMORY:\n${bibleContext.take(3000)}\n\n")
                 sb.append("Use MEMORY only to understand follow-ups like 'his health' = the person from memory. Do NOT force a Bible answer from memory if question is not Bible.\n\n")
             }
