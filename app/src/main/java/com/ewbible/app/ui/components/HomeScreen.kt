@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,28 +57,24 @@ fun HomeScreen(
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
-    // FIX: Don't collect whole Bible state here - only book/chapter.
-    // Before: every verse load recomposed whole HomeScreen + bottom bar
+    // FIX: only book/chapter, not whole Bible state. Recompute only when those change.
     val bibleState by bibleViewModel.state.collectAsState()
-    val currentRef by remember {
-        derivedStateOf { "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef } }
+    val currentRef = remember(bibleState.bookName, bibleState.chapter, state.currentRef) {
+        "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
     }
 
-    // FIX: Pager keeps all tabs alive - no destroy/rebuild on switch
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
     val pagerState = rememberPagerState(
         initialPage = tabs.indexOf(state.selectedTab).coerceIn(0, 3),
         pageCount = { tabs.size }
     )
 
-    // Tab click -> pager
     LaunchedEffect(state.selectedTab) {
         val target = tabs.indexOf(state.selectedTab)
         if (target >= 0 && pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
         }
     }
-    // Pager swipe (if enabled) -> ViewModel
     LaunchedEffect(pagerState.currentPage) {
         val tab = tabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         if (tab != state.selectedTab) homeViewModel.selectTab(tab)
@@ -122,13 +117,11 @@ fun HomeScreen(
             }
         }
     ) { padding ->
-        // FIX: HorizontalPager with beyondBounds = all tabs stay composed
-        // Switching = just scrollToPage, no rebuild, scroll position kept
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize().padding(padding),
             beyondBoundsPageCount = 3,
-            userScrollEnabled = false // FIX: don't fight BibleTab's chapter swipe
+            userScrollEnabled = false
         ) { page ->
             when (tabs[page]) {
                 HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
@@ -137,8 +130,9 @@ fun HomeScreen(
                     onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
                     fontSizeSp = fontSize
                 )
+                // FIX: No allVerses anymore. Search queries DAO on demand.
                 HomeTab.SEARCH -> SearchTab(
-                    allVerses = state.allVerses,
+                    onSearch = { q -> homeViewModel.searchVerses(q) },
                     onResultClick = { homeViewModel.openVerse(it) }
                 )
                 HomeTab.SETTINGS -> SettingsScreen(
