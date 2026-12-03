@@ -57,6 +57,10 @@ class ChatViewModel(
 
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
+    // ✅ FIX: while we are restoring / switching chats, never overwrite the DB ref
+    private var suppressRefSave: Boolean = false
+    // ✅ FIX: ref from BibleTab, only used for a NEW chat, never forced into an open chat
+    private var pendingScreenRef: String = ""
 
     private val availableModelsV13 = listOf(
         "openai/gpt-oss-120b",
@@ -84,7 +88,12 @@ class ChatViewModel(
         if (cleanRef == bibleRef) return
         bibleRef = cleanRef
         _state.update { it.copy(currentBibleRef = cleanRef) }
-        saveRefToCurrentChat(cleanRef)
+        // ✅ FIX: do NOT save screen ref into an existing chat's DB row
+        // The chat keeps its own ref. Screen ref is only for new chats.
+        if (!suppressRefSave) {
+            // Only save if this chat was created for this ref (handled in send/startNewChat)
+            // Intentionally no DB write here anymore.
+        }
     }
 
     fun setChatTranslation(translation: String) {
@@ -95,16 +104,23 @@ class ChatViewModel(
     }
 
     fun setScreenContext(ref: String, translation: String) {
-        setBibleRef(ref)
+        // ✅ FIX: remember it for new chats, do NOT overwrite open chat
+        val cleanRef = ref.trim()
+        if (cleanRef.isNotBlank()) pendingScreenRef = cleanRef
         if (translation.isNotBlank()) setChatTranslation(translation)
+        // Do NOT call setBibleRef() here - that was overwriting the open chat's ref
     }
 
     private fun saveRefToCurrentChat(ref: String) {
         val chatId = _state.value.currentChatId ?: return
+        if (suppressRefSave) return
         viewModelScope.launch {
             runCatching {
                 val existing = bibleDao.getChatById(chatId) ?: return@launch
-                bibleDao.updateChat(existing.copy(ref = ref))
+                // Only update if chat still has empty / placeholder ref, or we are explicitly creating it
+                if (existing.ref.isBlank() || existing.ref == "New Chat") {
+                    bibleDao.updateChat(existing.copy(ref = ref))
+                }
             }
         }
     }
@@ -130,36 +146,59 @@ class ChatViewModel(
     }
 
     fun startNewChat(ref: String, translation: String = chatTranslation) {
-        val cleanRef = ref.trim()
+        // ✅ FIX: if current chat is empty (no messages), reuse it instead of creating another empty row
+        val currentId = _state.value.currentChatId
+        val currentMsgs = _state.value.messages
+        if (currentId != null && currentMsgs.isEmpty()) {
+            // Just retitle / re-ref the empty chat, don't create a new one
+            val cleanRef = ref.trim().ifBlank { pendingScreenRef }
+            val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
+            bibleRef = cleanRef
+            chatTranslation = cleanTrans
+            suppressRefSave = true
+            _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans, messages = emptyList(), streamingText = "", isLoading = false) }
+            suppressRefSave = false
+            viewModelScope.launch {
+                runCatching {
+                    val existing = bibleDao.getChatById(currentId) ?: return@launch
+                    bibleDao.updateChat(existing.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat"))
+                }
+                loadChats()
+            }
+            return
+        }
+
+        val cleanRef = ref.trim().ifBlank { pendingScreenRef }
         val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
         bibleRef = cleanRef
         chatTranslation = cleanTrans
-        viewModelScope.launch {
-            val id = runCatching {
-                bibleDao.insertChat(
-                    ChatEntity(id = 0, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat", ref = cleanRef, createdAt = System.currentTimeMillis())
-                ).toInt()
-            }.getOrDefault(System.currentTimeMillis().toInt())
-            _state.update {
-                it.copy(currentChatId = id, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans)
-            }
-            loadChats()
+        // ✅ FIX: don't create DB row yet. Create on first send() - no empty chats in History
+        suppressRefSave = true
+        _state.update {
+            it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans)
         }
+        suppressRefSave = false
     }
 
     fun openChat(chatId: Int) {
         viewModelScope.launch {
-            val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
-            val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
-            bibleRef = entity.ref
-            _state.update {
-                it.copy(
-                    currentChatId = chatId,
-                    messages = msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser) },
-                    currentBibleRef = entity.ref,
-                    currentTranslation = chatTranslation,
-                    isLoading = false, streamingText = ""
-                )
+            suppressRefSave = true
+            try {
+                val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
+                val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
+                bibleRef = entity.ref
+                pendingScreenRef = entity.ref
+                _state.update {
+                    it.copy(
+                        currentChatId = chatId,
+                        messages = msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") },
+                        currentBibleRef = entity.ref,
+                        currentTranslation = chatTranslation,
+                        isLoading = false, streamingText = ""
+                    )
+                }
+            } finally {
+                suppressRefSave = false
             }
         }
     }
@@ -168,7 +207,7 @@ class ChatViewModel(
         viewModelScope.launch {
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
             if (_state.value.currentChatId == chatId) {
-                _state.update { it.copy(currentChatId = null, messages = emptyList()) }
+                _state.update { it.copy(currentChatId = null, messages = emptyList(), currentBibleRef = pendingScreenRef) }
             }
             loadChats()
         }
@@ -177,10 +216,20 @@ class ChatViewModel(
     fun send(question: String, ref: String, image: Bitmap?, translation: String) {
         val q = question.trim()
         if (q.isBlank()) return
-        val useRef = ref.ifBlank { bibleRef }
+        // ✅ FIX: use the OPEN chat's ref, not the BibleTab ref, if a chat is already open
+        // If no chat is open, use passed ref -> pendingScreenRef
+        val openChatRef = if (_state.value.currentChatId != null) _state.value.currentBibleRef else ""
+        val useRef = when {
+            openChatRef.isNotBlank() -> openChatRef
+            ref.isNotBlank() -> ref
+            pendingScreenRef.isNotBlank() -> pendingScreenRef
+            else -> bibleRef
+        }
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        if (useRef.isNotBlank()) setBibleRef(useRef)
-        setChatTranslation(useTranslation)
+        // Update in-memory only, don't overwrite DB
+        bibleRef = useRef
+        chatTranslation = useTranslation
+        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
 
         viewModelScope.launch {
             var chatId = _state.value.currentChatId
