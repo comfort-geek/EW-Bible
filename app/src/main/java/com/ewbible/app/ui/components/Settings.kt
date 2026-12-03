@@ -148,21 +148,18 @@ fun SettingsScreen(
                 if (result.isSuccess) {
                     isSyncing = true
                     syncStatus = "Syncing..."
-                    val loaded = SyncManager.loadSettings(googleAuth).getOrNull()
-                    loaded?.let {
-                        (it["fontSize"] as? Number)?.let { v ->
-                            fontSize = v.toFloat()
-                            if (preferences != null) preferences.setFontSize(v.toFloat())
-                        }
-                        (it["theme"] as? String)?.let { t ->
-                            appTheme = t.toAppTheme()
-                            if (preferences != null) preferences.setAppTheme(t)
-                        }
-                        (it["keepScreenOn"] as? Boolean)?.let { k ->
-                            keepScreenOn = k
-                            if (preferences != null) preferences.setKeepScreenOn(k)
-                        }
+                    // FIXED: full sync on sign-in - upload + download, not just settings
+                    val downloaded = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn).getOrNull()
+                    downloaded?.settings?.let { s ->
+                        fontSize = s.fontSize
+                        if (preferences != null) preferences.setFontSize(s.fontSize)
+                        appTheme = s.theme.toAppTheme()
+                        if (preferences != null) preferences.setAppTheme(s.theme)
+                        keepScreenOn = s.keepScreenOn
+                        if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
                     }
+                    // downloaded.notes / highlights / progress / readingPlan / reminder
+                    // are now available in `downloaded` - wire to DAO in next step if needed
                     isSyncing = false
                     syncStatus = "Synced"
                 }
@@ -178,9 +175,22 @@ fun SettingsScreen(
             scope.launch {
                 isSyncing = true
                 syncStatus = "Syncing..."
-                val result = SyncManager.syncNow(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn)
+                // FIXED: was syncNow() = upload 3 settings only. Now full sync.
+                val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn)
+                if (result.isSuccess) {
+                    result.getOrNull()?.settings?.let { s ->
+                        fontSize = s.fontSize
+                        if (preferences != null) preferences.setFontSize(s.fontSize)
+                        appTheme = s.theme.toAppTheme()
+                        if (preferences != null) preferences.setAppTheme(s.theme)
+                        keepScreenOn = s.keepScreenOn
+                        if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                    }
+                    syncStatus = "Synced"
+                } else {
+                    syncStatus = "Sync failed - tap to try again"
+                }
                 isSyncing = false
-                syncStatus = if (result.isSuccess) "Synced" else "Sync failed - tap to try again"
             }
         },
         // DIRECT: no dialog, just open picker
