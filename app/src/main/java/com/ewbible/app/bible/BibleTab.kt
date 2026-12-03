@@ -35,11 +35,12 @@ fun BibleTab(
 ) {
     val state by viewModel.state.collectAsState()
     val highlights by viewModel.highlights.collectAsState()
+    val notes by viewModel.notes.collectAsState()
     val listState = rememberLazyListState()
 
     // Book picker - OT / NT only
     var showPicker by remember { mutableStateOf(false) }
-    var expandedBookId by remember { mutableStateOf<String?>(null) }
+    var expandedBookId by remember { mutableStateOf<Int?>(null) }
 
     // Long-press - small card first, notes only on +
     var selectedVerse by remember { mutableStateOf<Int?>(null) }
@@ -105,9 +106,8 @@ fun BibleTab(
         }
 
         if (state.isLoading && state.verses.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Wait..", fontSize = 15.sp)
-            }
+            // REMOVED Wait.. - instant load, just blank until verses appear
+            Box(modifier = Modifier.fillMaxSize()) {}
         } else if (state.error != null && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -165,14 +165,24 @@ fun BibleTab(
 
                 items(state.verses, key = { it.verse }) { verse ->
                     val highlightColor = highlights[verse.verse]
+                    val savedNote = notes[verse.verse]
+                    val hasNote = !savedNote.isNullOrBlank()
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .background(highlightColor ?: Color.Transparent)
                             .combinedClickable(
-                                onClick = {},
+                                onClick = {
+                                    // Tap a verse with a note = view that note
+                                    if (hasNote) {
+                                        selectedVerse = verse.verse
+                                        noteText = savedNote ?: ""
+                                        showHighlightNotes = false
+                                        showNotesEditor = true
+                                    }
+                                },
                                 onLongClick = {
                                     selectedVerse = verse.verse
-                                    noteText = ""
+                                    noteText = savedNote ?: ""
                                     showHighlightNotes = true
                                     showNotesEditor = false
                                 }
@@ -181,6 +191,10 @@ fun BibleTab(
                     ) {
                         Text(text = "${verse.verse}  ", fontSize = fontSizeSp.sp, fontWeight = FontWeight.Bold)
                         Text(text = verse.text, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                        // NOTE INDICATOR - same idea as highlight color, but for notes
+                        if (hasNote) {
+                            Text(text = "  🗒️", fontSize = 14.sp)
+                        }
                     }
                 }
                 item { Spacer(Modifier.height(32.dp)) }
@@ -206,6 +220,12 @@ fun BibleTab(
                     fontWeight = FontWeight.Bold,
                     color = Color.Gray
                 )
+                // If this verse already has a note, show it here so you can view it
+                val existingNote = notes[selectedVerse]
+                if (!existingNote.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(text = "🗒️ $existingNote", fontSize = 14.sp, color = Color(0xFF333333))
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -250,7 +270,7 @@ fun BibleTab(
         }
     }
 
-    // NOTES BOX ONLY - opens only when + is tapped
+    // NOTES BOX ONLY - opens only when + is tapped, or when you tap a verse with a note
     if (showNotesEditor && selectedVerse != null) {
         ModalBottomSheet(
             onDismissRequest = { showNotesEditor = false },
@@ -281,7 +301,7 @@ fun BibleTab(
 @Composable
 private fun BookRow(
     book: BookInfo,
-    expandedBookId: String?,
+    expandedBookId: Int?,
     onToggle: () -> Unit,
     onChapter: (Int) -> Unit
 ) {
