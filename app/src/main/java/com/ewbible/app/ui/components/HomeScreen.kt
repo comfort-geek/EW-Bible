@@ -3,6 +3,8 @@ package com.ewbible.app.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.preferences.AppPreferences
@@ -37,11 +41,8 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // ✅ CLEANED: HomeState already has currentRef = "$currentBook $currentChapter"
-    // e.g. "Genesis 1" / "John 3" — no manual remember needed
     val currentRef = state.currentRef
 
-    // ✅ Tell ChatViewModel what user is reading, as soon as AI opens
     LaunchedEffect(showAiChat, currentRef) {
         if (showAiChat && currentRef.isNotBlank()) {
             chatViewModel.setScreenContext(currentRef, "NKJV")
@@ -62,7 +63,35 @@ fun HomeScreen(
     }
 
     Scaffold(
-        modifier = modifier
+        modifier = modifier,
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.BIBLE,
+                    onClick = { homeViewModel.selectTab(HomeTab.BIBLE) },
+                    icon = { Text("Bible", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                    label = null
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.OPEN_EW,
+                    onClick = { homeViewModel.selectTab(HomeTab.OPEN_EW) },
+                    icon = { Text("Open EW", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                    label = null
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.SEARCH,
+                    onClick = { homeViewModel.selectTab(HomeTab.SEARCH) },
+                    icon = { Text("Search", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                    label = null
+                )
+                NavigationBarItem(
+                    selected = state.selectedTab == HomeTab.SETTINGS,
+                    onClick = { homeViewModel.selectTab(HomeTab.SETTINGS) },
+                    icon = { Text("Settings", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                    label = null
+                )
+            }
+        }
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
             when (state.selectedTab) {
