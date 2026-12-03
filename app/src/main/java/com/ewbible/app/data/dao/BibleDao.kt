@@ -31,6 +31,12 @@ interface BibleDao {
     @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC")
     suspend fun getAllVersesSync(): List<BibleEntity>
 
+    // --- Search - DAO does filtering, NOT the UI ---
+    // LIKE is case-insensitive in SQLite, LIMIT 100 keeps it instant
+    // Before: SearchTab filtered 31k verses on main thread per keystroke
+    @Query("SELECT * FROM bible WHERE text LIKE '%' || :query || '%' ORDER BY book_id ASC, chapter ASC, verse ASC LIMIT 100")
+    suspend fun searchVerses(query: String): List<BibleEntity>
+
     // --- Daily Verse / Random Verse ---
     @Query("SELECT COUNT(*) FROM bible")
     suspend fun getVerseCount(): Int
@@ -68,7 +74,6 @@ interface BibleDao {
     @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse ORDER BY timestamp DESC")
     fun getNotesForVerse(bookId: Int, chapter: Int, verse: Int): Flow<List<NoteEntity>>
 
-    // ADDED: needed by BibleViewModel to show 🗒️ on all verses in a chapter
     @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter ORDER BY timestamp DESC")
     fun getNotesForChapter(bookId: Int, chapter: Int): Flow<List<NoteEntity>>
 
