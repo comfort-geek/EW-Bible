@@ -128,11 +128,7 @@ fun BibleTab(viewModel: BibleViewModel) {
 
         if (state.isLoading && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(12.dp))
-                    Text("Wait..", fontSize = 15.sp)
-                }
+                Text("Wait..", fontSize = 15.sp)
             }
         } else if (state.error != null && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
