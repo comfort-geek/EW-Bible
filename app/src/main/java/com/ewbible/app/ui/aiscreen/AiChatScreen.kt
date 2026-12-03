@@ -364,20 +364,16 @@ fun AiChatScreen(
         viewModel.loadChats()
     }
 
-    var lastHandledRef by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.chatsLoaded, currentRef) {
+    // ✅ FIXED: Don't create a DB chat on open. send() creates it on first question.
+    // Before: every open -> startNewChat() -> empty "Genesis 1" chat piled up in History.
+    // Now: open shows empty / last chat, no DB write until user actually asks.
+    LaunchedEffect(state.chatsLoaded) {
         if (!state.chatsLoaded) return@LaunchedEffect
-        if (currentRef.isBlank()) {
-            if (state.currentChatId == null) {
-                if (state.chats.isNotEmpty()) viewModel.openChat(state.chats.first().id)
-                else viewModel.startNewChat(currentRef, selectedTranslation)
-            }
-            return@LaunchedEffect
-        }
-        if (lastHandledRef == currentRef && state.currentChatId != null && state.currentBibleRef == currentRef) return@LaunchedEffect
-        lastHandledRef = currentRef
-        if (state.currentChatId != null && state.currentBibleRef == currentRef) return@LaunchedEffect
-        viewModel.startNewChat(currentRef, selectedTranslation)
+        // No startNewChat() here on purpose.
+        // If you want to resume last chat on open, uncomment:
+        // if (state.currentChatId == null && state.chats.isNotEmpty()) {
+        //     viewModel.openChat(state.chats.first().id)
+        // }
     }
 
     var userAtBottom by remember { mutableStateOf(true) }
