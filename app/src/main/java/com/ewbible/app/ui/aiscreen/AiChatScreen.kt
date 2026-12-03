@@ -58,11 +58,11 @@ private val ITALIC_STAR_REGEX = Regex("(?<!\\*)\\*([^\\*\\n]+?)\\*(?!\\*)")
 private val ITALIC_UNDER_REGEX = Regex("_(.+?)_")
 private val HR_REGEX = Regex("(?m)^---\\s*$")
 private val TRAILING_HASH_REGEX = Regex("#+\\s*$")
-private val LINK_MD_REGEX = Regex("""\\[([^\\]]+)\\]\\((https?://[^)]+)\\)""")
-private val RAW_URL_REGEX = Regex("""https?://[^\\s)]+""")
+private val LINK_MD_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""")
+private val RAW_URL_REGEX = Regex("""https?://[^\s)]+""")
 private val SOURCES_HEADING_REGEX = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
-private val SOURCE_EXTRACT_REGEX = Regex("""\\[([^\\]]+)\\]\\((https?://[^)]+)\\)|(https?://[^\\s)]+)""")
-private val LINK_TEXT_REGEX = Regex("""\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|_(.+?)_|\\[([^\\]]+)\\]\\((https?://[^)]+)\\)|(https?://[^\\s)]+)""")
+private val SOURCE_EXTRACT_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
+private val LINK_TEXT_REGEX = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
 private val BOLD_CLEAN_REGEX = Regex("\\*\\*(.+?)\\*\\*")
 private val UNDER_CLEAN_REGEX = Regex("__(.+?)__")
 
@@ -364,9 +364,6 @@ fun AiChatScreen(
         viewModel.loadChats()
     }
 
-    // ✅ RESUME + MULTI-CONVERSATION
-    // Don't create a DB chat on open. Resume last chat if any.
-    // User switches chats ONLY via History sheet or + button.
     LaunchedEffect(state.chatsLoaded) {
         if (!state.chatsLoaded) return@LaunchedEffect
         if (state.currentChatId == null && state.chats.isNotEmpty()) {
@@ -417,9 +414,7 @@ fun AiChatScreen(
     val gray = remember { Color.Gray }
     val titleText = "Ask Anything"
     val thinkingText = "Thinking..."
-    // ✅ FIX: Header must follow LIVE Bible position, not old saved chat
-    // currentRef comes from Bible screen and changes when you change chapter
-    // state.currentBibleRef is stale - it's from the last chat you opened
+    // ✅ FIX: Header follows LIVE Bible position, not old saved chat
     val headerRef = currentRef.ifBlank { state.currentBibleRef }
     val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
@@ -431,7 +426,6 @@ fun AiChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Chat History", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    // ✅ New conversation from History too
                     TextButton(onClick = {
                         viewModel.startNewChat(currentRef, selectedTranslation)
                         showHistory = false
@@ -509,7 +503,6 @@ fun AiChatScreen(
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-                    // ✅ + = New Conversation, clean history, no confusion
                     IconButton(onClick = { viewModel.startNewChat(currentRef, selectedTranslation) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, null, tint = gold) }
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -532,7 +525,6 @@ fun AiChatScreen(
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).background(background)) {
-            // ✅ Empty state: clean, no junk text
             if (state.messages.isEmpty() && !state.isLoading) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
