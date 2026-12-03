@@ -82,8 +82,24 @@ private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Dark -> Color(0xFF121212)
 }
 
-// Restore cloud -> local DB. If your NoteEntity / HighlightEntity field names differ,
-// Android Studio will red-underline here - just rename to match your entity.
+// FIXED: CloudHighlight.color is String, HighlightEntity.color is Int
+private fun cloudColorToInt(color: String): Int {
+    return try {
+        when (color.lowercase().trim()) {
+            "yellow", "gold" -> android.graphics.Color.parseColor("#FFEB3B")
+            "green" -> android.graphics.Color.parseColor("#4CAF50")
+            "blue" -> android.graphics.Color.parseColor("#2196F3")
+            "pink", "red" -> android.graphics.Color.parseColor("#F48FB1")
+            "purple" -> android.graphics.Color.parseColor("#9C27B0")
+            "orange" -> android.graphics.Color.parseColor("#FF9800")
+            "" -> android.graphics.Color.parseColor("#FFEB3B")
+            else -> android.graphics.Color.parseColor(color)
+        }
+    } catch (e: Exception) {
+        android.graphics.Color.parseColor("#FFEB3B")
+    }
+}
+
 private suspend fun restoreDownloadedToLocal(dao: BibleDao?, downloaded: SyncDownloadResult) {
     if (dao == null) return
     downloaded.notes.forEach { n: CloudNote ->
@@ -106,15 +122,11 @@ private suspend fun restoreDownloadedToLocal(dao: BibleDao?, downloaded: SyncDow
                     bookId = h.bookId,
                     chapter = h.chapter,
                     verse = h.verse,
-                    color = h.color
+                    color = cloudColorToInt(h.color)
                 )
             )
         }
     }
-    // Progress / ReadingPlan / Reminder are in `downloaded` too.
-    // They live in DataStore / PlanProgress in your app, not in BibleDao,
-    // so Settings only restores Settings + Notes + Highlights here.
-    // Chats are restored by ChatViewModel via SyncManager.getChatList() / getMessages().
 }
 
 @Composable
