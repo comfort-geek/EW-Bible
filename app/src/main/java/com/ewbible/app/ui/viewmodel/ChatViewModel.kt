@@ -244,13 +244,17 @@ class ChatViewModel(
             val history = allHistory.dropLast(1).takeLast(12)
             val memoryBlock = buildMemoryBlock(history, q)
             val wantsWebSources = userAskedForWebSources(q)
+            val wantsWebSearch = userAskedForWebSearch(q)
+            val wantsWebSourcesExplicit = userAskedForWebSourcesExplicit(q)
 
-            // BIBLE MODE IS DEFAULT - only leaves Bible if last topic was CLEARLY not Bible
+            // NEWS FIRST - before Bible
+            val isNewsQuestion = isClearlyNews(q, history)
             val lastTopicWasBible = wasLastTopicBible(history)
             val hasBibleKeyword = hasBibleKeyword(q)
             val isPronounFollowUp = isPronounFollowUp(q)
 
             val isBible = when {
+                isNewsQuestion -> false
                 hasBibleKeyword -> true
                 isBreakdown(q) -> true
                 extractVerseRef(q) != null -> true
@@ -261,10 +265,22 @@ class ChatViewModel(
 
             val breakdown = isBreakdown(q)
             val effectiveRef = if (isBible) useRef else ""
-            val bibleContext = if (isBible && useRef.isNotBlank()) {
-                buildBibleContext(useRef, q, useTranslation, wantsWebSources, breakdown)
-            } else {
-                ""
+            // Bible mode even with NO passage + Web override marker
+            val bibleContext = when {
+                isBible && useRef.isNotBlank() -> buildBibleContext(useRef, q, useTranslation, wantsWebSources, breakdown, wantsWebSearch, wantsWebSourcesExplicit)
+                isBible -> """
+                    *** BIBLE MODE - NO PASSAGE ON SCREEN ***
+                    User did NOT open AI from a specific passage, but this IS a Bible question.
+                    Answer from Scripture in $useTranslation. Quote verses where helpful.
+                    Do NOT say "I don't know what passage you're reading" - there is no passage, just answer the Bible question directly.
+                    ${if (wantsWebSearch) "*** USER EXPLICITLY REQUESTED WEB SEARCH ***\nUser asked for web search for this Bible question. Do NOT block web search. Use BOTH: DB verses (your knowledge) + Web results. If user asked for web sources, give real web URLs in Sources." else "Do NOT force web links / Sources unless user asked."}
+                    SOURCE RULE: ${when {
+                        wantsWebSourcesExplicit -> "User explicitly asked for WEB sources - give Sources as real web URLs + verse refs from DB."
+                        wantsWebSources -> "User asked for sources - give Sources as VERSE REFERENCES from DB (e.g. Genesis 1:1 NKJV), NOT web links."
+                        else -> "User did NOT ask for sources - Do NOT add Sources / links / URLs."
+                    }}
+                """.trimIndent()
+                else -> ""
             }
 
             val combinedContext = if (bibleContext.isNotBlank()) {
@@ -338,22 +354,30 @@ class ChatViewModel(
         """.trimIndent()
     }
 
-    // --- BIBLE MODE PROTECTION: Default = TRUE ---
+    private fun isClearlyNews(question: String, history: List<MessageEntity>): Boolean {
+        val q = question.lowercase()
+        val newsWords = listOf("mutharika", "chakwera", "trump", "president", "election", "health", "news", "football", "soccer", "weather", "stock", "bitcoin", "price", "latest", "today", "yesterday", "who won", "what happened")
+        if (newsWords.any { q.contains(it) }) return true
+        if (isPronounFollowUp(question) && history.isNotEmpty()) {
+            val recent = history.takeLast(4).joinToString(" ").lowercase()
+            if (newsWords.any { recent.contains(it) }) return true
+        }
+        return false
+    }
+
     private fun wasLastTopicBible(history: List<MessageEntity>): Boolean {
-        if (history.isEmpty()) return true // New chat from Bible tab = Bible mode ON
+        if (history.isEmpty()) return false
         val recent = history.takeLast(4).joinToString(" ").lowercase()
-        // 1. CLEARLY NOT Bible - only these strong signals turn Bible OFF
         val nonBibleSignals = listOf(
             "mutharika", "trump", "chakwera", "president", "election",
             "health condition", "health", "news", "football", "soccer",
             "weather", "stock", "bitcoin", "recipe", "coding", "movie"
         )
         if (nonBibleSignals.any { recent.contains(it) }) return false
-        // 2. CLEARLY Bible
         if (hasBibleKeyword(recent)) return true
-        // 3. DEFAULT = BIBLE MODE ON
-        // David / Moses / Paul / "why did he do that?" with no news words = STILL Bible
-        return true
+        val bibleNames = listOf("david", "moses", "paul", "jesus", "abraham", "jacob", "joseph", "peter", "john")
+        if (bibleNames.any { recent.contains(it) }) return true
+        return false
     }
 
     private fun hasBibleKeyword(text: String): Boolean {
@@ -386,6 +410,22 @@ class ChatViewModel(
         ).any { t.contains(it) }
     }
 
+    private fun userAskedForWebSearch(question: String): Boolean {
+        val t = question.lowercase()
+        return listOf(
+            "search web", "search online", "search the web", "web search",
+            "search on web", "search on google", "google it", "google this",
+            "look it up online", "check online", "check the web",
+            "on the web", "from the web", "from internet", "on internet",
+            "web sources", "online sources", "search"
+        ).any { t.contains(it) }
+    }
+
+    private fun userAskedForWebSourcesExplicit(question: String): Boolean {
+        val t = question.lowercase()
+        return listOf("web sources", "web source", "online sources", "online source", "web links", "web link", "search web", "google").any { t.contains(it) }
+    }
+
     private fun isBreakdown(question: String): Boolean {
         val q = question.lowercase()
         return listOf(
@@ -410,21 +450,13 @@ class ChatViewModel(
         if (isBreakdown(q)) return true
         if (extractVerseRef(q) != null) return true
         if (hasBibleKeyword(q)) return true
-        val isFollowUp = listOf(
-            "why did he", "why did she", "why did they", "why did it",
-            "why would he", "why would she", "who is he", "who is she", "who are they",
-            "what did he", "what did she", "what happened", "what next",
-            "why at night", "why then", "why there", "and then", "what about him",
-            "what about her", "tell me more", "go on", "continue", "and", "why"
-        ).any { q.contains(it) } ||
-        q.startsWith("why ") || q.startsWith("who ") || q.startsWith("what ") ||
-        q.startsWith("how ") || q.startsWith("when ") || q.startsWith("where ") ||
-        q in listOf("why?", "who?", "what?", "how?", "really?", "and then?")
-        if (isFollowUp) return true
+        val bibleNames = listOf("david", "moses", "paul", "jesus", "abraham", "jacob", "joseph", "peter", "john", "solomon", "samuel", "elijah", "elisha", "ruth", "esther", "mary", "apostle", "prophet", "disciple")
+        if (bibleNames.any { q.contains(it) }) return true
+        if (q.contains("bible") || q.contains("scripture") || q.contains("god") || q.contains("lord") || q.contains("christ")) return true
         return false
     }
 
-    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false): String {
+    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false, wantsWebSearch: Boolean = false, wantsWebSourcesExplicit: Boolean = false): String {
         val screenRef = ref.ifBlank { bibleRef }
         if (screenRef.isBlank()) return ""
         val parsedScreen = parseRef(screenRef) ?: return ""
@@ -464,18 +496,25 @@ class ChatViewModel(
                 "You already know $requestedTranslation. " +
                 "Answer/quote in $requestedTranslation, but do NOT claim NKJV text below is $requestedTranslation."
             }
-            val sourceRuleFixed = if (wantsWebSources) {
-                "User explicitly asked for web sources / links. You MAY add a 'Sources' section at the very end with up to 3 real web links."
+            // SOURCE RULE: Bible sources = verse refs, Web sources = real URLs
+            val sourceRuleFixed = when {
+                wantsWebSourcesExplicit -> "User explicitly asked for WEB sources. Give Sources at end as BOTH: (1) Verse refs from DB below (e.g. Genesis 1:1 NKJV) + (2) Up to 3 real web URLs. Do NOT invent URLs."
+                wantsWebSources -> "User asked for sources. Give Sources as VERSE REFERENCES from DB text below (e.g. Genesis 1:1 NKJV), NOT web links. Do NOT invent biblegateway / biblehub URLs."
+                else -> "User did NOT ask for sources / links. Do NOT add any Sources section, do NOT add any links, do NOT add any URLs, do NOT add any web references."
+            }
+            val webOverride = if (wantsWebSearch) {
+                "*** USER EXPLICITLY REQUESTED WEB SEARCH ***\nUser asked for web search for this Bible question. Do NOT block web search. Use BOTH: DB verses below + Web results. If user asked for web sources, give real web URLs in Sources."
             } else {
-                "User did NOT ask for web sources / links. Do NOT add any Sources section, do NOT add any links, do NOT add any URLs, do NOT add any web references."
+                "Web search NOT requested for this Bible question. Use DB verses below. Do NOT force web links."
             }
             """
             $translationInstruction
+            $webOverride
             SOURCE RULE - VERY IMPORTANT:
             $sourceRuleFixed
             BIBLE SOURCE RULE:
             - The verses / summary / commentary below come from the LOCAL DATABASE (NKJV DB on the device). They are NOT from the web.
-            - NEVER present Bible verses as web links. NEVER invent a biblegateway.com / biblehub.com / gotquestions.org link for a Bible verse.
+            - NEVER present Bible verses as web links. NEVER invent a biblegateway.com / biblehub.com / gotquestions.org link for a Bible verse unless user explicitly asked for WEB sources AND you have real web results.
             - If no web sources were asked for, just answer using the DB text below. No links needed.
             *** YOU ARE NOT BLIND - READ THIS ***
             User is RIGHT NOW reading this on screen, shown at the top of AiChatScreen:
