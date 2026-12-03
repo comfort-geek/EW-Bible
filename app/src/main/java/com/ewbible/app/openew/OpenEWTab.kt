@@ -26,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -115,11 +114,7 @@ fun OpenEWTab(
                     Spacer(Modifier.height(8.dp))
                     when {
                         popupLoading -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Loading...", fontSize = 15.sp, color = Color.Gray)
-                            }
+                            Text("Loading...", fontSize = 15.sp, color = Color.Gray)
                         }
                         !popupText.isNullOrBlank() -> {
                             Text(text = popupText!!, fontSize = 15.sp, lineHeight = 22.sp)
@@ -185,11 +180,7 @@ fun OpenEWTab(
 
         if (state.isLoading && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(12.dp))
-                    Text("Wait..", fontSize = 15.sp)
-                }
+                Text("Wait..", fontSize = 15.sp)
             }
         } else if (state.error != null && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
