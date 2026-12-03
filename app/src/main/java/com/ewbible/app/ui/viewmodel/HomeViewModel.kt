@@ -49,10 +49,6 @@ class HomeViewModel(
     val allVerses: StateFlow<List<BibleEntity>> = _allVerses.asStateFlow()
     private var versesLoaded = false
 
-    // NEW: Search results - separate from allVerses so we don't wipe the cache
-    private val _searchResults = MutableStateFlow<List<BibleEntity>>(emptyList())
-    val searchResults: StateFlow<List<BibleEntity>> = _searchResults.asStateFlow()
-
     // Call this ONLY when user opens Search tab
     fun ensureVersesLoaded() {
         if (versesLoaded) return
@@ -63,28 +59,23 @@ class HomeViewModel(
         }
     }
 
-    // NEW: This was missing - this is what HomeScreen.kt calls
-    fun searchVerses(query: String) {
+    // FIX: SearchTab needs suspend (String) -> List<BibleEntity>
+    suspend fun searchVerses(query: String): List<BibleEntity> = withContext(Dispatchers.IO) {
         val q = query.trim()
-        if (q.isEmpty()) {
-            _searchResults.value = emptyList()
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            // Make sure we have verses to search
-            if (!versesLoaded) {
-                val verses = try { dao.getAllVersesSync() } catch (e: Exception) { emptyList() }
+        if (q.length < 2) return@withContext emptyList()
+        try {
+            // Reuse cache if already loaded, else load once
+            val verses = if (versesLoaded) {
+                _allVerses.value
+            } else {
+                val loaded = dao.getAllVersesSync()
                 versesLoaded = true
-                withContext(Dispatchers.Main) { _allVerses.value = verses }
+                _allVerses.value = loaded
+                loaded
             }
-            val all = _allVerses.value
-            val lower = q.lowercase()
-            val filtered = all.filter {
-                it.text.lowercase().contains(lower) ||
-                BookCatalog.name(it.bookId).lowercase().contains(lower) ||
-                ("${BookCatalog.name(it.bookId)} ${it.chapter}:${it.verse}").lowercase().contains(lower)
-            }.take(200) // limit so UI doesn't freeze
-            withContext(Dispatchers.Main) { _searchResults.value = filtered }
+            verses.filter { it.text.contains(q, ignoreCase = true) }.take(100)
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
