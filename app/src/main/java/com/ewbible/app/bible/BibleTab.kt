@@ -1,10 +1,8 @@
 package com.ewbible.app.bible
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,26 +12,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BibleTab(viewModel: BibleViewModel) {
     val state by viewModel.state.collectAsState()
     val highlights by viewModel.highlights.collectAsState()
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
 
     // ONE DROPDOWN ONLY
     var showPicker by remember { mutableStateOf(false) }
-    var pickingChapter by remember { mutableStateOf(false) } // false = pick book, true = pick chapter
+    var pickingChapter by remember { mutableStateOf(false) }
     var tempBook by remember { mutableStateOf<BookInfo?>(null) }
 
     // Long-press state
@@ -41,15 +37,14 @@ fun BibleTab(viewModel: BibleViewModel) {
     var showHighlightNotes by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
 
-    // Scroll: normal = top (Card), Search = jump to verse
-    // Item 0 = Card, Item 1 = Verse 1, Item 2 = Verse 2...
+    // Scroll: instant, NO animation
     LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         selectedVerse = null
         showHighlightNotes = false
         if (state.targetVerse != null) {
-            val index = state.targetVerse!! // 0=Card, so verse N = index N
+            val index = state.targetVerse!!
             if (index < state.verses.size + 1) {
-                listState.scrollToItem(index)
+                listState.scrollToItem(index) // instant, not animateScrollToItem
             }
         } else {
             listState.scrollToItem(0)
@@ -68,7 +63,6 @@ fun BibleTab(viewModel: BibleViewModel) {
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable {
-                    // Reset to book step every time you open
                     pickingChapter = false
                     tempBook = null
                     showPicker = true
@@ -80,7 +74,6 @@ fun BibleTab(viewModel: BibleViewModel) {
                 onDismissRequest = { showPicker = false }
             ) {
                 if (!pickingChapter) {
-                    // STEP 1: PICK BOOK - from BookCatalog
                     Text(
                         text = "  Select Book",
                         fontSize = 13.sp,
@@ -92,12 +85,11 @@ fun BibleTab(viewModel: BibleViewModel) {
                             text = { Text(book.name) },
                             onClick = {
                                 tempBook = book
-                                pickingChapter = true // stay open, now show chapters
+                                pickingChapter = true
                             }
                         )
                     }
                 } else {
-                    // STEP 2: PICK CHAPTER - same popup, no second tap on top
                     val book = tempBook ?: BookCatalog.books.first()
                     DropdownMenuItem(
                         text = { Text("← Back to ${book.name}") },
@@ -123,7 +115,15 @@ fun BibleTab(viewModel: BibleViewModel) {
             }
         }
 
-        // FIX: SHOW LOADING / ERROR / RETRY - was blank before
+        // PREV / NEXT - replaces swipe gesture (swipe was fighting scroll = lag)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = { viewModel.previousChapter() }) { Text("‹ Previous") }
+            TextButton(onClick = { viewModel.nextChapter() }) { Text("Next ›") }
+        }
+
         if (state.isLoading && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -145,38 +145,15 @@ fun BibleTab(viewModel: BibleViewModel) {
                 }
             }
         } else {
+            // NO pointerInput swipe here - plain fast LazyColumn
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(state.bookId, state.chapter) {
-                        var totalDrag = 0f
-                        var startX = -1f
-                        val edgeWidthPx = with(density) { 48.dp.toPx() }
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                startX = offset.x
-                                totalDrag = 0f
-                            },
-                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
-                            onDragEnd = {
-                                val width = size.width.toFloat()
-                                val isLeftEdge = startX < edgeWidthPx
-                                val isRightEdge = startX > width - edgeWidthPx
-                                if (isLeftEdge && totalDrag > 150f) viewModel.previousChapter()
-                                else if (isRightEdge && totalDrag < -150f) viewModel.nextChapter()
-                            }
-                        )
-                    }
-                    .padding(horizontal = 16.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
             ) {
-                // TOP CARD - SUMMARY / WHAT HAPPENED / APPLICATION - ONCE ONLY
                 item {
                     if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
                         Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 20.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant
                             )
@@ -204,7 +181,6 @@ fun BibleTab(viewModel: BibleViewModel) {
                     }
                 }
 
-                // PURE NKJV VERSES - NOTHING ELSE
                 items(state.verses, key = { it.verse }) { verse ->
                     val highlightColor = highlights[verse.verse]
                     Row(
@@ -230,32 +206,38 @@ fun BibleTab(viewModel: BibleViewModel) {
         }
     }
 
+    // NO ModalBottomSheet - plain Dialog = instant, no slide animation
     if (showHighlightNotes && selectedVerse != null) {
-        ModalBottomSheet(onDismissRequest = { showHighlightNotes = false }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
-                HighlightCard(
-                    selectedVerse = selectedVerse,
-                    panel = MaterialTheme.colorScheme.surfaceVariant,
-                    gold = MaterialTheme.colorScheme.primary,
-                    textColor = MaterialTheme.colorScheme.onSurface,
-                    onHighlightPicked = { color -> viewModel.saveHighlight(selectedVerse!!, color) },
-                    onRemoveHighlight = { viewModel.removeHighlight(selectedVerse!!) },
-                    onDismiss = { showHighlightNotes = false }
-                )
-                NotesCard(
-                    selectedBook = state.bookName,
-                    selectedChapter = state.chapter,
-                    selectedVerse = selectedVerse,
-                    noteText = noteText,
-                    panel = MaterialTheme.colorScheme.surfaceVariant,
-                    gold = MaterialTheme.colorScheme.primary,
-                    textColor = MaterialTheme.colorScheme.onSurface,
-                    onNoteTextChange = { noteText = it },
-                    onSaveNote = {
-                        viewModel.saveNote(selectedVerse!!, noteText)
-                        showHighlightNotes = false
-                    }
-                )
+        Dialog(onDismissRequest = { showHighlightNotes = false }) {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    HighlightCard(
+                        selectedVerse = selectedVerse,
+                        panel = MaterialTheme.colorScheme.surfaceVariant,
+                        gold = MaterialTheme.colorScheme.primary,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        onHighlightPicked = { color -> viewModel.saveHighlight(selectedVerse!!, color) },
+                        onRemoveHighlight = { viewModel.removeHighlight(selectedVerse!!) },
+                        onDismiss = { showHighlightNotes = false }
+                    )
+                    NotesCard(
+                        selectedBook = state.bookName,
+                        selectedChapter = state.chapter,
+                        selectedVerse = selectedVerse,
+                        noteText = noteText,
+                        panel = MaterialTheme.colorScheme.surfaceVariant,
+                        gold = MaterialTheme.colorScheme.primary,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        onNoteTextChange = { noteText = it },
+                        onSaveNote = {
+                            viewModel.saveNote(selectedVerse!!, noteText)
+                            showHighlightNotes = false
+                        }
+                    )
+                }
             }
         }
     }
