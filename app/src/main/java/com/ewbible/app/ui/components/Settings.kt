@@ -23,10 +23,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -218,8 +218,6 @@ fun SettingsScreen(
     val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false)
         ?: remember { mutableStateOf(false) }
 
-    // FIX: Local state only - don't reset on every DataStore emit
-    // Before: remember(savedFontSize) { ... } reset Slider on every emit = jumpy
     var fontSize by remember { mutableStateOf(savedFontSize) }
     var appTheme by remember { mutableStateOf(savedThemeString.toAppTheme()) }
     var keepScreenOn by remember { mutableStateOf(savedKeepScreenOn) }
@@ -230,7 +228,6 @@ fun SettingsScreen(
     var showTimePicker by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
 
-    // FIX: Debounced saves - 1 write after you stop dragging, not 100 writes
     LaunchedEffect(fontSize) {
         delay(400)
         if (preferences != null && fontSize != savedFontSize) {
@@ -266,7 +263,6 @@ fun SettingsScreen(
         syncStatus = syncStatus,
         isSyncing = isSyncing,
         fontSize = fontSize,
-        // FIX: Local only - save happens in LaunchedEffect above
         onFontSizeChange = { fontSize = it },
         appTheme = appTheme,
         onThemeChange = { appTheme = it },
@@ -348,6 +344,11 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun Hairline() {
+    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFFEDEFF2)))
+}
+
+@Composable
 fun SettingsTab(
     isSignedIn: Boolean,
     userName: String?,
@@ -370,120 +371,141 @@ fun SettingsTab(
 ) {
     val context = LocalContext.current
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+        modifier = modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                if (!isSignedIn) {
-                    Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onSignInClick, modifier = Modifier.fillMaxWidth()) {
-                        Text("Sign in with Google")
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(48.dp).clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = (userName?.firstOrNull() ?: "C").toString(),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            userName ?: "Comfort Chatuwa",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onSignOutClick) { Text("Sign out") }
-                    }
+        // Account - no Card, just clean row
+        if (!isSignedIn) {
+            Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black)
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = onSignInClick,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Sign in with Google", color = Color.White)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.size(48.dp).clip(CircleShape)
+                        .background(Color(0xFF1E3A8A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = (userName?.firstOrNull() ?: "C").toString(),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp
+                    )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = if (!isSignedIn) "Sign in to sync"
-                    else if (isSyncing) "Syncing..."
-                    else syncStatus,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (syncStatus == "Synced") Color(0xFF2E7D32)
-                    else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }
-                        .padding(vertical = 4.dp)
+                    userName ?: "Comfort Chatuwa",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = Color.Black,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onAskAiClick() },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("Ask anything about the Bible", fontSize = 13.sp)
-                        }
-                    }
+                TextButton(onClick = onSignOutClick) { Text("Sign out", color = Color(0xFF6B7280)) }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (!isSignedIn) "Sign in to sync"
+            else if (isSyncing) "Syncing..."
+            else syncStatus,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (syncStatus == "Synced") Color(0xFF2E7D32)
+            else Color(0xFF1E3A8A),
+            modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }
+                .padding(vertical = 4.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Ask AI - light soft blue, no heavy primaryContainer
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEEF2FB)).clickable { onAskAiClick() }.padding(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.Black)
+                    Text("Ask anything about the Bible", fontSize = 13.sp, color = Color(0xFF6B7280))
                 }
-                Divider(modifier = Modifier.padding(vertical = 16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Font size", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("${fontSize.toInt()}sp", fontSize = 12.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("A-", fontSize = 12.sp)
-                    Box(modifier = Modifier.weight(1f).height(24.dp), contentAlignment = Alignment.Center) {
-                        Slider(value = fontSize, onValueChange = onFontSizeChange, valueRange = 12f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
-                    }
-                    Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Divider(modifier = Modifier.padding(vertical = 16.dp))
-                Text("App theme", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    AppTheme.entries.forEach { theme ->
-                        val selected = theme == appTheme
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onThemeChange(theme) }) {
-                            Box(
-                                modifier = Modifier.size(40.dp).clip(CircleShape)
-                                    .background(theme.previewColor())
-                                    .border(width = if (selected) 2.dp else 1.dp, color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f), shape = CircleShape)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(theme.name, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                        }
-                    }
-                }
-                Divider(modifier = Modifier.padding(vertical = 16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Keep the screen on", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
-                }
-                Divider(modifier = Modifier.padding(vertical = 12.dp))
-                Row(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                }
-                Divider(modifier = Modifier.padding(vertical = 12.dp))
-                Row(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                }
-                Divider(modifier = Modifier.padding(vertical = 12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
-                        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
-                        context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
-                    }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Share", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("›", fontSize = 18.sp, color = Color.Gray)
+                Text("›", fontSize = 20.sp, color = Color(0xFF9CA3AF))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        Hairline()
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Font size", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
+            Text("${fontSize.toInt()}sp", fontSize = 12.sp, color = Color(0xFF6B7280))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("A-", fontSize = 12.sp, color = Color(0xFF6B7280))
+            Box(modifier = Modifier.weight(1f).height(24.dp), contentAlignment = Alignment.Center) {
+                Slider(value = fontSize, onValueChange = onFontSizeChange, valueRange = 12f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            }
+            Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Hairline()
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text("App theme", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            AppTheme.entries.forEach { theme ->
+                val selected = theme == appTheme
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onThemeChange(theme) }) {
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape)
+                            .background(theme.previewColor())
+                            .border(width = if (selected) 1.5.dp else 1.dp, color = if (selected) Color(0xFF1E3A8A) else Color(0xFFD1D5DB), shape = CircleShape)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(theme.name, fontSize = 12.sp, color = if (selected) Color.Black else Color(0xFF6B7280), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Hairline()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Text("Keep the screen on", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
+            Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
+        }
+
+        Hairline()
+        Row(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+        }
+        Hairline()
+        Row(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+        }
+        Hairline()
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable {
+                val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
+                val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
+                context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
+            }.padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Share", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+        }
+        Hairline()
     }
 }
 
@@ -495,8 +517,6 @@ fun DirectReminderPicker(
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
     val now = Calendar.getInstance()
-    // FIX: Dialog is a side-effect - must be in LaunchedEffect, not in composition
-    // Before: .show() in composition could show twice / on every recompose
     LaunchedEffect(Unit) {
         val dialog = android.app.TimePickerDialog(
             context,
@@ -520,34 +540,34 @@ fun ReadingPlanScreen(
     var selectedPlanId by remember { mutableStateOf<String?>(null) }
     val plans = remember { getAllPlans() }
     val plan = plans.firstOrNull { it.id == selectedPlanId }
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = { if (plan != null) selectedPlanId = null else onBack() }) { Text("Back") }
+    Column(modifier = Modifier.fillMaxSize().background(Color.White).padding(16.dp)) {
+        TextButton(onClick = { if (plan != null) selectedPlanId = null else onBack() }) { Text("Back", color = Color(0xFF1E3A8A)) }
         if (plan == null) {
-            Text("Reading Plans", style = MaterialTheme.typography.headlineSmall)
+            Text("Reading Plans", style = MaterialTheme.typography.headlineSmall, color = Color.Black)
             Spacer(modifier = Modifier.height(12.dp))
             plans.forEach { p ->
-                // FIX: Use done Flow set, not PlanProgress.isDone() disk hit per row
                 val completed = p.days.count { done.contains("${p.id}_${it.day}") }
-                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clickable { selectedPlanId = p.id }) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(p.title, style = MaterialTheme.typography.titleMedium)
-                        Text(p.subtitle)
-                        Text("$completed / ${p.totalDays} days done")
+                // LIGHT: No Card shadow, just soft bg
+                Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF9FAFB)).clickable { selectedPlanId = p.id }.padding(16.dp)) {
+                    Column {
+                        Text(p.title, style = MaterialTheme.typography.titleMedium, color = Color.Black)
+                        Text(p.subtitle, color = Color(0xFF6B7280))
+                        Text("$completed / ${p.totalDays} days done", color = Color(0xFF6B7280))
                     }
                 }
             }
         } else {
-            Text(plan.title, style = MaterialTheme.typography.headlineSmall)
-            Text(plan.subtitle)
+            Text(plan.title, style = MaterialTheme.typography.headlineSmall, color = Color.Black)
+            Text(plan.subtitle, color = Color(0xFF6B7280))
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn {
                 items(plan.days, key = { it.day }) { day ->
                     val isDone = done.contains("${plan.id}_${day.day}")
-                    Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF9FAFB)).padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) {
-                                Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium)
-                                Text(day.title)
+                                Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF6B7280))
+                                Text(day.title, color = Color.Black)
                             }
                             Checkbox(checked = isDone, onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) })
                         }
