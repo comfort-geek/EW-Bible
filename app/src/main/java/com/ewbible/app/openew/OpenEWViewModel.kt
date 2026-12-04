@@ -36,7 +36,6 @@ data class ParsedVerseRef(
         else "$bookName $chapter:$verseFrom-$verseTo"
 }
 
-// FIX: Compile once, not on every verse tap
 private val VERSE_REF_REGEX = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
 private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -48,6 +47,10 @@ class OpenEWViewModel(
     val state: StateFlow<OpenEWState> = _state
 
     private var loadJob: Job? = null
+
+    // CHANGED: Cache - tap = instant, no DB hit 2nd time
+    private val verseCache = mutableMapOf<String, String?>()
+    private val verseCacheLock = Any()
 
     init {
         loadChapter(1, 1)
@@ -69,18 +72,55 @@ class OpenEWViewModel(
         return BookCatalog.idOrNull(bookPart)
     }
 
+    // CHANGED: Sync cache check - UI can show instantly without suspend
+    fun getCachedVerseText(ref: String): String? {
+        synchronized(verseCacheLock) {
+            if (verseCache.containsKey(ref)) return verseCache[ref]
+        }
+        return null
+    }
+
+    fun hasCachedVerseText(ref: String): Boolean {
+        synchronized(verseCacheLock) { return verseCache.containsKey(ref) }
+    }
+
     suspend fun getVerseText(ref: String): String? {
+        // CHANGED: Return cache first, don't touch DB
+        synchronized(verseCacheLock) {
+            if (verseCache.containsKey(ref)) return verseCache[ref]
+        }
         return try {
             val parsed = parseVerseRef(ref) ?: return null
-            // FIX: DB read on IO, not Main
             val verses = withContext(Dispatchers.IO) {
                 dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
             }
-            if (verses.isEmpty()) return null
-            verses.joinToString(" ") { "${it.verse}. ${it.text}" }
+            val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
+            synchronized(verseCacheLock) { verseCache[ref] = text }
+            text
         } catch (e: Exception) {
             CrashReporter.recordNonFatal("Commentary-VersePopup", e)
             null
+        }
+    }
+
+    // CHANGED: Preload all verse links in this chapter in background
+    // Call this from Tab when html loads - taps then feel instant
+    fun preloadVerseRefs(refs: List<String>) {
+        if (refs.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (ref in refs.distinct()) {
+                synchronized(verseCacheLock) { if (verseCache.containsKey(ref)) continue }
+                try {
+                    val parsed = parseVerseRef(ref) ?: continue
+                    val verses = dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
+                    val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
+                    synchronized(verseCacheLock) {
+                        // Keep cache small - don't grow forever
+                        if (verseCache.size > 500) verseCache.clear()
+                        verseCache[ref] = text
+                    }
+                } catch (_: Exception) { }
+            }
         }
     }
 
@@ -112,8 +152,6 @@ class OpenEWViewModel(
             }
 
             try {
-                // FIX: ALL heavy work on IO - DB + GZIP decompress + HTML build
-                // Before: this ran on Main and froze swipe / scroll
                 val html: String? = withContext(Dispatchers.IO) {
                     val compressed = dao.getCommentaryCompressed(bookId, chapter)
                     if (compressed == null || compressed.isEmpty()) return@withContext null
@@ -139,7 +177,6 @@ class OpenEWViewModel(
                     )
                 }
 
-                // Preload next chapter in background - also on IO, don't block UI
                 try {
                     CommentaryHelper.preloadNext(
                         scope = viewModelScope,
