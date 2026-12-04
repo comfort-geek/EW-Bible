@@ -164,6 +164,10 @@ class AiRepository {
         }
     }
 
+    // FIXED: Matches ChatViewModel rule
+    // - bibleContext != "" = NKJV from DB, copy EXACTLY
+    // - bibleContext == "" + Bible question = No DB, AI provides translation from itself
+    // - bibleContext == "" + Other / Internet = No DB, ignore reading ref
     private fun buildMessage(
         question: String,
         currentRef: String,
@@ -171,11 +175,33 @@ class AiRepository {
         translation: String
     ): String {
         val sb = StringBuilder()
-        if (currentRef.isNotBlank()) {
-            sb.append("User is currently reading $currentRef. Use $translation when quoting Scripture.\n\n")
-        }
+        val trans = translation.ifBlank { "NKJV" }.uppercase()
+        val qLower = question.lowercase()
+
+        val isCompare = qLower.contains("compare") ||
+                qLower.contains("difference between") ||
+                qLower.contains("vs ") ||
+                qLower.contains("versus")
+
         if (bibleContext.isNotBlank()) {
+            // DB is in play - always NKJV
+            if (currentRef.isNotBlank()) {
+                sb.append("User is currently reading $currentRef (NKJV).\n\n")
+            }
+            sb.append("Attached Passage below is NKJV from the local Bible DB. If you quote it, copy it EXACTLY. Do not paraphrase or use another translation for that passage.\n")
+            if (isCompare) {
+                sb.append("User asked to compare translations. Use the Attached Passage for NKJV, and provide the other translation(s) from your own knowledge.\n\n")
+            }
             sb.append(bibleContext.trim()).append("\n\n")
+        } else {
+            // NO DB - AI provides translation from itself, or other topic / internet
+            if (currentRef.isNotBlank()) {
+                sb.append("User is currently reading $currentRef in $trans. No Bible DB passage was provided.\n")
+                sb.append("If the question is about the Bible, answer in $trans from your own knowledge. Do NOT claim it is from the DB.\n")
+                sb.append("If the question is NOT about the Bible, or is an internet / search / other-topic question, ignore the reading ref completely and answer normally from your own knowledge.\n\n")
+            } else {
+                sb.append("No Bible DB passage was provided. Answer from your own knowledge. If the question is not about the Bible, answer normally.\n\n")
+            }
         }
         sb.append("User: $question")
         return sb.toString()
