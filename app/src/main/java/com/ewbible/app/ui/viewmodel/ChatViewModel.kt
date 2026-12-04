@@ -31,7 +31,6 @@ data class ChatMessage(
     val isUser: Boolean,
     val provider: String = ""
 )
-
 data class ChatItem(val id: Int, val title: String, val ref: String)
 
 data class ChatState(
@@ -42,7 +41,11 @@ data class ChatState(
     val isLoading: Boolean = false,
     val streamingText: String = "",
     val currentBibleRef: String = "",
-    val currentTranslation: String = "NKJV"
+    val currentTranslation: String = "NKJV",
+    // v16 - REAL models, not Gemini/GPT/Claude fake list
+    // "" = Auto (Worker uses priority groq->gemini->openrouter)
+    val availableModels: List<String> = listOf("Auto", "Groq", "Gemini", "OpenRouter"),
+    val selectedModel: String = "Auto"
 )
 
 class ChatViewModel(
@@ -50,10 +53,8 @@ class ChatViewModel(
     private val aiRepository: AiRepository,
     private val syncManager: SyncManager? = null
 ) : ViewModel() {
-
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
-
     private var bibleRef: String = ""
     private var chatTranslation: String = "NKJV"
     private var suppressRefSave: Boolean = false
@@ -62,329 +63,188 @@ class ChatViewModel(
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
         if (cleanRef.isBlank() || cleanRef == bibleRef) return
-        bibleRef = cleanRef
-        pendingScreenRef = cleanRef
+        bibleRef = cleanRef; pendingScreenRef = cleanRef
         _state.update { it.copy(currentBibleRef = cleanRef) }
     }
-
     fun setChatTranslation(translation: String) {
         val clean = translation.ifBlank { "NKJV" }.uppercase()
         if (clean == chatTranslation) return
         chatTranslation = clean
         _state.update { it.copy(currentTranslation = clean) }
     }
-
     fun setScreenContext(ref: String, translation: String) {
         val cleanRef = ref.trim()
-        if (cleanRef.isNotBlank()) {
-            pendingScreenRef = cleanRef
-            bibleRef = cleanRef
-            _state.update { it.copy(currentBibleRef = cleanRef) }
-        }
+        if (cleanRef.isNotBlank()) { pendingScreenRef = cleanRef; bibleRef = cleanRef; _state.update { it.copy(currentBibleRef = cleanRef) } }
         if (translation.isNotBlank()) setChatTranslation(translation)
     }
 
-    private fun saveRefToCurrentChat(ref: String) {
-        val chatId = _state.value.currentChatId ?: return
-        if (suppressRefSave) return
-        viewModelScope.launch {
-            runCatching {
-                val existing = bibleDao.getChatById(chatId) ?: return@launch
-                if (existing.ref.isBlank() || existing.ref == "New Chat") {
-                    bibleDao.updateChat(existing.copy(ref = ref))
-                }
-            }
+    // v16 - Screen calls this at line 282, must exist
+    fun refreshModels(context: Context) {
+        // Worker v16 /models returns real list, but we already have static real list.
+        // Keep it as no-op that ensures state is not empty, so Screen never crashes.
+        if (_state.value.availableModels.isEmpty()) {
+            _state.update { it.copy(availableModels = listOf("Auto", "Groq", "Gemini", "OpenRouter"), selectedModel = "Auto") }
         }
+        viewModelScope.launch {
+            runCatching { aiRepository.refreshModels(context) }
+        }
+    }
+
+    // v16 - Screen calls setModel() at 425 + 513, must exist
+    fun setModel(model: String) = setSelectedModel(model)
+    fun setSelectedModel(model: String) {
+        if (model.isBlank()) return
+        _state.update { it.copy(selectedModel = model) }
+        aiRepository.setSelectedModel(model)
+    }
+
+    // Map UI label -> Worker id: Auto="" , Groq="groq", Gemini="gemini", OpenRouter="openrouter"
+    private fun toWorkerModel(label: String): String = when (label.trim().lowercase()) {
+        "auto", "" -> ""
+        "groq" -> "groq"
+        "gemini" -> "gemini"
+        "openrouter", "open-router" -> "openrouter"
+        else -> label.trim().lowercase()
     }
 
     fun loadChats() {
         viewModelScope.launch {
             val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
-            _state.update {
-                it.copy(
-                    chats = entities.map { ChatItem(it.id, it.title, it.ref) },
-                    chatsLoaded = true
-                )
-            }
+            _state.update { it.copy(chats = entities.map { ChatItem(it.id, it.title, it.ref) }, chatsLoaded = true) }
         }
     }
-
     fun startNewChat(ref: String, translation: String = chatTranslation) {
         val currentId = _state.value.currentChatId
         val currentMsgs = _state.value.messages
         if (currentId != null && currentMsgs.isEmpty()) {
             val cleanRef = ref.trim().ifBlank { pendingScreenRef }
             val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
-            bibleRef = cleanRef
-            chatTranslation = cleanTrans
-            suppressRefSave = true
+            bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
             _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans, messages = emptyList(), streamingText = "", isLoading = false) }
             suppressRefSave = false
-            viewModelScope.launch {
-                runCatching {
-                    val existing = bibleDao.getChatById(currentId) ?: return@launch
-                    bibleDao.updateChat(existing.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat"))
-                }
-                loadChats()
-            }
+            viewModelScope.launch { runCatching { val e = bibleDao.getChatById(currentId) ?: return@launch; bibleDao.updateChat(e.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat")) }; loadChats() }
             return
         }
         val cleanRef = ref.trim().ifBlank { pendingScreenRef }
         val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
-        bibleRef = cleanRef
-        chatTranslation = cleanTrans
-        suppressRefSave = true
-        _state.update {
-            it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans)
-        }
+        bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
+        _state.update { it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans) }
         suppressRefSave = false
     }
-
     fun openChat(chatId: Int) {
         viewModelScope.launch {
             suppressRefSave = true
             try {
                 val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
-                val liveRef = when {
-                    pendingScreenRef.isNotBlank() -> pendingScreenRef
-                    bibleRef.isNotBlank() -> bibleRef
-                    else -> entity.ref
-                }
+                val liveRef = when { pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> entity.ref }
                 bibleRef = liveRef
-                _state.update {
-                    it.copy(
-                        currentChatId = chatId,
-                        messages = msgsMap(chatId),
-                        currentBibleRef = liveRef,
-                        currentTranslation = chatTranslation,
-                        isLoading = false, streamingText = ""
-                    )
-                }
-            } finally {
-                suppressRefSave = false
-            }
+                _state.update { it.copy(currentChatId = chatId, messages = msgsMap(chatId), currentBibleRef = liveRef, currentTranslation = chatTranslation, isLoading = false, streamingText = "") }
+            } finally { suppressRefSave = false }
         }
     }
-
     private suspend fun msgsMap(chatId: Int): List<ChatMessage> {
         val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
         return msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") }
     }
-
     fun deleteChat(chatId: Int) {
         viewModelScope.launch {
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
-            if (_state.value.currentChatId == chatId) {
-                _state.update { it.copy(currentChatId = null, messages = emptyList(), currentBibleRef = pendingScreenRef) }
-            }
+            if (_state.value.currentChatId == chatId) _state.update { it.copy(currentChatId = null, messages = emptyList(), currentBibleRef = pendingScreenRef) }
             loadChats()
         }
     }
 
-    // FIX: Follow-up only - same chatId + full history, NOT new chat
-    // Signature back to original: no model param
-    fun send(question: String, ref: String, image: Bitmap?, translation: String) {
-        val q = question.trim()
-        if (q.isBlank()) return
-        if (_state.value.isLoading) return
-
-        val useRef = when {
-            ref.isNotBlank() -> ref.trim()
-            pendingScreenRef.isNotBlank() -> pendingScreenRef
-            bibleRef.isNotBlank() -> bibleRef
-            else -> _state.value.currentBibleRef
-        }.trim()
+    // v16 - Screen at 514 calls send(..., model = ...) - must accept 5th param
+    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String? = null) {
+        val q = question.trim(); if (q.isBlank()) return; if (_state.value.isLoading) return
+        val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        bibleRef = useRef
-        pendingScreenRef = useRef
-        chatTranslation = useTranslation
-        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
-
+        val useModelLabel = model?.takeIf { it.isNotBlank() } ?: _state.value.selectedModel.ifBlank { "Auto" }
+        val workerModel = toWorkerModel(useModelLabel)
+        bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
+        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation, selectedModel = useModelLabel) }
         viewModelScope.launch {
             var chatId = _state.value.currentChatId
             if (chatId == null) {
-                chatId = runCatching {
-                    bibleDao.insertChat(
-                        ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())
-                    ).toInt()
-                }.getOrDefault(System.currentTimeMillis().toInt())
-                _state.update {
-                    it.copy(currentChatId = chatId, messages = emptyList(), currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "")
-                }
+                chatId = runCatching { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())).toInt() }.getOrDefault(System.currentTimeMillis().toInt())
+                _state.update { it.copy(currentChatId = chatId, messages = emptyList(), currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
                 loadChats()
             }
             val finalChatId = chatId ?: return@launch
-
             val userMsg = ChatMessage(text = q, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
-
-            runCatching {
-                bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis()))
-            }
-
-            // FIX: Follow-up history - was takeLast(6), now takeLast(12)
-            // dropLast(1) avoids sending the just-sent question twice
+            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis())) }
+            // v16 follow-up: 12, was 6
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
-
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val activeRef = questionRef ?: useRef.ifBlank { "" }
-            val bibleContext = runCatching {
-                buildFullDbContext(
-                    question = q,
-                    screenRef = useRef,
-                    questionRef = questionRef,
-                    translation = useTranslation
-                )
-            }.getOrDefault("")
-
+            val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                aiRepository.askStreaming(
-                    question = q,
-                    currentRef = activeRef,
-                    history = history,
-                    image = image,
-                    bibleContext = bibleContext,
-                    translation = useTranslation
-                ).collect { chunk ->
-                    if (chunk.isNotEmpty()) {
-                        aiBuilder.append(chunk)
-                        _state.update { it.copy(streamingText = aiBuilder.toString()) }
-                    }
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel).collect { chunk ->
+                    if (chunk.isNotEmpty()) { aiBuilder.append(chunk); _state.update { it.copy(streamingText = aiBuilder.toString()) } }
                 }
-            } catch (e: Exception) {
-                if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.")
-            }
+            } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = aiBuilder.toString()
-
-            val aiMsg = ChatMessage(
-                text = aiText,
-                isUser = false,
-                provider = aiRepository.lastProvider
-            )
+            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = aiRepository.lastProvider.ifBlank { useModelLabel })
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
-            runCatching {
-                bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis()))
-            }
-            runCatching {
-                val existing = bibleDao.getChatById(finalChatId) ?: return@runCatching
-                if (existing.title == "New Chat" || existing.title.isBlank()) {
-                    bibleDao.updateChat(existing.copy(title = q.take(50)))
-                }
-            }
+            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
+            runCatching { val e = bibleDao.getChatById(finalChatId) ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) bibleDao.updateChat(e.copy(title = q.take(50))) }
             loadChats()
         }
     }
-
-    private suspend fun buildFullDbContext(
-        question: String,
-        screenRef: String,
-        questionRef: String?,
-        translation: String
-    ): String {
+    private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String): String {
         return runCatching {
             val sb = StringBuilder()
-            if (screenRef.isNotBlank()) {
-                val screenBlock = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation, includeCommentary = false) }.getOrDefault("")
-                if (screenBlock.isNotBlank()) sb.append(screenBlock).append("\n\n")
-            }
-            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) {
-                val mentionedBlock = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation, includeCommentary = false) }.getOrDefault("")
-                if (mentionedBlock.isNotBlank()) sb.append(mentionedBlock).append("\n\n")
-            }
+            if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             sb.toString().trim()
         }.getOrDefault("")
     }
-
-    private suspend fun buildOnePassage(
-        ref: String,
-        label: String,
-        requestedTranslation: String,
-        includeCommentary: Boolean = false
-    ): String {
+    private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200)
-                .joinToString("\n") { "${it.verse}: ${it.text}" }
-                .take(9000)
-            if (versesRaw.isBlank()) {
-                return@runCatching "Current passage: $ref ($requestedTranslation)"
-            }
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(9000)
+            if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
-            val summaryText = if (firstVerse?.summary != null) {
-                "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}"
-            } else ""
+            val summaryText = if (firstVerse?.summary != null) "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}" else ""
             val summaryCapped = summaryText.take(1500)
             var commentaryPlain = ""
-            if (includeCommentary) {
-                commentaryPlain = runCatching {
-                    val compressed = bibleDao.getCommentaryCompressed(bookId, chapter) ?: return@runCatching ""
-                    val html = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
-                    stripHtml(html).take(1500)
-                }.getOrDefault("")
-            }
-            """
-            $label: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
-            Verses (from local BIBLE DB - FULL CHAPTER):
-            $versesRaw
-            Summary (from local BIBLE DB):
-            $summaryCapped
-            ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$commentaryPlain" else ""}
-            """.trimIndent()
+            if (includeCommentary) { commentaryPlain = runCatching { val c = bibleDao.getCommentaryCompressed(bookId, chapter) ?: return@runCatching ""; stripHtml(CommentaryHelper.getHtmlCommentary(bookId, chapter, c)).take(1500) }.getOrDefault("") }
+            """$label: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
+Verses (from local BIBLE DB - FULL CHAPTER):
+$versesRaw
+Summary (from local BIBLE DB):
+$summaryCapped
+${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$commentaryPlain" else ""}""".trimIndent()
         }.getOrDefault("Current passage: $ref ($requestedTranslation)")
     }
-
     private fun stripHtml(html: String): String {
         if (html.isBlank()) return ""
-        return html
-            .replace(BR_REGEX, "\n")
-            .replace(BLOCK_END_REGEX, "\n")
-            .replace(TAG_REGEX, " ")
-            .replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"")
-            .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
-            .replace(WS_REGEX, " ").trim()
+        return html.replace(BR_REGEX, "\n").replace(BLOCK_END_REGEX, "\n").replace(TAG_REGEX, " ").replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace(WS_REGEX, " ").trim()
     }
-
     private data class ParsedRef(val bookId: Int, val bookName: String, val chapter: Int, val verseFrom: Int?, val verseTo: Int?)
-
     private fun extractVerseRef(text: String): String? {
         val matches = VERSE_REF_REGEX.findAll(text)
         for (m in matches) {
-            val prefix = m.groups[1]?.value?.trim()
-            val nameRaw = m.groups[2]?.value ?: continue
+            val prefix = m.groups[1]?.value?.trim(); val nameRaw = m.groups[2]?.value ?: continue
             if (nameRaw.lowercase() in BAD_BOOK_NAMES) continue
-            val chapter = m.groups[3]?.value ?: continue
-            val verse = m.groups[4]?.value
-            val verseTo = m.groups[5]?.value
+            val chapter = m.groups[3]?.value ?: continue; val verse = m.groups[4]?.value; val verseTo = m.groups[5]?.value
             val bookPart = if (!prefix.isNullOrBlank()) "$prefix $nameRaw" else nameRaw
-            val isReal = runCatching { BookCatalog.id(bookPart); true }.getOrDefault(false)
-            if (!isReal) continue
-            return if (verse != null) {
-                if (verseTo != null && verseTo != verse) "$bookPart $chapter:$verse-$verseTo"
-                else "$bookPart $chapter:$verse"
-            } else {
-                "$bookPart $chapter"
-            }
+            if (!runCatching { BookCatalog.id(bookPart); true }.getOrDefault(false)) continue
+            return if (verse != null) { if (verseTo != null && verseTo != verse) "$bookPart $chapter:$verse-$verseTo" else "$bookPart $chapter:$verse" } else "$bookPart $chapter"
         }
         return null
     }
-
     private fun parseRef(ref: String): ParsedRef? {
-        val cleaned = ref.trim()
-            .replace(Regex("(?i)\\bchapter\\b"), " ")
-            .replace(Regex("(?i)\\bverse\\b"), " ")
-            .replace(WS_REGEX, " ")
-            .trim()
+        val cleaned = ref.trim().replace(Regex("(?i)\\bchapter\\b"), " ").replace(Regex("(?i)\\bverse\\b"), " ").replace(WS_REGEX, " ").trim()
         if (cleaned.isBlank()) return null
         val m = PARSE_REF_REGEX.find(cleaned) ?: return null
-        val prefix = m.groups[1]?.value
-        val nameRaw = (if (prefix != null) "$prefix ${m.groups[2]?.value}" else m.groups[2]?.value) ?: return null
+        val prefix = m.groups[1]?.value; val nameRaw = (if (prefix != null) "$prefix ${m.groups[2]?.value}" else m.groups[2]?.value) ?: return null
         if (nameRaw.lowercase() in BAD_BOOK_NAMES) return null
-        val chapter = m.groups[3]?.value?.toIntOrNull() ?: return null
-        val verseFrom = m.groups[4]?.value?.toIntOrNull()
-        val verseTo = m.groups[5]?.value?.toIntOrNull()
+        val chapter = m.groups[3]?.value?.toIntOrNull() ?: return null; val verseFrom = m.groups[4]?.value?.toIntOrNull(); val verseTo = m.groups[5]?.value?.toIntOrNull()
         val bookId = runCatching { BookCatalog.id(nameRaw) }.getOrNull() ?: return null
         return ParsedRef(bookId, BookCatalog.name(bookId), chapter, verseFrom, verseTo)
     }
