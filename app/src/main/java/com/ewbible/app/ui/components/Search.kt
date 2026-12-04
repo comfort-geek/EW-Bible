@@ -95,9 +95,9 @@ fun SearchTab(
     }
 
     Column(modifier = modifier.fillMaxSize().background(Color.White).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        // LIGHT: No Card shadow, just soft bg + hairline
+        // FIXED: Solid, not transparent
         Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF9FAFB)).border(0.5.dp, Color(0xFFEDEFF2), RoundedCornerShape(14.dp))
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF3F4F6)).border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(14.dp))
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
@@ -106,7 +106,7 @@ fun SearchTab(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = null,
-                    tint = Color(0xFF9CA3AF),
+                    tint = Color(0xFF6B7280),
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -114,7 +114,7 @@ fun SearchTab(
                     if (query.isEmpty()) {
                         Text(
                             "Search the Bible...",
-                            color = Color(0xFF9CA3AF),
+                            color = Color(0xFF6B7280),
                             fontSize = 15.sp
                         )
                     }
@@ -134,6 +134,7 @@ fun SearchTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        // FILTER - KEPT
         val filters = SearchFilter.entries
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             filters.chunked(3).forEach { rowFilters ->
@@ -203,15 +204,8 @@ fun SearchTab(
                     Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFFEDEFF2)))
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                "Try searching for a word, like \"love\" or \"faith\"",
-                fontSize = 14.sp,
-                color = Color(0xFF9CA3AF),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
-            )
         }
+        // When query is empty: NOTHING in the middle now.
+        // Removed: "Try searching for a word, like love or faith"
     }
 }
