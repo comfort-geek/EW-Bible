@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
+import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
@@ -48,6 +49,7 @@ fun HomeScreen(
     chatViewModel: ChatViewModel,
     onAskAiClick: () -> Unit = {},
     preferences: AppPreferences? = null,
+    dao: BibleDao? = null,
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
@@ -168,11 +170,13 @@ fun HomeScreen(
                     onOpenChapter = { bookId, chapter ->
                         homeViewModel.openChapter(bookId, chapter)
                     },
+                    // FIXED: Only local showAiChat. Do NOT call parent onAskAiClick()
+                    // or AI will open twice.
                     onAskAiClick = {
-                        onAskAiClick()
                         showAiChat = true
                     },
-                    preferences = preferences
+                    preferences = preferences,
+                    dao = dao
                 )
             }
         }
