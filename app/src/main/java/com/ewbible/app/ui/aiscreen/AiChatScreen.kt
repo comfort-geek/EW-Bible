@@ -21,10 +21,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -56,8 +60,6 @@ private val LINK_TEXT_REGEX = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+
 private val BOLD_CLEAN_REGEX = Regex("\\*\\*(.+?)\\*\\*")
 private val UNDER_CLEAN_REGEX = Regex("__(.+?)__")
 
-// Render only. No hiding sources, no stripping links, no forcing bold.
-// Worker decides what to show.
 private fun cleanMarkdownForDisplay(text: String): String {
     var t = text
     t = t.replace(HEADING_MD_REGEX, "**$1**")
@@ -225,6 +227,16 @@ fun AiChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    // FIX: Keyboard focus - makes input sensitive / auto-open
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        delay(300)
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
@@ -446,7 +458,8 @@ fun AiChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text(if (state.isLoading) "Type next question..." else "Ask anything...", maxLines = 1, fontSize = 14.sp) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
+                        .focusRequester(focusRequester),
                     maxLines = 3,
                     singleLine = false,
                     enabled = true,
@@ -467,6 +480,9 @@ fun AiChatScreen(
                         input = ""
                         selectedImage = null
                         userAtBottom = true
+                        // FIX: Keep keyboard open for next message
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
                     },
                     enabled = input.isNotBlank(),
                     modifier = Modifier.size(36.dp)
