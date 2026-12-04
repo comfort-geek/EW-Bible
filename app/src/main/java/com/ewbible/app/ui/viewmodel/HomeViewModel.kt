@@ -20,7 +20,6 @@ enum class HomeTab { BIBLE, OPEN_EW, SEARCH, SETTINGS }
 
 data class HomeState(
     val selectedTab: HomeTab = HomeTab.BIBLE,
-    // REMOVED: allVerses - was 31k verses copied on every selectTab()
     val isOnline: Boolean = false,
     val currentBookId: Int = 1,
     val currentBook: String = "Genesis",
@@ -34,22 +33,28 @@ data class HomeState(
 class HomeViewModel(
     private val dao: BibleDao,
     private val aiRepository: AiRepository,
-    private val syncManager: SyncManager?
+    private val syncManager: SyncManager?,
+    // FIX: Use the SAME ViewModels that HomeScreen displays
+    // Don't create new ones here - that was causing stale flash
+    private val bibleViewModel: BibleViewModel,
+    private val openEWViewModel: OpenEWViewModel
 ) : ViewModel() {
 
-    val bibleViewModel: BibleViewModel = BibleViewModel(dao = dao)
-    val openEWViewModel: OpenEWViewModel = OpenEWViewModel(dao = dao)
+    // REMOVED: val bibleViewModel = BibleViewModel(dao)
+    // REMOVED: val openEWViewModel = OpenEWViewModel(dao)
 
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
-    // FIX: Search data in its own flow - NOT in HomeState
-    // Only SearchTab collects this, Bible/OpenEW/Settings never see it
     private val _allVerses = MutableStateFlow<List<BibleEntity>>(emptyList())
     val allVerses: StateFlow<List<BibleEntity>> = _allVerses.asStateFlow()
     private var versesLoaded = false
 
-    // Call this ONLY when user opens Search tab
+    init {
+        // FIX: Always start on Bible, never restore last tab
+        _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
+    }
+
     fun ensureVersesLoaded() {
         if (versesLoaded) return
         versesLoaded = true
@@ -59,12 +64,10 @@ class HomeViewModel(
         }
     }
 
-    // FIX: SearchTab needs suspend (String) -> List<BibleEntity>
     suspend fun searchVerses(query: String): List<BibleEntity> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.length < 2) return@withContext emptyList()
         try {
-            // Reuse cache if already loaded, else load once
             val verses = if (versesLoaded) {
                 _allVerses.value
             } else {
@@ -82,8 +85,8 @@ class HomeViewModel(
     fun selectTab(tab: HomeTab) {
         if (_state.value.selectedTab == tab) return
         _state.value = _state.value.copy(selectedTab = tab)
-        // Lazy-load search data only when needed
         if (tab == HomeTab.SEARCH) ensureVersesLoaded()
+        // FIX: Do NOT save tab anywhere - always reopen on Bible
     }
 
     fun setOnline(online: Boolean) {
@@ -139,7 +142,7 @@ class HomeViewModel(
             currentBookId = parsed.bookId,
             currentBook = BookCatalog.name(parsed.bookId),
             currentChapter = parsed.chapter,
-            currentVerse = parsed.verseFrom ?: 1
+            currentVerse = parsed.verseFrom // FIX: was parsed.verseFrom ?: 1, verseFrom is non-null Int
         )
     }
 }
