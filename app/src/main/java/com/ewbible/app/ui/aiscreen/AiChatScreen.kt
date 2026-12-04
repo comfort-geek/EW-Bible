@@ -1,4 +1,3 @@
-kotlin
 package com.ewbible.app.ui.aiscreen
 
 import android.graphics.Bitmap
