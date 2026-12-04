@@ -41,6 +41,7 @@ import com.ewbible.app.ui.aiscreen.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeTab
 import com.ewbible.app.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -53,7 +54,14 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
+
+    // FIX: plain remember, NOT rememberSaveable
+    // AI screen is NEVER restored after app close
     var showAiChat by remember { mutableStateOf(false) }
+
+    // FIX: Gate first frame - show white blank until pager is ready
+    // This kills the flash of Settings / last tab
+    var isReady by remember { mutableStateOf(false) }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
@@ -66,12 +74,23 @@ fun HomeScreen(
     }
 
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
+
+    // FIX: ALWAYS start on Bible (page 0), ignore restored selectedTab
     val pagerState = rememberPagerState(
-        initialPage = tabs.indexOf(state.selectedTab).coerceIn(0, 3),
+        initialPage = 0,
         pageCount = { tabs.size }
     )
 
+    // FIX: On first launch, force ViewModel back to BIBLE, then show UI
+    LaunchedEffect(Unit) {
+        homeViewModel.selectTab(HomeTab.BIBLE)
+        // Wait 1 frame for pager to settle on Bible, then show
+        delay(50)
+        isReady = true
+    }
+
     LaunchedEffect(state.selectedTab) {
+        if (!isReady) return@LaunchedEffect
         val target = tabs.indexOf(state.selectedTab)
         if (target >= 0 && pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
@@ -86,6 +105,12 @@ fun HomeScreen(
         if (showAiChat && currentRef.isNotBlank()) {
             chatViewModel.setScreenContext(currentRef, "NKJV")
         }
+    }
+
+    // FIX: Show blank white while settling - no flash of Settings
+    if (!isReady) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.White))
+        return
     }
 
     if (showAiChat) {
@@ -103,9 +128,9 @@ fun HomeScreen(
 
     Scaffold(
         modifier = modifier,
-        containerColor = Color.White, // CHANGED: keep whole screen light
+        containerColor = Color.White,
         bottomBar = {
-            // CHANGED: White + shadow + top border = light & visible
+            // White + shadow + top border = light & visible
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,11 +197,10 @@ private fun RowScope.BottomTab(
     val shape = RoundedCornerShape(10.dp)
     val faintDarkBlue = Color(0xFFE2E9F7)
     val darkBlue = Color(0xFF1E3A8A)
-    val faintBorder = Color(0xFFD9E2F3)
     val selectedBg = faintDarkBlue
     val selectedText = darkBlue
-    val unselectedText = Color(0xFF4B5563) // CHANGED: Black -> soft dark grey, visible on white
-    val unselectedBorder = Color.Transparent // CHANGED: no border on unselected, cleaner on white
+    val unselectedText = Color(0xFF4B5563)
+    val unselectedBorder = Color.Transparent
 
     Box(
         modifier = Modifier
