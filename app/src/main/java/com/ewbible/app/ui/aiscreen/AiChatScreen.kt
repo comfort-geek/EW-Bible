@@ -54,7 +54,6 @@ private val White = Color.White
 fun AiChatScreen(
     viewModel: ChatViewModel,
     onBack: () -> Unit,
-    // NEW: current screen passed in. Defaults keep old calls compiling.
     currentRef: String = "",
     translation: String = "NKJV"
 ) {
@@ -64,12 +63,10 @@ fun AiChatScreen(
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    // --- Current screen -> ChatViewModel ---
-    // Only when currentRef changes, and only if different from what VM already has.
-    // This stops recomposition loop + jump.
+    // Current screen -> ChatViewModel (once per change, no loop, no jump)
     LaunchedEffect(currentRef, translation) {
         val cleanRef = currentRef.trim()
-        if (cleanRef.isNotBlank() && cleanRef != state.currentBibleRef) {
+        if (cleanRef.isNotBlank()) {
             viewModel.setScreenContext(cleanRef, translation)
         }
     }
@@ -89,7 +86,6 @@ fun AiChatScreen(
         } else if (isNearBottom) {
             listState.animateScrollToItem(totalItems - 1)
         }
-        // else: user scrolled up -> stay put, no jump
     }
 
     Scaffold(
