@@ -71,7 +71,6 @@ fun BibleTab(
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Dim background - makes drawer look like drawer, not half-screen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -81,10 +80,10 @@ fun BibleTab(
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(280.dp)
+                        .width(160.dp)
                         .fillMaxHeight(1f)
                         .align(Alignment.TopStart)
-                        .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .background(Color.White, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -94,19 +93,19 @@ fun BibleTab(
                                 onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
                             )
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     val allBooks = BookCatalog.books
                     val otBooks = allBooks.take(39)
                     val ntBooks = allBooks.drop(39)
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        item { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 8.dp)) }
+                        item { Text("Old Testament", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 6.dp)) }
                         items(otBooks) { book ->
                             BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
                                 showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
                             })
                         }
-                        item { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 8.dp)) }
+                        item { Text("New Testament", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkBlue, modifier = Modifier.padding(vertical = 6.dp)) }
                         items(ntBooks) { book ->
                             BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
                                 showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
@@ -340,12 +339,12 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = book.name,
-                fontSize = 14.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -354,17 +353,17 @@ private fun BookRow(
             Icon(
                 if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(14.dp)
             )
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    fontSize = 14.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
                 )
             }
         }
