@@ -51,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
-private val FaintDarkBlue = Color(0xFFE2E9F7)
 
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
@@ -154,7 +153,9 @@ fun OpenEWTab(
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
-            containerColor = FaintDarkBlue,
+            containerColor = Color.White,
+            contentColor = Color.Black,
+            scrimColor = Color.Transparent,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
             Column(
@@ -201,7 +202,7 @@ fun OpenEWTab(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.Transparent)
                         .clickable { showPicker = false }
                 )
                 var pickerDrag by remember { mutableStateOf(0f) }
@@ -210,7 +211,7 @@ fun OpenEWTab(
                         .width(160.dp)
                         .fillMaxHeight(1f)
                         .align(Alignment.TopStart)
-                        .background(Color.White, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                        .background(Color.White)
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
