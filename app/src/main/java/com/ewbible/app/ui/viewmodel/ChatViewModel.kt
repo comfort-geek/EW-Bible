@@ -21,8 +21,10 @@ private val BR_REGEX = Regex("(?i)<br[^>]*>")
 private val BLOCK_END_REGEX = Regex("(?i)</(p|div|h[1-6]|li)>")
 private val TAG_REGEX = Regex("<[^>]+>")
 private val WS_REGEX = Regex("\\s+")
-private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?""")
-private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
+// FIX: Never treat chapter/verse/book as a book name. Allow "Genesis chapter 1" form.
+private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?""")
+private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
+private val BAD_BOOK_NAMES = setOf("chapter", "verse", "verses", "book", "the", "about", "what", "explain")
 
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
@@ -230,17 +232,19 @@ class ChatViewModel(
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
 
-            // FULL DB ACCESS, NO DECISIONS:
+            // FULL BIBLE DB ACCESS, NO DECISIONS:
             // Send BOTH screen passage AND mentioned passage.
             // Worker decides which is relevant.
-            val questionRef = extractVerseRef(q)
+            val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val activeRef = questionRef ?: useRef.ifBlank { "" }
-            val bibleContext = buildFullDbContext(
-                question = q,
-                screenRef = useRef,
-                questionRef = questionRef,
-                translation = useTranslation
-            )
+            val bibleContext = runCatching {
+                buildFullDbContext(
+                    question = q,
+                    screenRef = useRef,
+                    questionRef = questionRef,
+                    translation = useTranslation
+                )
+            }.getOrDefault("")
 
             val aiBuilder = StringBuilder()
             try {
@@ -281,70 +285,79 @@ class ChatViewModel(
         }
     }
 
-    // ---------- FULL DB ACCESS - NO DECISIONS, JUST FACTS ----------
-    // Returns BOTH passages so Worker has full DB to decide from.
+    // ---------- PRIMARY = BIBLE DB, NOT COMMENTARY ----------
+    // Chat context comes from BIBLE DB only.
+    // Commentary is NOT loaded for chat - it lives only in Commentary tab.
+    // Returns BOTH passages so Worker has full BIBLE DB to decide from.
     private suspend fun buildFullDbContext(
         question: String,
         screenRef: String,
         questionRef: String?,
         translation: String
     ): String {
-        val sb = StringBuilder()
+        return runCatching {
+            val sb = StringBuilder()
 
-        // 1. Screen passage - FULL DB (verses + summary + commentary)
-        if (screenRef.isNotBlank()) {
-            val screenBlock = buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation)
-            if (screenBlock.isNotBlank()) sb.append(screenBlock).append("\n\n")
-        }
+            // 1. Screen passage - BIBLE DB ONLY
+            if (screenRef.isNotBlank()) {
+                val screenBlock = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation, includeCommentary = false) }.getOrDefault("")
+                if (screenBlock.isNotBlank()) sb.append(screenBlock).append("\n\n")
+            }
 
-        // 2. Mentioned passage - FULL DB, even if different from screen
-        // e.g. screen = Genesis 1, question = "explain John 3:16" -> send both
-        if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) {
-            val mentionedBlock = buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation)
-            if (mentionedBlock.isNotBlank()) sb.append(mentionedBlock).append("\n\n")
-        }
+            // 2. Mentioned passage - BIBLE DB ONLY, even if different from screen
+            // e.g. screen = Genesis 1, question = "explain John 3:16" -> send both
+            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) {
+                val mentionedBlock = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation, includeCommentary = false) }.getOrDefault("")
+                if (mentionedBlock.isNotBlank()) sb.append(mentionedBlock).append("\n\n")
+            }
 
-        return sb.toString().trim()
+            sb.toString().trim()
+        }.getOrDefault("")
     }
 
     private suspend fun buildOnePassage(
         ref: String,
         label: String,
-        requestedTranslation: String
+        requestedTranslation: String,
+        includeCommentary: Boolean = false // PRIMARY = BIBLE, commentary OFF by default for chat
     ): String {
-        val parsed = parseRef(ref) ?: return "Current passage: $ref ($requestedTranslation)"
+        // FIX: parseRef can throw - never let DB context crash chat
+        val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val versesRaw = if (verseFrom != null) {
-                // If user asked for a single verse, also give FULL chapter so Worker has full context
-                // Worker decides if it needs verse only or whole chapter.
-                val chapterVerses = bibleDao.getVerseRange(bookId, chapter, 1, 200)
-                    .joinToString("\n") { "${it.verse}: ${it.text}" }
-                // Mark the requested verse(s) clearly, but keep full chapter in DB dump
-                chapterVerses
-            } else {
-                bibleDao.getVerseRange(bookId, chapter, 1, 200)
-                    .joinToString("\n") { "${it.verse}: ${it.text}" }
-            }.take(9000)
+            // 1. PRIMARY: BIBLE DB - always load this first, always return this even if rest fails
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200)
+                .joinToString("\n") { "${it.verse}: ${it.text}" }
+                .take(9000)
+
+            if (versesRaw.isBlank()) {
+                return@runCatching "Current passage: $ref ($requestedTranslation)"
+            }
+
+            // 2. SECONDARY: Summary from BIBLE DB (same row, cheap) - NOT commentary
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) {
                 "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}"
             } else ""
             val summaryCapped = summaryText.take(1500)
-            val compressed = runCatching { bibleDao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
-            val commentaryHtml = if (compressed != null) {
-                CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
-            } else ""
-            val commentaryPlain = stripHtml(commentaryHtml).take(6500)
-            // Neutral context only - no instructions. Worker decides how to use it.
+
+            // 3. TERTIARY: Commentary - ONLY if explicitly asked, capped small, never blocks Bible
+            var commentaryPlain = ""
+            if (includeCommentary) {
+                commentaryPlain = runCatching {
+                    val compressed = bibleDao.getCommentaryCompressed(bookId, chapter) ?: return@runCatching ""
+                    val html = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
+                    stripHtml(html).take(1500) // was 6500 -> now 1500, Bible stays primary
+                }.getOrDefault("")
+            }
+
             """
             $label: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
-            Verses (from local DB - FULL CHAPTER):
+            Verses (from local BIBLE DB - FULL CHAPTER):
             $versesRaw
-            Summary (from local DB):
+            Summary (from local BIBLE DB):
             $summaryCapped
-            Commentary (from local DB):
-            $commentaryPlain
+            ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$commentaryPlain" else ""}
             """.trimIndent()
         }.getOrDefault("Current passage: $ref ($requestedTranslation)")
     }
@@ -363,17 +376,46 @@ class ChatViewModel(
     private data class ParsedRef(val bookId: Int, val bookName: String, val chapter: Int, val verseFrom: Int?, val verseTo: Int?)
 
     private fun extractVerseRef(text: String): String? {
-        return VERSE_REF_REGEX.find(text)?.value
+        // Find all matches, skip "chapter 1" / "verse 2" junk, keep first real book
+        val matches = VERSE_REF_REGEX.findAll(text)
+        for (m in matches) {
+            val prefix = m.groups[1]?.value?.trim()
+            val nameRaw = m.groups[2]?.value ?: continue
+            if (nameRaw.lowercase() in BAD_BOOK_NAMES) continue
+            val chapter = m.groups[3]?.value ?: continue
+            val verse = m.groups[4]?.value
+            val verseTo = m.groups[5]?.value
+            val bookPart = if (!prefix.isNullOrBlank()) "$prefix $nameRaw" else nameRaw
+            // Validate it's a real book - if not, skip it, don't crash
+            val isReal = runCatching { BookCatalog.id(bookPart); true }.getOrDefault(false)
+            if (!isReal) continue
+            return if (verse != null) {
+                if (verseTo != null && verseTo != verse) "$bookPart $chapter:$verse-$verseTo"
+                else "$bookPart $chapter:$verse"
+            } else {
+                "$bookPart $chapter"
+            }
+        }
+        return null
     }
 
     private fun parseRef(ref: String): ParsedRef? {
-        val m = PARSE_REF_REGEX.find(ref.trim()) ?: return null
+        // Normalize "Genesis chapter 1" -> "Genesis 1", "Genesis 1:1" stays
+        val cleaned = ref.trim()
+            .replace(Regex("(?i)\\bchapter\\b"), " ")
+            .replace(Regex("(?i)\\bverse\\b"), " ")
+            .replace(WS_REGEX, " ")
+            .trim()
+        if (cleaned.isBlank()) return null
+        val m = PARSE_REF_REGEX.find(cleaned) ?: return null
         val prefix = m.groups[1]?.value
         val nameRaw = (if (prefix != null) "$prefix ${m.groups[2]?.value}" else m.groups[2]?.value) ?: return null
+        if (nameRaw.lowercase() in BAD_BOOK_NAMES) return null
         val chapter = m.groups[3]?.value?.toIntOrNull() ?: return null
         val verseFrom = m.groups[4]?.value?.toIntOrNull()
         val verseTo = m.groups[5]?.value?.toIntOrNull()
-        val bookId = BookCatalog.id(nameRaw)
+        // FIX: Never throw - return null if unknown book
+        val bookId = runCatching { BookCatalog.id(nameRaw) }.getOrNull() ?: return null
         return ParsedRef(bookId, BookCatalog.name(bookId), chapter, verseFrom, verseTo)
     }
 }
