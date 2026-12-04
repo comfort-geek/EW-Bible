@@ -15,16 +15,12 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class AiRepository {
 
     var lastProvider: String = ""
         private set
 
-    // v14.1 worker - single POST, worker does RAG + style + provider fallback
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev/"
     private val PROXY_HEADER = "X-App-Id"
     private val PROXY_VALUE = "ew-bible-v1"
@@ -40,11 +36,9 @@ class AiRepository {
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
     }
 
-    // Kept so old callers don't break. Worker owns models now.
     suspend fun refreshModels(context: Context) { }
     fun persistModelsMemory(context: Context) { }
 
-    // --- ONE call to worker ---
     private suspend fun callWorker(
         message: String,
         history: List<MessageEntity>,
@@ -98,25 +92,33 @@ class AiRepository {
         }
     }
 
-    // Build ONLY context, NOT style. No templates, no forced endings, no categories.
+    // FIX: No date, no forced Bible. Bible is background only.
     private fun buildMessage(
         question: String,
         currentRef: String,
         bibleContext: String,
         translation: String
     ): String {
-        val today = SimpleDateFormat("dd MMMM yyyy", Locale.ENGLISH).format(Date())
         val sb = StringBuilder()
-        sb.append("Today is $today.\n")
+        sb.append("You are a friendly assistant in a Bible app, but you can talk about ANY topic - school, football, cooking, life, homework, anything. Do not force every answer back to the Bible.\n")
+        sb.append("RULES:\n")
+        sb.append("- NEVER mention today's date, day, month, or year unless user directly asks for date.\n")
+        sb.append("- If user just says hi/hello/hey, reply SHORT: 'Hi! How can I help?' Do NOT add date, Bible verse, or summary.\n")
+        sb.append("- Be conversational, short for greetings, normal length for real questions.\n")
+        sb.append("- Bible context below is BACKGROUND ONLY. Use it ONLY if user asks about the Bible / that passage. If user asks about something else, ignore it completely and answer that topic.\n")
         if (currentRef.isNotBlank()) {
-            sb.append("Current reading: $currentRef. Use $translation when quoting Scripture.\n")
+            sb.append("\nBackground (do not mention unless relevant): User is currently reading $currentRef. Use $translation when quoting Scripture.\n")
         }
         if (bibleContext.isNotBlank()) {
-            // Pass it raw. Worker decides if it's relevant or to ignore it.
-            sb.append("\nOn-screen context:\n${bibleContext.take(9000)}\n")
+            sb.append("\nOn-screen passage (background only, ignore if question is not about it):\n${bibleContext.take(9000)}\n")
         }
         sb.append("\nUser: $question")
         return sb.toString()
+    }
+
+    private fun isSimpleGreeting(q: String): Boolean {
+        val t = q.trim().lowercase().trimEnd('.', '!', '?')
+        return t in setOf("hi", "hello", "hey", "hii", "hiii", "hi there", "hello there", "hey there", "good morning", "good afternoon", "good evening", "yo", "sup", "whats up", "what's up")
     }
 
     fun askStreaming(
@@ -128,6 +130,12 @@ class AiRepository {
         translation: String = "NKJV"
     ): Flow<String> = flow {
         try {
+            // FIX: Greeting never goes to worker - so worker can never add date / Genesis
+            if (image == null && isSimpleGreeting(question)) {
+                val reply = "Hi! 👋 How can I help?"
+                emit(reply)
+                return@flow
+            }
             val message = buildMessage(question, currentRef, bibleContext, translation)
             val imageBase64 = bitmapToBase64(image)
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
@@ -135,7 +143,6 @@ class AiRepository {
             } ?: throw Exception("Timeout")
             lastProvider = provider
             val cleaned = answer.trim()
-            // Fake-stream so UI still types out like before
             var i = 0
             while (i < cleaned.length) {
                 val end = minOf(i + 120, cleaned.length)
@@ -156,6 +163,9 @@ class AiRepository {
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null): Result<String> {
         return try {
+            if (image == null && isSimpleGreeting(prompt)) {
+                return Result.success("Hi! 👋 How can I help?")
+            }
             val message = buildMessage(prompt, "", "", "NKJV")
             val imageBase64 = bitmapToBase64(image)
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
