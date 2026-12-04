@@ -10,8 +10,6 @@ android {
     namespace = "com.ewbible.app"
     compileSdk = 36
 
-    // FIX: Use fixed debug.keystore from repo root, so SHA-1 never changes on GitHub
-    // WARNING: debug.keystore MUST be committed to repo root, or CI fails with "Keystore file not found"
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("debug.keystore")
@@ -27,7 +25,6 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.2"
-        // REMOVED: GEMINI / GROQ / TAVILY keys - now live only in Cloudflare Worker, not in app
     }
     buildTypes {
         debug {
@@ -69,15 +66,14 @@ dependencies {
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
 
-    // --- ADDED FOR YOUR HOME SCREEN ---
-    // Fix 1: Icons for ☰ Menu and ⋮ Settings
     implementation(libs.androidx.material.icons.extended)
 
-    // Fix 2: Firebase Auth for Login to Sync Data / Welcome Gmail Name
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
 
-    // FIX: GeminiRepository uses okhttp3 - this was missing, broke the whole build
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // FIX: Splash Screen - for Theme.EWBible.Splash + installSplashScreen()
+    implementation("androidx.core:core-splashscreen:1.0.1")
 }
