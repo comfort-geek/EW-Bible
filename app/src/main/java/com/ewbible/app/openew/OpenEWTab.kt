@@ -7,7 +7,6 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
-import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.widget.TextView
@@ -49,6 +48,7 @@ import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
 private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
+private val FaintDarkBlue = Color(0xFFE2E9F7)
 
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
@@ -76,10 +76,8 @@ fun OpenEWTab(
 
     var totalDrag by remember { mutableStateOf(0f) }
 
-    // FIX: Sheet state hoisted - was recreated inside if(selectedVerse) every recomposition
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // FIX: Single source for click, with guard against double-fire
     val onVerseClick: (String) -> Unit = { ref ->
         if (selectedVerse != ref) {
             selectedVerse = ref
@@ -108,7 +106,7 @@ fun OpenEWTab(
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
-            containerColor = Color.White,
+            containerColor = FaintDarkBlue,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
             Column(
@@ -121,7 +119,7 @@ fun OpenEWTab(
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = VerseDarkBlueCompose, modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = VerseDarkBlueCompose)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -157,12 +155,13 @@ fun OpenEWTab(
                         .fillMaxSize()
                         .clickable { showPicker = false }
                 )
+                // CHANGED: Full-height left drawer - fits screen top to bottom, not half / floating
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(280.dp)
-                        .fillMaxHeight(0.88f)
-                        .align(Alignment.CenterStart)
+                        .width(320.dp)
+                        .fillMaxHeight(1f)
+                        .align(Alignment.TopStart)
                         .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
@@ -249,7 +248,6 @@ fun OpenEWTab(
                                         movementMethod = LinkMovementMethod.getInstance()
                                         highlightColor = android.graphics.Color.TRANSPARENT
                                         setTextColor(android.graphics.Color.BLACK)
-                                        // FIX: No blue link color - links use same color as text
                                         setLinkTextColor(android.graphics.Color.BLACK)
                                         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                                     }
@@ -275,7 +273,6 @@ fun OpenEWTab(
     }
 }
 
-// FIX: Respect HTML, no blue pill, correct click
 private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned {
     val spanned = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
     val builder = SpannableStringBuilder(spanned)
@@ -284,21 +281,16 @@ private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned 
         val ref = match.value
         val start = match.range.first
         val end = match.range.last + 1
-        // REMOVED: BackgroundColorSpan(Blue) + ForegroundColorSpan(White)
-        // Auto-link style: same color as text, underline only, still clickable
         builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(
             object : ClickableSpan() {
                 override fun onClick(widget: View) {
-                    // FIX: Was onClick(widget) -> infinite recursion. Now passes the verse ref.
                     onVerseClick(ref)
                 }
                 override fun updateDrawState(ds: TextPaint) {
-                    // FIX: No blue. Keep whatever color TextView has (black), no background.
                     ds.bgColor = android.graphics.Color.TRANSPARENT
                     ds.isUnderlineText = true
                     ds.isFakeBoldText = false
-                    // Do NOT set ds.color - lets it inherit from TextView (black)
                 }
             },
             start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
