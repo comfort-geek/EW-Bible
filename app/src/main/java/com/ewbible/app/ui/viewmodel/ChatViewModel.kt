@@ -230,18 +230,17 @@ class ChatViewModel(
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
 
-            // FACTS ONLY, NO DECISIONS:
-            // 1. Passage named in THIS message wins
-            // 2. Else passage open on screen
-            // 3. Else none. Worker decides if it's relevant.
+            // FULL DB ACCESS, NO DECISIONS:
+            // Send BOTH screen passage AND mentioned passage.
+            // Worker decides which is relevant.
             val questionRef = extractVerseRef(q)
             val activeRef = questionRef ?: useRef.ifBlank { "" }
-
-            // Always send passage context if we have one. Don't gate it on isBible / isNews.
-            // Worker + AiRepository decide relevance, not us.
-            val bibleContext = if (activeRef.isNotBlank()) {
-                buildBibleContext(activeRef, q, useTranslation)
-            } else ""
+            val bibleContext = buildFullDbContext(
+                question = q,
+                screenRef = useRef,
+                questionRef = questionRef,
+                translation = useTranslation
+            )
 
             val aiBuilder = StringBuilder()
             try {
@@ -282,48 +281,72 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String): String {
-        val screenRef = ref.ifBlank { bibleRef }
-        if (screenRef.isBlank()) return ""
-        val parsedScreen = parseRef(screenRef) ?: return "Current passage: $screenRef ($requestedTranslation)"
-        val questionRefRaw = extractVerseRef(question)
-        val parsedQuestion = questionRefRaw?.let { parseRef(it) }
-        val parsed = if (parsedQuestion != null && parsedQuestion.bookId != parsedScreen.bookId) {
-            parsedQuestion
-        } else {
-            parsedScreen
+    // ---------- FULL DB ACCESS - NO DECISIONS, JUST FACTS ----------
+    // Returns BOTH passages so Worker has full DB to decide from.
+    private suspend fun buildFullDbContext(
+        question: String,
+        screenRef: String,
+        questionRef: String?,
+        translation: String
+    ): String {
+        val sb = StringBuilder()
+
+        // 1. Screen passage - FULL DB (verses + summary + commentary)
+        if (screenRef.isNotBlank()) {
+            val screenBlock = buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation)
+            if (screenBlock.isNotBlank()) sb.append(screenBlock).append("\n\n")
         }
+
+        // 2. Mentioned passage - FULL DB, even if different from screen
+        // e.g. screen = Genesis 1, question = "explain John 3:16" -> send both
+        if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) {
+            val mentionedBlock = buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation)
+            if (mentionedBlock.isNotBlank()) sb.append(mentionedBlock).append("\n\n")
+        }
+
+        return sb.toString().trim()
+    }
+
+    private suspend fun buildOnePassage(
+        ref: String,
+        label: String,
+        requestedTranslation: String
+    ): String {
+        val parsed = parseRef(ref) ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
             val versesRaw = if (verseFrom != null) {
-                bibleDao.getVerseRange(bookId, chapter, verseFrom, verseTo ?: verseFrom)
+                // If user asked for a single verse, also give FULL chapter so Worker has full context
+                // Worker decides if it needs verse only or whole chapter.
+                val chapterVerses = bibleDao.getVerseRange(bookId, chapter, 1, 200)
+                    .joinToString("\n") { "${it.verse}: ${it.text}" }
+                // Mark the requested verse(s) clearly, but keep full chapter in DB dump
+                chapterVerses
             } else {
                 bibleDao.getVerseRange(bookId, chapter, 1, 200)
-            }.joinToString("\n") { "${it.verse}: ${it.text}" }
-                .take(3500)
+                    .joinToString("\n") { "${it.verse}: ${it.text}" }
+            }.take(9000)
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) {
                 "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}"
             } else ""
-            val summaryCapped = summaryText.take(1000)
-            val used = versesRaw.length + summaryCapped.length
-            val commentaryBudget = (10000 - used).coerceAtLeast(0).coerceAtMost(6500)
+            val summaryCapped = summaryText.take(1500)
             val compressed = runCatching { bibleDao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
             val commentaryHtml = if (compressed != null) {
                 CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
             } else ""
-            val commentaryPlain = stripHtml(commentaryHtml).take(commentaryBudget)
+            val commentaryPlain = stripHtml(commentaryHtml).take(6500)
             // Neutral context only - no instructions. Worker decides how to use it.
             """
-            Current passage: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
-            Verses (from local DB):
+            $label: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
+            Verses (from local DB - FULL CHAPTER):
             $versesRaw
             Summary (from local DB):
             $summaryCapped
             Commentary (from local DB):
             $commentaryPlain
             """.trimIndent()
-        }.getOrDefault("Current passage: $screenRef ($requestedTranslation)")
+        }.getOrDefault("Current passage: $ref ($requestedTranslation)")
     }
 
     private fun stripHtml(html: String): String {
