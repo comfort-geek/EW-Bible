@@ -216,14 +216,79 @@ class ChatViewModel(
             loadChats()
         }
     }
+
+    // FIXED - FINAL RULE:
+    // 1. Bible + NKJV -> DB exact
+    // 2. Bible + NIV/KJV/ESV/CSB -> NO DB, AI from itself
+    // 3. Bible + Compare -> DB NKJV + AI others
+    // 4. Other topic / Internet search -> NO DB at all
     private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String): String {
+        val trans = translation.uppercase()
+        val qLower = question.lowercase().trim()
+
+        val isCompare = qLower.contains("compare") ||
+                qLower.contains("difference between") ||
+                qLower.contains("differences between") ||
+                qLower.contains("vs ") ||
+                qLower.contains("versus")
+
+        // --- Is this a Bible question? ---
+        val hasVerseRef = questionRef != null
+
+        // Follow-up about the on-screen passage: "explain this", "what does this mean", "summarize this"
+        val isAboutThisPassage = qLower.contains("this passage") ||
+                qLower.contains("this verse") ||
+                qLower.contains("this chapter") ||
+                qLower.contains("what does this") ||
+                qLower.contains("explain this") ||
+                qLower.contains("summarize this") ||
+                qLower.contains("summary of this") ||
+                qLower.contains("it mean") ||
+                qLower == "explain" ||
+                qLower == "explain this" ||
+                qLower == "what does it mean"
+
+        val isBibleTopic = hasVerseRef || isAboutThisPassage ||
+                qLower.contains("bible") ||
+                qLower.contains("scripture") ||
+                qLower.contains("verse") ||
+                qLower.contains("chapter") ||
+                qLower.contains("god") ||
+                qLower.contains("jesus") ||
+                qLower.contains("christ") ||
+                qLower.contains("lord") ||
+                qLower.contains("prayer") ||
+                qLower.contains("psalm") ||
+                qLower.contains("gospel") ||
+                qLower.contains("nkjv") ||
+                qLower.contains("niv") ||
+                qLower.contains("esv") ||
+                qLower.contains("csb") ||
+                qLower.contains("kjv")
+
+        // RULE 4: Other topic / Internet -> NO DB
+        // This covers: "search internet for...", "latest news", "cook rice", "photosynthesis", etc.
+        // Because they are NOT Bible, we return "" here.
+        if (!isBibleTopic && !isCompare) {
+            return ""
+        }
+
+        // RULE 2: Bible but NOT NKJV -> NO DB, let AI provide NIV/KJV/ESV/CSB
+        if (trans != "NKJV" && !isCompare) {
+            return ""
+        }
+
+        // RULE 1 + 3: NKJV, or Compare -> DB is always NKJV
+        val dbTranslation = "NKJV"
+
         return runCatching {
             val sb = StringBuilder()
-            if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", translation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
-            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", translation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             sb.toString().trim()
         }.getOrDefault("")
     }
+
     private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
