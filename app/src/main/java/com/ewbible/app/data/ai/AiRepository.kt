@@ -21,11 +21,12 @@ class AiRepository {
     var lastProvider: String = ""
         private set
 
-    // FIX: Models - cached list, so ViewModel can read them
-    var availableModels: List<String> = listOf("Gemini", "GPT", "Claude")
+    // v16: Real models from Worker /models - no hardcoded Gemini/GPT/Claude
+    // Empty = Auto (Worker uses priority groq -> gemini -> openrouter)
+    var availableModels: List<String> = emptyList()
         private set
 
-    var selectedModel: String = "Gemini"
+    var selectedModel: String = ""
         private set
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev/"
@@ -43,24 +44,22 @@ class AiRepository {
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
     }
 
-    // FIX: Was empty {}. Now tries Worker, falls back to defaults so picker never empty.
-    // Also exposes getAvailableModels() for ChatViewModel reflection fallback.
+    // v16: Load real models from Worker GET /models
     suspend fun refreshModels(context: Context) {
         val fetched = runCatching { fetchModelsFromWorker() }.getOrNull()
         if (!fetched.isNullOrEmpty()) {
             availableModels = fetched
-            if (selectedModel.isBlank() || !availableModels.contains(selectedModel)) {
-                selectedModel = availableModels.first()
+            if (selectedModel.isNotBlank() && !availableModels.contains(selectedModel)) {
+                selectedModel = ""
             }
         }
-        // If Worker has no /models endpoint, we keep fallback list - no crash
     }
 
     fun getAvailableModels(): List<String> = availableModels
 
     fun setSelectedModel(model: String) {
-        if (model.isBlank()) return
-        selectedModel = model
+        // "" = Auto, otherwise must be groq / gemini / openrouter
+        selectedModel = model.trim()
     }
 
     fun persistModelsMemory(context: Context) { }
@@ -120,7 +119,7 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            // FIX: Follow-up - was takeLast(6) + take(1500), AI forgot. Now 12 + 3000
+            // v16: Follow-up - 12 messages, 3000 chars each
             val historyJson = JSONArray()
             history.takeLast(12).forEach {
                 historyJson.put(
@@ -133,11 +132,12 @@ class AiRepository {
                 .put("appId", PROXY_VALUE)
                 .put("message", message)
                 .put("history", historyJson)
-            // FIX: Models - actually send selected model to Worker
-            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
-            body.put("model", useModel)
-            // Also send as provider hint for Workers that read different key
-            body.put("selectedModel", useModel)
+            // v16: Only send model if user actually picked one.
+            // Empty = Auto, Worker uses priority. Never force "Gemini".
+            val useModel = model.ifBlank { selectedModel }.trim()
+            if (useModel.isNotBlank()) {
+                body.put("model", useModel)
+            }
             if (!imageBase64.isNullOrBlank()) {
                 body.put("image", imageBase64)
                 body.put("imageMime", "image/jpeg")
@@ -180,7 +180,6 @@ class AiRepository {
         return sb.toString()
     }
 
-    // FIX: Added model param - ChatViewModel now compiles with model = useModel
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -193,8 +192,7 @@ class AiRepository {
         try {
             val message = buildMessage(question, currentRef, bibleContext, translation)
             val imageBase64 = bitmapToBase64(image)
-            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
-            // Keep repo in sync so next call without model still uses last picked
+            val useModel = model.ifBlank { selectedModel }.trim()
             selectedModel = useModel
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
                 callWorker(message, history, imageBase64, model = useModel)
@@ -219,7 +217,7 @@ class AiRepository {
         return try {
             val message = buildMessage(prompt, "", "", "NKJV")
             val imageBase64 = bitmapToBase64(image)
-            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
+            val useModel = model.ifBlank { selectedModel }.trim()
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
                 callWorker(message, emptyList(), imageBase64, model = useModel)
             } ?: throw Exception("Timeout")
