@@ -41,9 +41,7 @@ data class ChatState(
     val isLoading: Boolean = false,
     val streamingText: String = "",
     val currentBibleRef: String = "",
-    val currentTranslation: String = "NKJV",
-    val availableModels: List<String> = emptyList(),
-    val selectedModel: String = "openai/gpt-oss-120b"
+    val currentTranslation: String = "NKJV"
 )
 
 class ChatViewModel(
@@ -59,27 +57,6 @@ class ChatViewModel(
     private var chatTranslation: String = "NKJV"
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
-
-    private val availableModelsV13 = listOf(
-        "openai/gpt-oss-120b",
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-20b",
-        "gemini-4-hydrogen",
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
-        "baidu/ernie-5.5-flash-preview:free",
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "openrouter/free"
-    )
-
-    init {
-        _state.update { it.copy(availableModels = availableModelsV13, selectedModel = "openai/gpt-oss-120b") }
-    }
-
-    fun setSelectedModel(model: String) {
-        if (model.isBlank()) return
-        _state.update { it.copy(selectedModel = model) }
-    }
 
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
@@ -119,12 +96,15 @@ class ChatViewModel(
         }
     }
 
+    // Kept so old callers don't break. Worker owns models now, no picker.
     fun refreshModels(context: Context) {
         viewModelScope.launch {
             runCatching { aiRepository.refreshModels(context) }
-            _state.update { it.copy(availableModels = availableModelsV13) }
         }
     }
+
+    // Kept for old UI callers that still call setSelectedModel()
+    fun setSelectedModel(model: String) { /* no-op: worker picks model */ }
 
     fun loadChats() {
         viewModelScope.launch {
@@ -132,8 +112,7 @@ class ChatViewModel(
             _state.update {
                 it.copy(
                     chats = entities.map { ChatItem(it.id, it.title, it.ref) },
-                    chatsLoaded = true,
-                    availableModels = if (it.availableModels.isEmpty()) availableModelsV13 else it.availableModels
+                    chatsLoaded = true
                 )
             }
         }
@@ -175,7 +154,6 @@ class ChatViewModel(
             suppressRefSave = true
             try {
                 val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
-                // Screen you're on wins over old chat ref. Old chat ref only as last fallback.
                 val liveRef = when {
                     pendingScreenRef.isNotBlank() -> pendingScreenRef
                     bibleRef.isNotBlank() -> bibleRef
@@ -251,79 +229,28 @@ class ChatViewModel(
 
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
-            val memoryBlock = buildMemoryBlock(history, q)
-            val wantsWebSources = userAskedForWebSources(q)
-            val wantsWebSearch = userAskedForWebSearch(q)
-            val wantsWebSourcesExplicit = userAskedForWebSourcesExplicit(q)
 
-            val isNewsQuestion = isClearlyNews(q, history)
-            val lastTopicWasBible = wasLastTopicBible(history)
-            val hasBibleKeyword = hasBibleKeyword(q)
-            val isPronounFollowUp = isPronounFollowUp(q)
-
-            // --- DYNAMIC CONTEXT, NO PROMPTS / NO INSTRUCTIONS ---
-            // Rebuilt for every message from what is true RIGHT NOW:
-            // 1. If user names a passage in THIS message, that wins.
-            // 2. Else, whatever passage is open on screen right now.
-            // 3. Else, no passage.
+            // FACTS ONLY, NO DECISIONS:
+            // 1. Passage named in THIS message wins
+            // 2. Else passage open on screen
+            // 3. Else none. Worker decides if it's relevant.
             val questionRef = extractVerseRef(q)
-            val activeRef = when {
-                questionRef != null -> questionRef
-                useRef.isNotBlank() -> useRef
-                else -> ""
-            }
+            val activeRef = questionRef ?: useRef.ifBlank { "" }
 
-            // "this / that / it / this chapter / this passage" with a passage open
-            // means that open passage. This fixes "tell me what this chapter means"
-            // on Genesis 1 being treated as no-passage.
-            val isAboutOpenPassage = useRef.isNotBlank() && (
-                q.contains("this") || q.contains("that") || q.contains("it ") ||
-                q.contains("chapter") || q.contains("passage") || q.contains("verse") ||
-                q.contains("psalm") || q.contains("explain") || q.contains("mean") ||
-                q.contains("summar") || q.contains("break") || isPronounFollowUp ||
-                q.split(" ").size <= 10
-            )
-
-            val isBible = when {
-                isNewsQuestion && !isAboutOpenPassage && questionRef == null -> false
-                hasBibleKeyword -> true
-                isAboutOpenPassage -> true
-                isBreakdown(q) -> true
-                questionRef != null -> true
-                isPronounFollowUp -> lastTopicWasBible
-                q.split(" ").size <= 8 && history.isNotEmpty() -> lastTopicWasBible
-                else -> isBibleRelated(q)
-            }
-
-            val breakdown = isBreakdown(q)
-
-            // If user named a new passage, use it. If question is Bible, use activeRef.
-            // If question is NOT Bible (news, etc.), send no Bible context.
-            // Model decides what to do with whatever context it gets.
-            val effectiveRef = if (isBible) activeRef else ""
-            val bibleContext = when {
-                isBible && activeRef.isNotBlank() -> buildBibleContext(activeRef, q, useTranslation, wantsWebSources, breakdown, wantsWebSearch, wantsWebSourcesExplicit)
-                isBible -> """
-                    Context: No passage open on screen. This is a Bible question.
-                    Translation: $useTranslation
-                """.trimIndent()
-                else -> ""
-            }
-
-            val combinedContext = if (bibleContext.isNotBlank()) {
-                "$memoryBlock\n\n$bibleContext"
-            } else {
-                memoryBlock
-            }
+            // Always send passage context if we have one. Don't gate it on isBible / isNews.
+            // Worker + AiRepository decide relevance, not us.
+            val bibleContext = if (activeRef.isNotBlank()) {
+                buildBibleContext(activeRef, q, useTranslation)
+            } else ""
 
             val aiBuilder = StringBuilder()
             try {
                 aiRepository.askStreaming(
                     question = q,
-                    currentRef = effectiveRef,
+                    currentRef = activeRef,
                     history = history,
                     image = image,
-                    bibleContext = combinedContext,
+                    bibleContext = bibleContext,
                     translation = useTranslation
                 ).collect { chunk ->
                     if (chunk.isNotEmpty()) {
@@ -355,117 +282,7 @@ class ChatViewModel(
         }
     }
 
-    private fun buildMemoryBlock(history: List<MessageEntity>, currentQ: String): String {
-        if (history.isEmpty()) return ""
-        val recent = history.takeLast(6)
-        val convo = recent.joinToString("\n") { m ->
-            val who = if (m.isUser) "User" else "Assistant"
-            val txt = m.text.take(600).replace("\n", " ")
-            "$who: $txt"
-        }
-        return """
-        Conversation so far:
-        $convo
-        Current question: $currentQ
-        """.trimIndent()
-    }
-
-    private fun isClearlyNews(question: String, history: List<MessageEntity>): Boolean {
-        val q = question.lowercase()
-        val newsWords = listOf("mutharika", "chakwera", "trump", "president", "election", "health", "news", "football", "soccer", "weather", "stock", "bitcoin", "price", "latest", "today", "yesterday", "who won", "what happened")
-        if (newsWords.any { q.contains(it) }) return true
-        if (isPronounFollowUp(question) && history.isNotEmpty()) {
-            val recent = history.takeLast(4).joinToString(" ").lowercase()
-            if (newsWords.any { recent.contains(it) }) return true
-        }
-        return false
-    }
-
-    private fun wasLastTopicBible(history: List<MessageEntity>): Boolean {
-        if (history.isEmpty()) return false
-        val recent = history.takeLast(4).joinToString(" ").lowercase()
-        val nonBibleSignals = listOf(
-            "mutharika", "trump", "chakwera", "president", "election",
-            "health condition", "health", "news", "football", "soccer",
-            "weather", "stock", "bitcoin", "recipe", "coding", "movie"
-        )
-        if (nonBibleSignals.any { recent.contains(it) }) return false
-        if (hasBibleKeyword(recent)) return true
-        val bibleNames = listOf("david", "moses", "paul", "jesus", "abraham", "jacob", "joseph", "peter", "john")
-        if (bibleNames.any { recent.contains(it) }) return true
-        return false
-    }
-
-    private fun hasBibleKeyword(text: String): Boolean {
-        val q = text.lowercase()
-        return listOf(
-            "bible", "scripture", "verse", "psalm", "gospel", "pray", "prayer",
-            "this verse", "this chapter", "this passage", "the passage", "this psalm",
-            "what this chapter", "this chapter means", "what does this", "what this means",
-            "tell me what", "explain this", "summarize this", "what does this mean", "meaning of this",
-            "explain", "meaning", "summarize", "summarise"
-        ).any { q.contains(it) } || extractVerseRef(text) != null || isBreakdown(text)
-    }
-
-    private fun isPronounFollowUp(question: String): Boolean {
-        val q = question.lowercase()
-        return listOf(
-            "his ", "her ", "their ", "him", "he ", "she ", "they ",
-            "tell me about his", "tell me about her", "tell me about him",
-            "what about him", "what about her", "what about his", "what about their",
-            "his health", "his wife", "his family", "how is he", "how is she",
-            "is he", "is she", "where is he", "where is she", "and then", "what next"
-        ).any { q.contains(it) } || q.startsWith("his ") || q.startsWith("her ")
-    }
-
-    private fun userAskedForWebSources(question: String): Boolean {
-        val t = question.lowercase()
-        return listOf(
-            "source", "sources", "link", "links", "reference", "references",
-            "cite", "citation", "where did you get", "where is this from",
-            "give me the link", "send link", "show me the source",
-            "web", "online", "google", "search"
-        ).any { t.contains(it) }
-    }
-
-    private fun userAskedForWebSearch(question: String): Boolean {
-        val t = question.lowercase()
-        return listOf(
-            "search web", "search online", "search the web", "web search",
-            "search on web", "search on google", "google it", "google this",
-            "look it up online", "check online", "check the web",
-            "on the web", "from the web", "from internet", "on internet",
-            "web sources", "online sources", "search"
-        ).any { t.contains(it) }
-    }
-
-    private fun userAskedForWebSourcesExplicit(question: String): Boolean {
-        val t = question.lowercase()
-        return listOf("web sources", "web source", "online sources", "online source", "web links", "web link", "search web", "google").any { t.contains(it) }
-    }
-
-    private fun isBreakdown(question: String): Boolean {
-        val q = question.lowercase()
-        return listOf(
-            "break down", "breakdown", "break it down", "verse by verse",
-            "in portions", "in parts", "deep study", "deep dive", "go deep",
-            "explain this passage", "explain this chapter"
-        ).any { q.contains(it) }
-    }
-
-    private fun isBibleRelated(question: String): Boolean {
-        val q = question.lowercase().trim()
-        if (q in listOf("hi", "hello", "hey", "amen", "ok", "okay", "thanks", "thank you")) return false
-        if (isBreakdown(q)) return true
-        if (extractVerseRef(q) != null) return true
-        if (hasBibleKeyword(q)) return true
-        val bibleNames = listOf("david", "moses", "paul", "jesus", "abraham", "jacob", "joseph", "peter", "john", "solomon", "samuel", "elijah", "elisha", "ruth", "esther", "mary", "apostle", "prophet", "disciple")
-        if (bibleNames.any { q.contains(it) }) return true
-        if (q.contains("bible") || q.contains("scripture") || q.contains("god") || q.contains("lord") || q.contains("christ")) return true
-        return false
-    }
-
-    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String, wantsWebSources: Boolean = false, isBreakdown: Boolean = false, wantsWebSearch: Boolean = false, wantsWebSourcesExplicit: Boolean = false): String {
+    private suspend fun buildBibleContext(ref: String, question: String, requestedTranslation: String): String {
         val screenRef = ref.ifBlank { bibleRef }
         if (screenRef.isBlank()) return ""
         val parsedScreen = parseRef(screenRef) ?: return "Current passage: $screenRef ($requestedTranslation)"
@@ -478,7 +295,6 @@ class ChatViewModel(
         }
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val totalBudget = if (isBreakdown) 10000 else 9000
             val versesRaw = if (verseFrom != null) {
                 bibleDao.getVerseRange(bookId, chapter, verseFrom, verseTo ?: verseFrom)
             } else {
@@ -491,18 +307,16 @@ class ChatViewModel(
             } else ""
             val summaryCapped = summaryText.take(1000)
             val used = versesRaw.length + summaryCapped.length
-            val commentaryBudget = (totalBudget - used).coerceAtLeast(0).coerceAtMost(6500)
+            val commentaryBudget = (10000 - used).coerceAtLeast(0).coerceAtMost(6500)
             val compressed = runCatching { bibleDao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
             val commentaryHtml = if (compressed != null) {
                 CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
             } else ""
             val commentaryPlain = stripHtml(commentaryHtml).take(commentaryBudget)
-            // Neutral context only - no instructions to the model.
-            // The model decides how to use it.
+            // Neutral context only - no instructions. Worker decides how to use it.
             """
             Current passage: $bookName $chapter${if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""} ($requestedTranslation)
-            User's question: $question
-            Verses (NKJV, from local DB):
+            Verses (from local DB):
             $versesRaw
             Summary (from local DB):
             $summaryCapped
