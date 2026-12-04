@@ -55,7 +55,8 @@ class AiRepository {
         }
     }
 
-    fun getAvailableModels(): List<String> = availableModels
+    // FIX: Deleted fun getAvailableModels() - it clashed with var availableModels
+    // Use repository.availableModels instead of repository.getAvailableModels()
 
     fun setSelectedModel(model: String) {
         // "" = Auto, otherwise must be groq / gemini / openrouter
