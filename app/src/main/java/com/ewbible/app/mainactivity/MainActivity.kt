@@ -16,6 +16,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -137,6 +138,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // FIX: Kill Settings / AI screenshot flash
+        // Android shows last task screenshot as starting window.
+        // Force white window background immediately, before setContent.
+        window.setBackgroundDrawableResource(android.R.color.white)
+
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
@@ -255,7 +262,12 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        current == null -> Box(Modifier.fillMaxSize()) {}
+                        // FIX: White blank while DB loads - no flash of old screen
+                        current == null -> Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Color.White)
+                        ) {}
                         current.startupError != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
