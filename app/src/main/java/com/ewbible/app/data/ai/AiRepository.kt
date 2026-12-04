@@ -21,6 +21,13 @@ class AiRepository {
     var lastProvider: String = ""
         private set
 
+    // FIX: Models - cached list, so ViewModel can read them
+    var availableModels: List<String> = listOf("Gemini", "GPT", "Claude")
+        private set
+
+    var selectedModel: String = "Gemini"
+        private set
+
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev/"
     private val PROXY_HEADER = "X-App-Id"
     private val PROXY_VALUE = "ew-bible-v1"
@@ -36,13 +43,71 @@ class AiRepository {
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
     }
 
-    suspend fun refreshModels(context: Context) { }
+    // FIX: Was empty {}. Now tries Worker, falls back to defaults so picker never empty.
+    // Also exposes getAvailableModels() for ChatViewModel reflection fallback.
+    suspend fun refreshModels(context: Context) {
+        val fetched = runCatching { fetchModelsFromWorker() }.getOrNull()
+        if (!fetched.isNullOrEmpty()) {
+            availableModels = fetched
+            if (selectedModel.isBlank() || !availableModels.contains(selectedModel)) {
+                selectedModel = availableModels.first()
+            }
+        }
+        // If Worker has no /models endpoint, we keep fallback list - no crash
+    }
+
+    fun getAvailableModels(): List<String> = availableModels
+
+    fun setSelectedModel(model: String) {
+        if (model.isBlank()) return
+        selectedModel = model
+    }
+
     fun persistModelsMemory(context: Context) { }
+
+    private suspend fun fetchModelsFromWorker(): List<String>? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(PROXY_BASE + "models").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                applyWorkerHeaders()
+                connectTimeout = 5000
+                readTimeout = 10000
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (text.isBlank()) return null
+            val json = JSONObject(text)
+            val arr = when {
+                json.has("models") -> json.getJSONArray("models")
+                json.has("data") -> json.getJSONArray("data")
+                else -> return null
+            }
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.opt(i)
+                val name = when (item) {
+                    is JSONObject -> item.optString("id").ifBlank { item.optString("name") }
+                    is String -> item
+                    else -> ""
+                }
+                if (name.isNotBlank()) list.add(name)
+            }
+            list.takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            Log.d("EW_AI", "fetchModels failed: ${e.message}")
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
 
     private suspend fun callWorker(
         message: String,
         history: List<MessageEntity>,
-        imageBase64: String?
+        imageBase64: String?,
+        model: String = ""
     ): Pair<String, String> {
         var conn: HttpURLConnection? = null
         try {
@@ -55,18 +120,24 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
+            // FIX: Follow-up - was takeLast(6) + take(1500), AI forgot. Now 12 + 3000
             val historyJson = JSONArray()
-            history.takeLast(6).forEach {
+            history.takeLast(12).forEach {
                 historyJson.put(
                     JSONObject()
                         .put("role", if (it.isUser) "user" else "assistant")
-                        .put("content", it.text.take(1500))
+                        .put("content", it.text.take(3000))
                 )
             }
             val body = JSONObject()
                 .put("appId", PROXY_VALUE)
                 .put("message", message)
                 .put("history", historyJson)
+            // FIX: Models - actually send selected model to Worker
+            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
+            body.put("model", useModel)
+            // Also send as provider hint for Workers that read different key
+            body.put("selectedModel", useModel)
             if (!imageBase64.isNullOrBlank()) {
                 body.put("image", imageBase64)
                 body.put("imageMime", "image/jpeg")
@@ -86,14 +157,12 @@ class AiRepository {
             if (!json.optBoolean("success", false)) throw Exception(json.optString("error", "Worker failed"))
             val answer = json.optString("answer", "")
             if (answer.isBlank()) throw Exception("Worker empty answer")
-            return answer to json.optString("provider", "")
+            return answer to json.optString("provider", useModel)
         } finally {
             runCatching { conn?.disconnect() }
         }
     }
 
-    // PIPE ONLY - NO RULES, NO TRUNCATION, NO DECISIONS, NO HARDCODED REPLIES.
-    // ChatView supplies full DB, Worker / LLM decides. We just forward verbatim.
     private fun buildMessage(
         question: String,
         currentRef: String,
@@ -105,32 +174,32 @@ class AiRepository {
             sb.append("User is currently reading $currentRef. Use $translation when quoting Scripture.\n\n")
         }
         if (bibleContext.isNotBlank()) {
-            // DO NOT take(9000) - ChatView already capped it. Forward full DB.
             sb.append(bibleContext.trim()).append("\n\n")
         }
         sb.append("User: $question")
         return sb.toString()
     }
 
-    // NO isSimpleGreeting() - NO hardcoded "Hi! How can I help?"
-    // "hi", "hy", "good day", "morning", anything -> goes to Worker, model answers in its own words.
-
+    // FIX: Added model param - ChatViewModel now compiles with model = useModel
     fun askStreaming(
         question: String,
         currentRef: String,
         history: List<MessageEntity>,
         image: Bitmap?,
         bibleContext: String,
-        translation: String = "NKJV"
+        translation: String = "NKJV",
+        model: String = ""
     ): Flow<String> = flow {
         try {
-            // NO greeting shortcut. Every message goes to Worker.
             val message = buildMessage(question, currentRef, bibleContext, translation)
             val imageBase64 = bitmapToBase64(image)
+            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
+            // Keep repo in sync so next call without model still uses last picked
+            selectedModel = useModel
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(message, history, imageBase64)
+                callWorker(message, history, imageBase64, model = useModel)
             } ?: throw Exception("Timeout")
-            lastProvider = provider
+            lastProvider = provider.ifBlank { useModel }
             val cleaned = answer.trim()
             var i = 0
             while (i < cleaned.length) {
@@ -142,21 +211,19 @@ class AiRepository {
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             Log.d("EW_AI", "askStreaming failed: ${e.message}")
-            // NO hardcoded "I am busy..." / "Free daily limit..." - forward real error
-            // so ChatView / user sees what Worker actually said.
             throw e
         }
     }.flowOn(Dispatchers.IO)
 
-    suspend fun askQuestion(prompt: String, image: Bitmap? = null): Result<String> {
+    suspend fun askQuestion(prompt: String, image: Bitmap? = null, model: String = ""): Result<String> {
         return try {
-            // NO greeting shortcut here either. Every prompt goes to Worker.
             val message = buildMessage(prompt, "", "", "NKJV")
             val imageBase64 = bitmapToBase64(image)
+            val useModel = model.ifBlank { selectedModel }.ifBlank { "Gemini" }
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(message, emptyList(), imageBase64)
+                callWorker(message, emptyList(), imageBase64, model = useModel)
             } ?: throw Exception("Timeout")
-            lastProvider = provider
+            lastProvider = provider.ifBlank { useModel }
             Result.success(answer.trim())
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
