@@ -150,16 +150,17 @@ fun OpenEWTab(
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                // Dim background - makes drawer look like drawer, not half-screen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
                         .clickable { showPicker = false }
                 )
-                // CHANGED: Full-height left drawer - fits screen top to bottom, not half / floating
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(320.dp)
+                        .width(280.dp)
                         .fillMaxHeight(1f)
                         .align(Alignment.TopStart)
                         .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
@@ -317,14 +318,27 @@ private fun BookRow(
             modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = book.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
+            Text(
+                text = book.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
                     fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
                 )
             }
