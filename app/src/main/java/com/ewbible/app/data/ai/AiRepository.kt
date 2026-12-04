@@ -92,7 +92,8 @@ class AiRepository {
         }
     }
 
-    // FIX: No date, no forced Bible. Bible is background only.
+    // PIPE ONLY - NO RULES, NO TRUNCATION, NO DECISIONS, NO HARDCODED REPLIES.
+    // ChatView supplies full DB, Worker / LLM decides. We just forward verbatim.
     private fun buildMessage(
         question: String,
         currentRef: String,
@@ -100,26 +101,19 @@ class AiRepository {
         translation: String
     ): String {
         val sb = StringBuilder()
-        sb.append("You are a friendly assistant in a Bible app, but you can talk about ANY topic - school, football, cooking, life, homework, anything. Do not force every answer back to the Bible.\n")
-        sb.append("RULES:\n")
-        sb.append("- NEVER mention today's date, day, month, or year unless user directly asks for date.\n")
-        sb.append("- If user just says hi/hello/hey, reply SHORT: 'Hi! How can I help?' Do NOT add date, Bible verse, or summary.\n")
-        sb.append("- Be conversational, short for greetings, normal length for real questions.\n")
-        sb.append("- Bible context below is BACKGROUND ONLY. Use it ONLY if user asks about the Bible / that passage. If user asks about something else, ignore it completely and answer that topic.\n")
         if (currentRef.isNotBlank()) {
-            sb.append("\nBackground (do not mention unless relevant): User is currently reading $currentRef. Use $translation when quoting Scripture.\n")
+            sb.append("User is currently reading $currentRef. Use $translation when quoting Scripture.\n\n")
         }
         if (bibleContext.isNotBlank()) {
-            sb.append("\nOn-screen passage (background only, ignore if question is not about it):\n${bibleContext.take(9000)}\n")
+            // DO NOT take(9000) - ChatView already capped it. Forward full DB.
+            sb.append(bibleContext.trim()).append("\n\n")
         }
-        sb.append("\nUser: $question")
+        sb.append("User: $question")
         return sb.toString()
     }
 
-    private fun isSimpleGreeting(q: String): Boolean {
-        val t = q.trim().lowercase().trimEnd('.', '!', '?')
-        return t in setOf("hi", "hello", "hey", "hii", "hiii", "hi there", "hello there", "hey there", "good morning", "good afternoon", "good evening", "yo", "sup", "whats up", "what's up")
-    }
+    // NO isSimpleGreeting() - NO hardcoded "Hi! How can I help?"
+    // "hi", "hy", "good day", "morning", anything -> goes to Worker, model answers in its own words.
 
     fun askStreaming(
         question: String,
@@ -130,12 +124,7 @@ class AiRepository {
         translation: String = "NKJV"
     ): Flow<String> = flow {
         try {
-            // FIX: Greeting never goes to worker - so worker can never add date / Genesis
-            if (image == null && isSimpleGreeting(question)) {
-                val reply = "Hi! 👋 How can I help?"
-                emit(reply)
-                return@flow
-            }
+            // NO greeting shortcut. Every message goes to Worker.
             val message = buildMessage(question, currentRef, bibleContext, translation)
             val imageBase64 = bitmapToBase64(image)
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
@@ -153,19 +142,15 @@ class AiRepository {
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             Log.d("EW_AI", "askStreaming failed: ${e.message}")
-            if ((e.message ?: "").contains("429")) {
-                emit("Free daily limit reached for today. Please try again tomorrow.")
-            } else {
-                emit("I am busy right now. Please try again in a minute.")
-            }
+            // NO hardcoded "I am busy..." / "Free daily limit..." - forward real error
+            // so ChatView / user sees what Worker actually said.
+            throw e
         }
     }.flowOn(Dispatchers.IO)
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null): Result<String> {
         return try {
-            if (image == null && isSimpleGreeting(prompt)) {
-                return Result.success("Hi! 👋 How can I help?")
-            }
+            // NO greeting shortcut here either. Every prompt goes to Worker.
             val message = buildMessage(prompt, "", "", "NKJV")
             val imageBase64 = bitmapToBase64(image)
             val (answer, provider) = withTimeoutOrNull(TIMEOUT_MS) {
