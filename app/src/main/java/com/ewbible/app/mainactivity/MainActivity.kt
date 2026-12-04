@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,12 +56,8 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    // DAILY VERSE: dao is only ready after startup, so hold it here
     private var daoForDailyVerse: BibleDao? = null
     private var dailyVerseFired = false
-
-    // DAILY VERSE TAP: book/chapter from notification tap
-    // MutableState so Compose recomposes when onNewIntent() fires while app is already open
     private var pendingDeepLink by mutableStateOf<Pair<Int, Int>?>(null)
 
     private fun parseDeepLink(intent: Intent?): Pair<Int, Int>? {
@@ -71,12 +68,9 @@ class MainActivity : ComponentActivity() {
         return bookId to chapter
     }
 
-    // DAILY VERSE: fire once per app open, never twice
     private fun fireDailyVerse() {
         if (dailyVerseFired) return
         val dao = daoForDailyVerse ?: return
-        // FIX: Don't mark as fired if permission not granted yet.
-        // Before: it set fired=true, then canNotify() failed, so Allow never retried it.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
@@ -86,7 +80,6 @@ class MainActivity : ComponentActivity() {
         DailyVerseNotifier.showVerseOnAppOpen(applicationContext, dao)
     }
 
-    // DAILY VERSE TAP: app already open + user taps notification
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -101,7 +94,6 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         AppLogger.log("PERMISSION", "Notification permission granted=$granted")
         CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
-        // DAILY VERSE: user just granted it - fire now, don't wait for next open
         if (granted) fireDailyVerse()
     }
 
@@ -137,11 +129,9 @@ class MainActivity : ComponentActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        // FIX: Kill Settings / AI screenshot flash
-        // Android shows last task screenshot as starting window.
-        // Force white window background immediately, before setContent.
         window.setBackgroundDrawableResource(android.R.color.white)
 
         WindowCompat.setDecorFitsSystemWindows(window, true)
@@ -150,7 +140,6 @@ class MainActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
 
-        // DAILY VERSE TAP: cold start - app was closed, tap opened it
         pendingDeepLink = parseDeepLink(intent)
 
         NetworkMonitor.start(applicationContext)
@@ -221,8 +210,6 @@ class MainActivity : ComponentActivity() {
             }
             if (result != null) {
                 startup = result
-                // DAILY VERSE: DAO is ready now - fire it here, not in onCreate
-                // Before: dao was null in onCreate, so notification never fired
                 daoForDailyVerse = result.dao
                 fireDailyVerse()
             }
@@ -262,7 +249,6 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        // FIX: White blank while DB loads - no flash of old screen
                         current == null -> Box(
                             Modifier
                                 .fillMaxSize()
@@ -298,8 +284,6 @@ class MainActivity : ComponentActivity() {
                             val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
 
-                            // DAILY VERSE TAP: jump to that chapter once Home is ready
-                            // Works for both cold start + app already open
                             val deepLink = pendingDeepLink
                             LaunchedEffect(deepLink) {
                                 if (deepLink != null) {
