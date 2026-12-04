@@ -69,7 +69,7 @@ fun HomeScreen(
 
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
 
-    // ALWAYS Bible = page 0, ignore any restored tab
+    // ALWAYS Bible = page 0
     val pagerState = rememberPagerState(
         initialPage = 0,
         pageCount = { tabs.size }
@@ -82,9 +82,16 @@ fun HomeScreen(
         isReady = true
     }
 
-    // REMOVED: LaunchedEffect(state.selectedTab) -> pager
-    // That was the flash: restored SETTINGS pulled pager away from Bible.
-    // Now pager is source of truth, ViewModel only follows pager.
+    // FIX: ADD THIS BACK - pager follows ViewModel AFTER ready.
+    // Needed for openVerse / openChapter / openVerseRef -> jump to Bible.
+    // Safe, no flash: ViewModel always starts on BIBLE, never restores.
+    LaunchedEffect(state.selectedTab) {
+        if (!isReady) return@LaunchedEffect
+        val target = tabs.indexOf(state.selectedTab)
+        if (target >= 0 && pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
 
     LaunchedEffect(pagerState.currentPage) {
         if (!isReady) return@LaunchedEffect
