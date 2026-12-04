@@ -33,15 +33,11 @@ data class HomeState(
 class HomeViewModel(
     private val dao: BibleDao,
     private val aiRepository: AiRepository,
-    private val syncManager: SyncManager?,
-    // FIX: Use the SAME ViewModels that HomeScreen displays
-    // Don't create new ones here - that was causing stale flash
-    private val bibleViewModel: BibleViewModel,
-    private val openEWViewModel: OpenEWViewModel
+    private val syncManager: SyncManager?
 ) : ViewModel() {
 
-    // REMOVED: val bibleViewModel = BibleViewModel(dao)
-    // REMOVED: val openEWViewModel = OpenEWViewModel(dao)
+    val bibleViewModel = BibleViewModel(dao)
+    val openEWViewModel = OpenEWViewModel(dao)
 
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
@@ -142,7 +138,7 @@ class HomeViewModel(
             currentBookId = parsed.bookId,
             currentBook = BookCatalog.name(parsed.bookId),
             currentChapter = parsed.chapter,
-            currentVerse = parsed.verseFrom // FIX: was parsed.verseFrom ?: 1, verseFrom is non-null Int
+            currentVerse = parsed.verseFrom
         )
     }
 }
