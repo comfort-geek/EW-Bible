@@ -164,22 +164,22 @@ fun SearchTab(
                                         softWrap = false
                                     )
                                 },
-                                // CHANGED: Match Home tabs, NO gold
-                                // Selected: Black bg / White text
-                                // Unselected: surfaceVariant bg / Black text / Black border
+                                // CHANGED: Same as Home tabs - faint dark blue pill
+                                // Selected: #E2E9F7 bg / #1E3A8A text
+                                // Unselected: surfaceVariant bg / Black text / faint border
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                     labelColor = Color.Black,
                                     iconColor = Color.Black,
-                                    selectedContainerColor = Color.Black,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
+                                    selectedContainerColor = Color(0xFFE2E9F7),
+                                    selectedLabelColor = Color(0xFF1E3A8A),
+                                    selectedLeadingIconColor = Color(0xFF1E3A8A)
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = filter == f,
-                                    borderColor = Color.Black,
-                                    selectedBorderColor = Color.Black,
+                                    borderColor = Color(0xFFC9D6F0),
+                                    selectedBorderColor = Color(0xFFE2E9F7),
                                     borderWidth = 1.dp,
                                     selectedBorderWidth = 1.dp
                                 ),
