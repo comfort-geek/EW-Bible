@@ -1,7 +1,6 @@
 package com.ewbible.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,7 +39,6 @@ import com.ewbible.app.ui.aiscreen.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeTab
 import com.ewbible.app.ui.viewmodel.HomeViewModel
-import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -81,11 +78,9 @@ fun HomeScreen(
         pageCount = { tabs.size }
     )
 
-    // FIX: On first launch, force ViewModel back to BIBLE, then show UI
+    // FAST: No delay(50) - show instantly
     LaunchedEffect(Unit) {
         homeViewModel.selectTab(HomeTab.BIBLE)
-        // Wait 1 frame for pager to settle on Bible, then show
-        delay(50)
         isReady = true
     }
 
@@ -130,28 +125,31 @@ fun HomeScreen(
         modifier = modifier,
         containerColor = Color.White,
         bottomBar = {
-            // White + shadow + top border = light & visible
+            // LIGHT: No shadow, no thick border - just hairline
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(8.dp, spotColor = Color.Black.copy(alpha = 0.12f))
                     .background(Color.White)
-                    .border(
-                        width = 1.dp,
-                        color = Color(0xFFE5E7EB)
-                    )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
-                    BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
-                    BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
-                    BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(Color(0xFFEDEFF2))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
+                        BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
+                        BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
+                        BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
+                    }
                 }
             }
         }
@@ -159,7 +157,7 @@ fun HomeScreen(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            beyondViewportPageCount = 3,
+            beyondViewportPageCount = 1,
             userScrollEnabled = false
         ) { page ->
             when (tabs[page]) {
@@ -195,21 +193,18 @@ private fun RowScope.BottomTab(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val faintDarkBlue = Color(0xFFE2E9F7)
+    val selectedBg = Color(0xFFEEF2FB)
     val darkBlue = Color(0xFF1E3A8A)
-    val selectedBg = faintDarkBlue
     val selectedText = darkBlue
-    val unselectedText = Color(0xFF4B5563)
-    val unselectedBorder = Color.Transparent
+    val unselectedText = Color(0xFF6B7280)
 
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(52.dp)
-            .padding(horizontal = 1.dp)
+            .height(44.dp)
+            .padding(horizontal = 2.dp)
             .clip(shape)
             .background(if (selected) selectedBg else Color.Transparent)
-            .border(width = 1.dp, color = if (selected) selectedBg else unselectedBorder, shape = shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -219,7 +214,7 @@ private fun RowScope.BottomTab(
         Text(
             text = title,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
             softWrap = false
