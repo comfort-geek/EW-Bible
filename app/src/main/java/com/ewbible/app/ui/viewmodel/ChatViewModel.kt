@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.util.BookCatalog
-import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.MessageEntity
@@ -43,10 +42,7 @@ data class ChatState(
     val isLoading: Boolean = false,
     val streamingText: String = "",
     val currentBibleRef: String = "",
-    val currentTranslation: String = "NKJV",
-    // FIX: Models - was missing, picker had nothing to show
-    val availableModels: List<String> = emptyList(),
-    val selectedModel: String = ""
+    val currentTranslation: String = "NKJV"
 )
 
 class ChatViewModel(
@@ -62,9 +58,6 @@ class ChatViewModel(
     private var chatTranslation: String = "NKJV"
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
-
-    // FIX: Default models if worker returns none - so picker never empty
-    private val fallbackModels = listOf("Gemini", "GPT", "Claude")
 
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
@@ -104,45 +97,6 @@ class ChatViewModel(
         }
     }
 
-    // FIX: Models - actually load them, don't no-op
-    fun refreshModels(context: Context) {
-        viewModelScope.launch {
-            val models = runCatching { aiRepository.refreshModels(context) }.getOrNull()
-            // aiRepository.refreshModels returns Unit in your current code,
-            // so we also try to read cached models if your repo exposes them.
-            // Fallback ensures UI picker is never empty.
-            val list = runCatching {
-                // If your AiRepository has `availableModels` / `getModels()`, it will be used.
-                // If not, this just returns fallback - no crash.
-                @Suppress("UNCHECKED_CAST")
-                (aiRepository as? Any)?.let {
-                    try {
-                        val m = it.javaClass.getMethod("getAvailableModels").invoke(it) as? List<String>
-                        m?.takeIf { m.isNotEmpty() }
-                    } catch (e: Exception) { null }
-                } ?: fallbackModels
-            }.getOrDefault(fallbackModels)
-
-            val currentSelected = _state.value.selectedModel
-            val first = list.firstOrNull() ?: ""
-            _state.update {
-                it.copy(
-                    availableModels = list,
-                    selectedModel = if (currentSelected.isNotBlank() && list.contains(currentSelected)) currentSelected else first
-                )
-            }
-        }
-    }
-
-    // FIX: Was no-op, now actually saves + persists for follow-ups
-    fun setSelectedModel(model: String) {
-        if (model.isBlank()) return
-        _state.update { it.copy(selectedModel = model) }
-    }
-
-    // Alias - your AiChatScreen calls this name in some versions
-    fun setModel(model: String) = setSelectedModel(model)
-
     fun loadChats() {
         viewModelScope.launch {
             val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
@@ -156,7 +110,6 @@ class ChatViewModel(
     }
 
     fun startNewChat(ref: String, translation: String = chatTranslation) {
-        // FIX: Don't wipe model on new chat
         val currentId = _state.value.currentChatId
         val currentMsgs = _state.value.messages
         if (currentId != null && currentMsgs.isEmpty()) {
@@ -228,12 +181,11 @@ class ChatViewModel(
         }
     }
 
-    // FIX: Added `model` param with default - old calls still work, new UI can pass model
-    // Follow-up = same chatId + full history + same model, NOT new chat
-    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String? = null) {
+    // FIX: Follow-up only - same chatId + full history, NOT new chat
+    // Signature back to original: no model param
+    fun send(question: String, ref: String, image: Bitmap?, translation: String) {
         val q = question.trim()
         if (q.isBlank()) return
-        // FIX: Prevent double-send / broken follow-up when already loading
         if (_state.value.isLoading) return
 
         val useRef = when {
@@ -243,11 +195,10 @@ class ChatViewModel(
             else -> _state.value.currentBibleRef
         }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        val useModel = model?.takeIf { it.isNotBlank() } ?: _state.value.selectedModel.ifBlank { fallbackModels.first() }
         bibleRef = useRef
         pendingScreenRef = useRef
         chatTranslation = useTranslation
-        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation, selectedModel = useModel) }
+        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
 
         viewModelScope.launch {
             var chatId = _state.value.currentChatId
@@ -271,8 +222,8 @@ class ChatViewModel(
                 bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis()))
             }
 
-            // FIX: Follow-up history - all previous messages in THIS chat, last 12, EXCLUDING just-sent one
-            // (just-sent one is passed as `question`, so we dropLast(1) to avoid duplicate)
+            // FIX: Follow-up history - was takeLast(6), now takeLast(12)
+            // dropLast(1) avoids sending the just-sent question twice
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
 
@@ -295,10 +246,7 @@ class ChatViewModel(
                     history = history,
                     image = image,
                     bibleContext = bibleContext,
-                    translation = useTranslation,
-                    // FIX: Pass model - if your AiRepository doesn't have this param, add it:
-                    // fun askStreaming(..., model: String = "") 
-                    model = useModel
+                    translation = useTranslation
                 ).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
@@ -313,7 +261,7 @@ class ChatViewModel(
             val aiMsg = ChatMessage(
                 text = aiText,
                 isUser = false,
-                provider = aiRepository.lastProvider.ifBlank { useModel }
+                provider = aiRepository.lastProvider
             )
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching {
