@@ -32,8 +32,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -41,64 +43,53 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.ui.theme.Gold
-import com.ewbible.app.ui.theme.LightGray
-import com.ewbible.app.ui.theme.White
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import com.ewbible.app.ui.viewmodel.ChatViewModel
+
+private val LightGray = Color(0xFFF0F0F0)
+private val White = Color.White
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiChatScreen(
-    viewModel: AiChatViewModel = viewModel(),
-    onBack: () -> Unit
+    viewModel: ChatViewModel,
+    onBack: () -> Unit,
+    // NEW: current screen passed in. Defaults keep old calls compiling.
+    currentRef: String = "",
+    translation: String = "NKJV"
 ) {
     val state = viewModel.state.collectAsState().value
+    var input by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
 
-    // --- NO-JUMP SCROLL LOGIC ---
-    // 1. Track if user is near bottom. Only auto-scroll then.
-    // 2. First load: jump instantly, no animation, no jump-up flicker.
-    // 3. New message while reading history: stay where you are.
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layout = listState.layoutInfo
-            val total = layout.totalItemsCount
-            if (total == 0) true
-            else {
-                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
-                // Within 2 items of bottom = "at bottom"
-                (total - 1 - lastVisible) <= 2
-            }
+    // --- Current screen -> ChatViewModel ---
+    // Only when currentRef changes, and only if different from what VM already has.
+    // This stops recomposition loop + jump.
+    LaunchedEffect(currentRef, translation) {
+        val cleanRef = currentRef.trim()
+        if (cleanRef.isNotBlank() && cleanRef != state.currentBibleRef) {
+            viewModel.setScreenContext(cleanRef, translation)
         }
-            .distinctUntilChanged()
-            .filter { it } // only when we ARE at bottom
-            .collect {
-                // No-op, this flow just keeps the check alive.
-                // Real scroll happens in the effect below, using this same check.
-            }
     }
 
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isEmpty()) return@LaunchedEffect
+    // Messages + streaming bubble count for scroll
+    val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
+
+    // No-jump scroll: only if already near bottom
+    LaunchedEffect(totalItems) {
+        if (totalItems == 0) return@LaunchedEffect
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-        // If user scrolled up (more than 2 items away from bottom), DO NOT scroll.
-        // This is what stops the "jump off up" / yank-back.
         val isNearBottom = total == 0 || (total - 1 - lastVisible) <= 2 || lastVisible == -1
-        // First message ever: instant jump, no animation
-        if (state.messages.size <= 1) {
-            listState.scrollToItem(state.messages.size - 1)
+        if (totalItems <= 1) {
+            listState.scrollToItem(totalItems - 1)
         } else if (isNearBottom) {
-            // Already at bottom: smooth scroll to new message
-            listState.animateScrollToItem(state.messages.size - 1)
+            listState.animateScrollToItem(totalItems - 1)
         }
-        // else: user is reading history -> do nothing, stay put
+        // else: user scrolled up -> stay put, no jump
     }
 
     Scaffold(
@@ -120,9 +111,7 @@ fun AiChatScreen(
         },
         containerColor = LightGray
     ) { innerPadding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding)
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
@@ -154,6 +143,24 @@ fun AiChatScreen(
                         }
                     }
                 }
+                if (state.streamingText.isNotBlank()) {
+                    item {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            Card(
+                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
+                                colors = CardDefaults.cardColors(containerColor = White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = state.streamingText,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    color = Color.DarkGray
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Row(
@@ -161,8 +168,8 @@ fun AiChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextField(
-                    value = state.input,
-                    onValueChange = { viewModel.onInputChanged(it) },
+                    value = input,
+                    onValueChange = { input = it },
                     placeholder = { Text("Type a message...") },
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     colors = TextFieldDefaults.colors(
@@ -174,19 +181,30 @@ fun AiChatScreen(
                         unfocusedIndicatorColor = Color.Transparent
                     ),
                     maxLines = 4,
-                    shape = RoundedCornerShape(24.dp)
+                    shape = RoundedCornerShape(24.dp),
+                    enabled = !state.isLoading
                 )
                 IconButton(
                     onClick = {
-                        viewModel.sendMessage()
-                        keyboardController?.hide()
+                        val q = input.trim()
+                        if (q.isNotBlank()) {
+                            viewModel.send(
+                                question = q,
+                                ref = state.currentBibleRef,
+                                image = null,
+                                translation = state.currentTranslation,
+                                model = state.selectedModel
+                            )
+                            input = ""
+                            keyboardController?.hide()
+                        }
                     },
-                    enabled = state.input.isNotBlank()
+                    enabled = input.isNotBlank() && !state.isLoading
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if (state.input.isNotBlank()) Gold else Color.Gray
+                        tint = if (input.isNotBlank() && !state.isLoading) Gold else Color.Gray
                     )
                 }
             }
