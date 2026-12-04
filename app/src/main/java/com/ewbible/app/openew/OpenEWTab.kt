@@ -46,6 +46,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
 private val FaintDarkBlue = Color(0xFFE2E9F7)
@@ -71,7 +73,8 @@ fun OpenEWTab(
     var expandedBookId by remember { mutableStateOf<Int?>(null) }
 
     var selectedVerse by remember { mutableStateOf<String?>(null) }
-    var popupText by remember { mutableStateOf<String?>(null) }
+    // CHANGED: Cache - 2nd tap on same verse = instant, no reload
+    val verseCache = remember { mutableStateMapOf<String, String?>() }
     var popupLoading by remember { mutableStateOf(false) }
 
     var totalDrag by remember { mutableStateOf(0f) }
@@ -79,6 +82,7 @@ fun OpenEWTab(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val onVerseClick: (String) -> Unit = { ref ->
+        // CHANGED: Don't re-set same ref, don't restart load
         if (selectedVerse != ref) {
             selectedVerse = ref
         }
@@ -92,17 +96,26 @@ fun OpenEWTab(
         listState.scrollToItem(0)
     }
 
+    // CHANGED: FAST POPUP - sheet opens immediately, verse loads in background on IO
     LaunchedEffect(selectedVerse) {
         val ref = selectedVerse ?: return@LaunchedEffect
-        popupText = null
+        if (verseCache.containsKey(ref)) {
+            popupLoading = false
+            return@LaunchedEffect
+        }
         popupLoading = true
-        popupText = viewModel.getVerseText(ref)
+        val text = withContext(Dispatchers.IO) {
+            viewModel.getVerseText(ref)
+        }
+        verseCache[ref] = text
         popupLoading = false
     }
 
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
+        // CHANGED: Read from cache, so UI shows instantly when cached
+        val popupText = verseCache[ref]
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
@@ -129,9 +142,11 @@ fun OpenEWTab(
                         .verticalScroll(rememberScrollState())
                 ) {
                     when {
-                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
+                        // CHANGED: Only show Loading if we really don't have it cached
+                        popupLoading && popupText == null -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
                         !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Normal)
-                        else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                        !popupLoading -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                        else -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -150,7 +165,6 @@ fun OpenEWTab(
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Dim background - makes drawer look like drawer, not half-screen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -160,10 +174,10 @@ fun OpenEWTab(
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(280.dp)
+                        .width(160.dp)
                         .fillMaxHeight(1f)
                         .align(Alignment.TopStart)
-                        .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .background(Color.White, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -173,7 +187,7 @@ fun OpenEWTab(
                                 onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
                             )
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     val allBooks = BookCatalog.books
                     val otBooks = allBooks.take(39)
@@ -302,7 +316,7 @@ private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned 
 
 @Composable
 private fun SectionHeader(title: String) {
-    Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 8.dp))
+    Text(text = title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 6.dp))
 }
 
 @Composable
@@ -315,12 +329,12 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = book.name,
-                fontSize = 14.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -329,17 +343,17 @@ private fun BookRow(
             Icon(
                 if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(14.dp)
             )
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    fontSize = 14.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
                 )
             }
         }
