@@ -221,7 +221,7 @@ fun OpenEWTab(
                                 onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
                             )
                         }
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     val allBooks = BookCatalog.books
                     val otBooks = allBooks.take(39)
@@ -350,7 +350,13 @@ private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned 
 
 @Composable
 private fun SectionHeader(title: String) {
-    Text(text = title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A2E9E), modifier = Modifier.padding(vertical = 6.dp))
+    Text(
+        text = title,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color.Black,
+        modifier = Modifier.padding(vertical = 10.dp)
+    )
 }
 
 @Composable
@@ -363,13 +369,14 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 5.dp),
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = book.name,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.Black,
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.weight(1f)
@@ -377,17 +384,20 @@ private fun BookRow(
             Icon(
                 if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(18.dp),
+                tint = Color.Black
             )
         }
         if (expanded) {
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    fontSize = 11.sp,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color.Black,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
+                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 12.dp, top = 7.dp, bottom = 7.dp)
                 )
             }
         }
