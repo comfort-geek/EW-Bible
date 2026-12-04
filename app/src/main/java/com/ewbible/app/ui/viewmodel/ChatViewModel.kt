@@ -42,9 +42,9 @@ data class ChatState(
     val streamingText: String = "",
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV",
-    // v16 - REAL models, not Gemini/GPT/Claude fake list
-    // "" = Auto (Worker uses priority groq->gemini->openrouter)
-    val availableModels: List<String> = listOf("Auto", "Groq", "Gemini", "OpenRouter"),
+    // FIXED: Real models from Worker. UI shows labels, Worker gets ids.
+    // First item is always "Auto" = "" to Worker.
+    val availableModels: List<String> = listOf("Auto"),
     val selectedModel: String = "Auto"
 )
 
@@ -78,24 +78,48 @@ class ChatViewModel(
         if (translation.isNotBlank()) setChatTranslation(translation)
     }
 
-    // v16 - Screen calls this at line 282, must exist
+    // FIXED: Actually sync from Repository -> Worker /models
     fun refreshModels(context: Context) {
-        // Worker v16 /models returns real list, but we already have static real list.
-        // Keep it as no-op that ensures state is not empty, so Screen never crashes.
-        if (_state.value.availableModels.isEmpty()) {
-            _state.update { it.copy(availableModels = listOf("Auto", "Groq", "Gemini", "OpenRouter"), selectedModel = "Auto") }
-        }
         viewModelScope.launch {
             runCatching { aiRepository.refreshModels(context) }
+            // Repository now has real list, e.g. ["groq-llama...", "gemini-...", ...]
+            val real = aiRepository.availableModels
+            if (real.isNotEmpty()) {
+                // UI labels: Auto + pretty names, but keep ids for sending
+                // For now show Auto + raw ids - Screen maps them back via toWorkerModel
+                val labels = listOf("Auto") + real.map { prettyLabel(it) }
+                _state.update { it.copy(availableModels = labels) }
+                // If selected model disappeared, reset to Auto
+                val current = _state.value.selectedModel
+                if (current != "Auto" && current !in labels) {
+                    _state.update { it.copy(selectedModel = "Auto") }
+                    aiRepository.setSelectedModel("")
+                }
+            }
         }
     }
 
-    // v16 - Screen calls setModel() at 425 + 513, must exist
+    private fun prettyLabel(id: String): String {
+        val lower = id.lowercase()
+        return when {
+            "groq" in lower -> "Groq"
+            "gemini" in lower -> "Gemini"
+            "openrouter" in lower -> "OpenRouter"
+            "claude" in lower -> "Claude"
+            "gpt" in lower || "openai" in lower -> "GPT"
+            "llama" in lower -> "Llama"
+            else -> id
+        }
+    }
+
+    // FIXED: Map UI label -> Worker id BEFORE saving to Repository
     fun setModel(model: String) = setSelectedModel(model)
     fun setSelectedModel(model: String) {
         if (model.isBlank()) return
-        _state.update { it.copy(selectedModel = model) }
-        aiRepository.setSelectedModel(model)
+        val label = model.trim()
+        val workerId = toWorkerModel(label)
+        _state.update { it.copy(selectedModel = label) }
+        aiRepository.setSelectedModel(workerId)
     }
 
     // Map UI label -> Worker id: Auto="" , Groq="groq", Gemini="gemini", OpenRouter="openrouter"
@@ -154,7 +178,6 @@ class ChatViewModel(
         }
     }
 
-    // v16 - Screen at 514 calls send(..., model = ...) - must accept 5th param
     fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String? = null) {
         val q = question.trim(); if (q.isBlank()) return; if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
@@ -174,7 +197,6 @@ class ChatViewModel(
             val userMsg = ChatMessage(text = q, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis())) }
-            // v16 follow-up: 12, was 6
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(12)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
