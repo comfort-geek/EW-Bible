@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,7 +74,6 @@ fun OpenEWTab(
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
-    // NEW: Step 2 - which book's chapters to show. Null = no chapter sheet.
     var chapterPickerBook by remember { mutableStateOf<BookInfo?>(null) }
 
     var selectedVerse by remember { mutableStateOf<String?>(null) }
@@ -86,7 +84,6 @@ fun OpenEWTab(
     val scope = rememberCoroutineScope()
     var totalDrag by remember { mutableStateOf(0f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val chapterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val onVerseClick: (String) -> Unit = { ref ->
         selectedVerse = ref
@@ -144,7 +141,7 @@ fun OpenEWTab(
         }
     }
 
-    // Verse popup
+    // Verse popup - KEPT, important: X + Read Bible stay here
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(normalizeRef(ref))?.displayName ?: normalizeRef(ref)
@@ -191,69 +188,70 @@ fun OpenEWTab(
         }
     }
 
-    // STEP 2: Chapter picker - bottom sheet, book name only, NO "Select Chapter"
+    // STEP 2: Chapter picker - FIXED like BibleTab: 320dp centered Dialog, all 4 rounded, transparent, NO X
     if (chapterPickerBook != null) {
         val book = chapterPickerBook!!
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { chapterPickerBook = null },
-            sheetState = chapterSheetState,
-            containerColor = Color.White,
-            contentColor = Color.Black,
-            scrimColor = Color.Transparent,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.6f)
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
+                    .fillMaxSize()
+                    .background(Color.Transparent)
+                    .clickable { chapterPickerBook = null },
+                contentAlignment = Alignment.Center
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    // ONLY book name - no "Select Chapter"
-                    Text(text = book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { chapterPickerBook = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.Black)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // Aligned grid - 6 per row, full width
-                val columns = 6
-                val chapters = (1..book.chapters).toList()
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Box(
+                    modifier = Modifier
+                        .width(320.dp)
+                        .heightIn(max = 520.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .clickable(enabled = false) { }
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
-                    items(chapters.chunked(columns)) { rowChapters ->
-                        Row(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(text = book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        Spacer(Modifier.height(12.dp))
+                        val columns = 5
+                        val chapters = (1..book.chapters).toList()
+                        LazyColumn(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            rowChapters.forEach { chap ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFFF3F4F6))
-                                        .border(0.5.dp, Color(0xFFE5E7EB), RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            chapterPickerBook = null
-                                            viewModel.loadChapter(book.id, chap)
-                                        },
-                                    contentAlignment = Alignment.Center
+                            items(chapters.chunked(columns)) { rowChapters ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = chap.toString(),
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.Black,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    rowChapters.forEach { chap ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFF3F4F6))
+                                                .border(0.5.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    chapterPickerBook = null
+                                                    viewModel.loadChapter(book.id, chap)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = chap.toString(),
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.Black,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                    repeat(columns - rowChapters.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
-                            }
-                            repeat(columns - rowChapters.size) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -262,26 +260,23 @@ fun OpenEWTab(
         }
     }
 
-    // STEP 1: Book picker - BOOKS ONLY, 160dp, no chapters, no dropdown
+    // STEP 1: Book picker - FIXED like BibleTab: 160dp, touches top + bottom, all 4 rounded, transparent, NO arrows
     if (showPicker) {
         Dialog(
             onDismissRequest = { showPicker = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Transparent)
-                        .clickable { showPicker = false }
-                )
+            Box(modifier = Modifier.fillMaxSize().background(Color.Transparent).clickable { showPicker = false }) {
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(160.dp) // BACK TO 160dp - books only, no grid to fit
-                        .fillMaxHeight(1f)
+                        .width(160.dp)
+                        .fillMaxHeight()
                         .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = 0.dp, bottom = 0.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
+                        .clickable(enabled = false) { }
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -301,14 +296,14 @@ fun OpenEWTab(
                         items(otBooks) { book ->
                             BookRow(book = book, onClick = {
                                 showPicker = false
-                                chapterPickerBook = book // Open Step 2
+                                chapterPickerBook = book
                             })
                         }
                         item { SectionHeader("New Testament") }
                         items(ntBooks) { book ->
                             BookRow(book = book, onClick = {
                                 showPicker = false
-                                chapterPickerBook = book // Open Step 2
+                                chapterPickerBook = book
                             })
                         }
                         item { Spacer(Modifier.height(24.dp)) }
@@ -433,30 +428,19 @@ private fun SectionHeader(title: String) {
     )
 }
 
-// SIMPLIFIED: Book only, no expansion, no chapters, no dropdown
+// FIXED: Book only, NO arrow
 @Composable
 private fun BookRow(
     book: BookInfo,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = book.name,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.Black,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.weight(1f)
-        )
-        Icon(
-            Icons.Default.KeyboardArrowRight,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = Color.Black
-        )
-    }
+    Text(
+        text = book.name,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color.Black,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 9.dp)
+    )
 }
