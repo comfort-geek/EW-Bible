@@ -44,40 +44,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SOURCE_NUM_REGEX = Regex("(?m)^Source\\s*\\d+\\s*[-:.]\\s*")
-private val SOURCE_NUM2_REGEX = Regex("(?m)^\\d+\\.\\s*Source\\s*[-:.]\\s*")
-private val NUM_BEFORE_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\.\\s*(?=\\[)")
-private val NUM_PAREN_BEFORE_BRACKET_REGEX = Regex("(?m)^\\s*\\d+\\)\\s*(?=\\[)")
-private val QUOTE_REGEX = Regex("(?m)^\\s*>\\s*")
 private val HEADING_MD_REGEX = Regex("(?m)^#{1,6}\\s*(.+)$")
 private val BOLD_MD_REGEX = Regex("\\*\\*(.+?)\\*\\*")
 private val BOLD_COUNT_REGEX = Regex("\\*\\*")
 private val UNDER_BOLD_REGEX = Regex("__(.+?)__")
 private val BULLET_REGEX = Regex("(?m)^\\s*\\*\\s+")
-private val ITALIC_STAR_REGEX = Regex("(?<!\\*)\\*([^\\*\\n]+?)\\*(?!\\*)")
-private val ITALIC_UNDER_REGEX = Regex("_(.+?)_")
 private val HR_REGEX = Regex("(?m)^---\\s*$")
 private val TRAILING_HASH_REGEX = Regex("#+\\s*$")
 private val LINK_MD_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""")
-private val RAW_URL_REGEX = Regex("""https?://[^\s)]+""")
-private val SOURCES_HEADING_REGEX = Regex("(?m)^\\s*(?:#{1,6}\\s*)?\\*\\*Sources\\*\\*\\s*:?\\s*$|^\\s*Sources\\s*:?\\s*$")
-private val SOURCE_EXTRACT_REGEX = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
 private val LINK_TEXT_REGEX = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\((https?://[^)]+)\)|(https?://[^\s)]+)""")
 private val BOLD_CLEAN_REGEX = Regex("\\*\\*(.+?)\\*\\*")
 private val UNDER_CLEAN_REGEX = Regex("__(.+?)__")
 
-private fun cleanSourceNumbering(text: String): String {
-    return text
-        .replace(SOURCE_NUM_REGEX, "")
-        .replace(SOURCE_NUM2_REGEX, "")
-        .replace(NUM_BEFORE_BRACKET_REGEX, "")
-        .replace(NUM_PAREN_BEFORE_BRACKET_REGEX, "")
-}
-
+// Render only. No hiding sources, no stripping links, no forcing bold.
+// Worker decides what to show.
 private fun cleanMarkdownForDisplay(text: String): String {
-    var t = cleanSourceNumbering(text)
-    t = t.replace(QUOTE_REGEX, "")
-    t = t.replace(">", "")
+    var t = text
     t = t.replace(HEADING_MD_REGEX, "**$1**")
     t = t.replace("```", "")
     t = t.replace(HR_REGEX, "")
@@ -86,26 +68,8 @@ private fun cleanMarkdownForDisplay(text: String): String {
         val last = t.lastIndexOf("**")
         if (last >= 0) t = t.removeRange(last, last + 2)
     }
-    val bolds = mutableListOf<String>()
-    t = BOLD_MD_REGEX.replace(t) { match ->
-        bolds.add(match.groupValues[1])
-        "\u0000BOLD${bolds.size - 1}\u0000"
-    }
-    val bolds2 = mutableListOf<String>()
-    t = UNDER_BOLD_REGEX.replace(t) { match ->
-        bolds2.add(match.groupValues[1])
-        "\u0000BOLD2${bolds2.size - 1}\u0000"
-    }
     t = t.replace(BULLET_REGEX, "• ")
-    t = ITALIC_STAR_REGEX.replace(t) { "**${it.groupValues[1]}**" }
-    t = ITALIC_UNDER_REGEX.replace(t) { "**${it.groupValues[1]}**" }
     t = t.replace("`", "")
-    bolds.forEachIndexed { index, bold ->
-        t = t.replace("\u0000BOLD$index\u0000", "**$bold**")
-    }
-    bolds2.forEachIndexed { index, bold ->
-        t = t.replace("\u0000BOLD2$index\u0000", "**$bold**")
-    }
     t = t.replace(TRAILING_HASH_REGEX, "")
     return t.trim()
 }
@@ -115,48 +79,6 @@ private fun cleanForCopy(text: String): String {
         .replace(BOLD_CLEAN_REGEX, "$1")
         .replace(UNDER_CLEAN_REGEX, "$1")
         .replace("*", "")
-}
-
-private data class SourceItem(val title: String, val url: String)
-
-private fun userAskedForSources(query: String): Boolean {
-    val q = query.lowercase()
-    return listOf(
-        "source", "sources", "link", "links", "reference", "references",
-        "citation", "citations", "cite", "where did you get",
-        "where is this from", "provide link", "give me link", "send link",
-        "show me the source", "share link", "url", "website",
-        "web", "online", "google", "search"
-    ).any { q.contains(it) }
-}
-
-private fun stripSourcesSection(text: String): String {
-    val match = SOURCES_HEADING_REGEX.find(text) ?: return text
-    return text.substring(0, match.range.first).trim()
-}
-
-private fun stripInlineLinks(text: String): String {
-    var t = text.replace(LINK_MD_REGEX, "$1")
-    t = t.replace(RAW_URL_REGEX, "")
-    return t
-}
-
-private fun splitSources(text: String): Pair<String, List<SourceItem>> {
-    val match = SOURCES_HEADING_REGEX.find(text) ?: return text to emptyList()
-    val main = text.substring(0, match.range.first).trim()
-    val raw = text.substring(match.range.last + 1).trim()
-    val sources = mutableListOf<SourceItem>()
-    SOURCE_EXTRACT_REGEX.findAll(raw).forEach { m ->
-        val url = m.groups[2]?.value ?: m.groups[3]?.value ?: return@forEach
-        val domain = domainOf(url)
-        sources.add(SourceItem(domain, url))
-    }
-    return main to sources.distinctBy { it.url }.take(3)
-}
-
-private fun domainOf(url: String): String {
-    return url.removePrefix("https://").removePrefix("http://")
-        .removePrefix("www.").substringBefore("/").substringBefore("?")
 }
 
 @Composable
@@ -187,10 +109,10 @@ private fun LinkText(
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(boldText) }
                     }
                     italicStar != null -> {
-                        withStyle(SpanStyle(fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)) { append(italicStar) }
+                        withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italicStar) }
                     }
                     italicUnder != null -> {
-                        withStyle(SpanStyle(fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)) { append(italicUnder) }
+                        withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italicUnder) }
                     }
                     linkTitle != null && linkUrl != null -> {
                         val finalUrl = linkUrl
@@ -244,20 +166,12 @@ private fun MessageBubble(
     textColor: Color,
     gold: Color,
     panel: Color,
-    showSources: Boolean = false,
     provider: String = "",
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val textForDisplay = remember(text, isUser, showSources) {
-        if (isUser || showSources) text else stripInlineLinks(stripSourcesSection(text))
-    }
-    val cleanTextForCopy = remember(textForDisplay) { cleanForCopy(textForDisplay) }
-    val (mainText, sources) = remember(textForDisplay, isUser, showSources) {
-        if (isUser || !showSources) textForDisplay to emptyList() else splitSources(textForDisplay)
-    }
+    val cleanTextForCopy = remember(text) { cleanForCopy(text) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
@@ -268,26 +182,7 @@ private fun MessageBubble(
                 .background(if (isUser) gold else panel, RoundedCornerShape(12.dp))
                 .padding(12.dp)
         ) {
-            Column {
-                LinkText(text = mainText, color = if (isUser) Color.White else textColor, modifier = Modifier.fillMaxWidth(), isUser = isUser)
-                if (sources.isNotEmpty()) {
-                    HorizontalDivider(modifier = Modifier.padding(top = 12.dp, bottom = 8.dp), color = Color(0xFFE0E0E0))
-                    Text(text = "Sources", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
-                    sources.forEach { s ->
-                        Text(
-                            text = s.title,
-                            fontSize = 13.sp,
-                            color = Color(0xFF1A73E8),
-                            textDecoration = TextDecoration.Underline,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                try { uriHandler.openUri(s.url) } catch (e: Exception) {
-                                    CrashReporter.recordNonFatal("AiChat-OpenSource", e)
-                                }
-                            }.padding(vertical = 5.dp)
-                        )
-                    }
-                }
-            }
+            LinkText(text = text, color = if (isUser) Color.White else textColor, modifier = Modifier.fillMaxWidth(), isUser = isUser)
         }
         if (!isUser) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -391,31 +286,10 @@ fun AiChatScreen(
         runCatching { listState.scrollToItem(totalItems - 1) }
     }
 
-    val showSourcesById = remember(state.messages) {
-        val map = mutableMapOf<String, Boolean>()
-        var lastUserAsked = false
-        for (msg in state.messages) {
-            if (msg.isUser) {
-                lastUserAsked = userAskedForSources(msg.text)
-                map[msg.id] = false
-            } else {
-                map[msg.id] = lastUserAsked
-            }
-        }
-        map
-    }
-    val lastUserAskedForStreaming = remember(state.messages) {
-        state.messages.lastOrNull { it.isUser }?.let { userAskedForSources(it.text) } ?: false
-    }
-    val displayStreaming = remember(state.streamingText, lastUserAskedForStreaming) {
-        if (lastUserAskedForStreaming) state.streamingText else stripInlineLinks(stripSourcesSection(state.streamingText))
-    }
-
     val gray = remember { Color.Gray }
     val titleText = "AI Mode"
     val thinkingText = "Thinking..."
     val headerRef = currentRef.ifBlank { state.currentBibleRef }
-    // Kept for logic / history - just not shown on screen anymore
     val currentChatTitle = state.chats.firstOrNull { it.id == state.currentChatId }?.title ?: ""
 
     if (showHistory) {
@@ -481,8 +355,6 @@ fun AiChatScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        // HIDDEN: faint black Nehemiah 1 under AI Mode - was currentChatTitle
-                        // Logic kept above, just not drawn. AI still gets context from headerRef / currentRef.
                     }
                     if (headerRef.isNotBlank()) {
                         Text(
@@ -534,7 +406,6 @@ fun AiChatScreen(
                             textColor = textColor,
                             gold = gold,
                             panel = panel,
-                            showSources = showSourcesById[msg.id] ?: false,
                             provider = msg.provider
                         )
                     }
@@ -543,7 +414,7 @@ fun AiChatScreen(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                                 Box(modifier = Modifier.fillMaxWidth(0.95f).background(panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
                                     if (state.streamingText.isNotEmpty()) {
-                                        LinkText(text = displayStreaming, color = textColor, modifier = Modifier.fillMaxWidth())
+                                        LinkText(text = state.streamingText, color = textColor, modifier = Modifier.fillMaxWidth())
                                     } else {
                                         Text(text = thinkingText, color = textColor, fontSize = 15.sp)
                                     }
