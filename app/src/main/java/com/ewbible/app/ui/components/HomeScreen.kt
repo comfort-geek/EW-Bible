@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -102,19 +103,31 @@ fun HomeScreen(
 
     Scaffold(
         modifier = modifier,
+        containerColor = Color.White, // CHANGED: keep whole screen light
         bottomBar = {
-            Row(
+            // CHANGED: White + shadow + top border = light & visible
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .shadow(8.dp, spotColor = Color.Black.copy(alpha = 0.12f))
+                    .background(Color.White)
+                    .border(
+                        width = 1.dp,
+                        color = Color(0xFFE5E7EB)
+                    )
             ) {
-                BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
-                BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
-                BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
-                BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
+                    BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
+                    BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
+                    BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
+                }
             }
         }
     ) { padding ->
@@ -157,14 +170,13 @@ private fun RowScope.BottomTab(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    // CHANGED: Black -> Faint dark blue pill
     val faintDarkBlue = Color(0xFFE2E9F7)
     val darkBlue = Color(0xFF1E3A8A)
-    val faintBorder = Color(0xFFC9D6F0)
+    val faintBorder = Color(0xFFD9E2F3)
     val selectedBg = faintDarkBlue
     val selectedText = darkBlue
-    val unselectedText = Color.Black
-    val unselectedBorder = faintBorder
+    val unselectedText = Color(0xFF4B5563) // CHANGED: Black -> soft dark grey, visible on white
+    val unselectedBorder = Color.Transparent // CHANGED: no border on unselected, cleaner on white
 
     Box(
         modifier = Modifier
@@ -182,7 +194,6 @@ private fun RowScope.BottomTab(
     ) {
         Text(
             text = title,
-            // CHANGED: 16.sp Bold -> 13.sp SemiBold - fixes compacted / clipped look
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (selected) selectedText else unselectedText,
