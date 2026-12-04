@@ -47,6 +47,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
@@ -73,18 +74,27 @@ fun OpenEWTab(
     var expandedBookId by remember { mutableStateOf<Int?>(null) }
 
     var selectedVerse by remember { mutableStateOf<String?>(null) }
-    // CHANGED: Cache - 2nd tap on same verse = instant, no reload
-    val verseCache = remember { mutableStateMapOf<String, String?>() }
+    var popupText by remember { mutableStateOf<String?>(null) }
     var popupLoading by remember { mutableStateOf(false) }
+
+    // FIX: Cache - tap same verse again = instant, no DB
+    val verseCache = remember { mutableStateMapOf<String, String?>() }
+    val scope = rememberCoroutineScope()
 
     var totalDrag by remember { mutableStateOf(0f) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val onVerseClick: (String) -> Unit = { ref ->
-        // CHANGED: Don't re-set same ref, don't restart load
-        if (selectedVerse != ref) {
-            selectedVerse = ref
+        // FIX: Open sheet IMMEDIATELY, don't wait for DB
+        // If cached, show text instantly. If not, show Loading and fetch in background.
+        selectedVerse = ref
+        if (verseCache.containsKey(ref)) {
+            popupText = verseCache[ref]
+            popupLoading = false
+        } else {
+            popupText = null
+            popupLoading = true
         }
     }
 
@@ -96,26 +106,51 @@ fun OpenEWTab(
         listState.scrollToItem(0)
     }
 
-    // CHANGED: FAST POPUP - sheet opens immediately, verse loads in background on IO
+    // FIX: Preload ALL verse links in this chapter in background
+    // By the time user taps, it's already in verseCache = no lag
+    LaunchedEffect(state.html) {
+        if (state.html.isBlank()) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            val refs = VERSE_REGEX.findAll(state.html).map { it.value }.distinct().toList()
+            for (ref in refs) {
+                if (verseCache.containsKey(ref)) continue
+                try {
+                    val text = viewModel.getVerseText(ref)
+                    verseCache[ref] = text
+                    // If this is the currently open popup, update it live
+                    if (selectedVerse == ref) {
+                        popupText = text
+                        popupLoading = false
+                    }
+                } catch (_: Exception) { }
+            }
+        }
+    }
+
+    // FIX: Only fetch on tap if NOT already preloaded / cached
     LaunchedEffect(selectedVerse) {
         val ref = selectedVerse ?: return@LaunchedEffect
         if (verseCache.containsKey(ref)) {
+            popupText = verseCache[ref]
             popupLoading = false
             return@LaunchedEffect
         }
         popupLoading = true
-        val text = withContext(Dispatchers.IO) {
+        popupText = null
+        val text = try {
             viewModel.getVerseText(ref)
-        }
+        } catch (_: Exception) { null }
         verseCache[ref] = text
-        popupLoading = false
+        // Only update if user hasn't tapped another verse meanwhile
+        if (selectedVerse == ref) {
+            popupText = text
+            popupLoading = false
+        }
     }
 
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(ref)?.displayName ?: ref
-        // CHANGED: Read from cache, so UI shows instantly when cached
-        val popupText = verseCache[ref]
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
@@ -142,11 +177,9 @@ fun OpenEWTab(
                         .verticalScroll(rememberScrollState())
                 ) {
                     when {
-                        // CHANGED: Only show Loading if we really don't have it cached
-                        popupLoading && popupText == null -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
+                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
                         !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Normal)
-                        !popupLoading -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
-                        else -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
+                        else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
