@@ -9,9 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,7 +18,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -43,13 +39,12 @@ fun BibleTab(
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
-    var expandedBookId by remember { mutableStateOf<Int?>(null) }
+    var chapterPickerBook by remember { mutableStateOf<BookInfo?>(null) }
 
     var selectedVerse by remember { mutableStateOf<Int?>(null) }
     var showHighlightNotes by remember { mutableStateOf(false) }
     var showNotesEditor by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
-
     var totalDrag by remember { mutableStateOf(0f) }
 
     LaunchedEffect(state.bookId, state.chapter) {
@@ -58,33 +53,78 @@ fun BibleTab(
         showNotesEditor = false
         if (state.targetVerse != null) {
             val index = state.targetVerse!!
-            if (index < state.verses.size + 1) {
-                listState.scrollToItem(index)
-            }
+            if (index < state.verses.size + 1) listState.scrollToItem(index)
         } else {
             listState.scrollToItem(0)
         }
     }
 
+    // CHAPTER PANE - 320dp, centered, NO X, tap outside to close
+    if (chapterPickerBook != null) {
+        val book = chapterPickerBook!!
+        Dialog(
+            onDismissRequest = { chapterPickerBook = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Transparent)
+                    .clickable { chapterPickerBook = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier.width(320.dp).heightIn(max = 520.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .clickable(enabled = false) { }
+                        .padding(16.dp)
+                ) {
+                    Column {
+                        Text(book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        Spacer(Modifier.height(12.dp))
+                        val columns = 5
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items((1..book.chapters).toList().chunked(columns)) { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { chap ->
+                                        Box(
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFF3F4F6))
+                                                .clickable {
+                                                    chapterPickerBook = null
+                                                    viewModel.loadChapter(book.id, chap)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(chap.toString(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // BOOK PANE - 160dp, touches top + bottom, NO arrows, swipe left to close
     if (showPicker) {
         Dialog(
             onDismissRequest = { showPicker = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Transparent)
-                        .clickable { showPicker = false }
-                )
+            Box(modifier = Modifier.fillMaxSize().background(Color.Transparent).clickable { showPicker = false }) {
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
-                    modifier = Modifier
-                        .width(160.dp)
-                        .fillMaxHeight(1f)
+                    modifier = Modifier.width(160.dp).fillMaxHeight()
                         .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = 0.dp, bottom = 0.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
+                        .clickable(enabled = false) { }
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -97,20 +137,26 @@ fun BibleTab(
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     val allBooks = BookCatalog.books
-                    val otBooks = allBooks.take(39)
-                    val ntBooks = allBooks.drop(39)
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
-                        items(otBooks) { book ->
-                            BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                                showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                            })
+                        items(allBooks.take(39)) { book ->
+                            Text(
+                                book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    showPicker = false
+                                    chapterPickerBook = book
+                                }.padding(vertical = 9.dp)
+                            )
                         }
                         item { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
-                        items(ntBooks) { book ->
-                            BookRow(book, expandedBookId, { expandedBookId = if (expandedBookId == book.id) null else book.id }, { chap ->
-                                showPicker = false; expandedBookId = null; viewModel.loadChapter(book.id, chap)
-                            })
+                        items(allBooks.drop(39)) { book ->
+                            Text(
+                                book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    showPicker = false
+                                    chapterPickerBook = book
+                                }.padding(vertical = 9.dp)
+                            )
                         }
                         item { Spacer(Modifier.height(24.dp)) }
                     }
@@ -122,9 +168,8 @@ fun BibleTab(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
-                text = "${state.bookName} ${state.chapter} ▼",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+                "${state.bookName} ${state.chapter} ▼",
+                fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { showPicker = true }
             )
         }
@@ -138,15 +183,12 @@ fun BibleTab(
                     Spacer(Modifier.height(8.dp))
                     Text(state.error!!, fontSize = 14.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter, state.targetVerse) }) {
-                        Text("Retry")
-                    }
+                    Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter, state.targetVerse) }) { Text("Retry") }
                 }
             }
         } else {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
+                modifier = Modifier.fillMaxSize()
                     .pointerInput(state.bookId, state.chapter) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
@@ -191,12 +233,7 @@ fun BibleTab(
                             }
                         }
                     }
-
-                    items(
-                        state.verses,
-                        key = { it.verse },
-                        contentType = { "verse" }
-                    ) { verse ->
+                    items(state.verses, key = { it.verse }, contentType = { "verse" }) { verse ->
                         VerseRow(
                             verseNum = verse.verse,
                             verseText = verse.text,
@@ -229,15 +266,12 @@ fun BibleTab(
             containerColor = Color.White,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp).padding(bottom = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(text = "${state.bookName} ${state.chapter}:${selectedVerse}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${state.bookName} ${state.chapter}:${selectedVerse}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
                 val existingNote = notes[selectedVerse]
                 if (!existingNote.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(text = "🗒️ $existingNote", fontSize = 14.sp, color = Color(0xFF333333))
+                    Text("🗒️ $existingNote", fontSize = 14.sp, color = Color(0xFF333333))
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -299,80 +333,25 @@ private fun VerseRow(
 ) {
     val hasNote = !savedNote.isNullOrBlank()
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = Modifier.fillMaxWidth()
             .background(highlightColor ?: Color.Transparent)
-            .combinedClickable(
-                onClick = { if (hasNote) onTapNote() },
-                onLongClick = { onLongPress() }
-            )
+            .combinedClickable(onClick = { if (hasNote) onTapNote() }, onLongClick = { onLongPress() })
             .padding(bottom = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
         Text(
-            text = "$verseNum  $verseText",
+            "$verseNum  $verseText",
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * 1.5f).sp,
             modifier = Modifier.weight(1f, fill = false)
         )
         if (hasNote) {
             Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFFFF3CD))
-                    .clickable { onTapNote() },
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFFFFF3CD)).clickable { onTapNote() },
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = "🗒️", fontSize = 16.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun BookRow(
-    book: BookInfo,
-    expandedBookId: Int?,
-    onToggle: () -> Unit,
-    onChapter: (Int) -> Unit
-) {
-    val expanded = expandedBookId == book.id
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = book.name,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.Black,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = Color.Black
-            )
-        }
-        if (expanded) {
-            (1..book.chapters).forEach { chap ->
-                Text(
-                    text = "Chapter $chap",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color.Black,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 12.dp, top = 7.dp, bottom = 7.dp)
-                )
+                Text("🗒️", fontSize = 16.sp)
             }
         }
     }
