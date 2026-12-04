@@ -72,13 +72,13 @@ fun BibleTab(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize().clickable { showPicker = false })
-                // CHANGED: Menu smaller - 280dp, 88% height, left swipe to close ONLY
+                // CHANGED: Full-height left drawer - fits screen top to bottom, not half / floating
                 var pickerDrag by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(280.dp)
-                        .fillMaxHeight(0.88f)
-                        .align(Alignment.CenterStart)
+                        .width(320.dp)
+                        .fillMaxHeight(1f)
+                        .align(Alignment.TopStart)
                         .background(Color.White, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
@@ -139,7 +139,6 @@ fun BibleTab(
                 }
             }
         } else {
-            // Swipe still works here when menu is CLOSED - left = next, right = previous
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -247,7 +246,6 @@ fun BibleTab(
                         showHighlightNotes = false
                         showNotesEditor = true
                     }, contentAlignment = Alignment.Center) {
-                        // CHANGED: Purple -> Dark Blue
                         Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = DarkBlue)
                     }
                 }
@@ -271,7 +269,6 @@ fun BibleTab(
                     selectedVerse = selectedVerse,
                     noteText = noteText,
                     panel = MaterialTheme.colorScheme.surfaceVariant,
-                    // CHANGED: Was primary (gold-ish) -> Dark Blue
                     gold = DarkBlue,
                     textColor = MaterialTheme.colorScheme.onSurface,
                     onNoteTextChange = { noteText = it },
@@ -338,7 +335,6 @@ private fun BookRow(
     val expanded = expandedBookId == book.id
     Column {
         Row(
-            // CHANGED: 12dp -> 8dp, 16sp -> 15sp - same as OpenEW
             modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -349,7 +345,6 @@ private fun BookRow(
             (1..book.chapters).forEach { chap ->
                 Text(
                     text = "Chapter $chap",
-                    // CHANGED: 15sp -> 14sp, tighter padding
                     fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth().clickable { onChapter(chap) }.padding(start = 16.dp, top = 7.dp, bottom = 7.dp)
                 )
