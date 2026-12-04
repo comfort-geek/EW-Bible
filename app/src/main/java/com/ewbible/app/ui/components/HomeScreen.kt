@@ -54,12 +54,7 @@ fun HomeScreen(
 ) {
     val state by homeViewModel.state.collectAsState()
 
-    // FIX: plain remember, NOT rememberSaveable
-    // AI screen is NEVER restored after app close
     var showAiChat by remember { mutableStateOf(false) }
-
-    // FIX: Gate first frame - show white blank until pager is ready
-    // This kills the flash of Settings / last tab
     var isReady by remember { mutableStateOf(false) }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
@@ -74,33 +69,29 @@ fun HomeScreen(
 
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
 
-    // FIX: ALWAYS start on Bible (page 0), ignore restored selectedTab
+    // ALWAYS Bible = page 0, ignore any restored tab
     val pagerState = rememberPagerState(
         initialPage = 0,
         pageCount = { tabs.size }
     )
 
-    // FAST: No delay(50) - show instantly
+    // FIX: Force BIBLE BEFORE showing anything. No flash.
     LaunchedEffect(Unit) {
         homeViewModel.selectTab(HomeTab.BIBLE)
+        pagerState.scrollToPage(0)
         isReady = true
     }
 
-    LaunchedEffect(state.selectedTab) {
-        if (!isReady) return@LaunchedEffect
-        val target = tabs.indexOf(state.selectedTab)
-        if (target >= 0 && pagerState.currentPage != target) {
-            pagerState.scrollToPage(target)
-        }
-    }
+    // REMOVED: LaunchedEffect(state.selectedTab) -> pager
+    // That was the flash: restored SETTINGS pulled pager away from Bible.
+    // Now pager is source of truth, ViewModel only follows pager.
+
     LaunchedEffect(pagerState.currentPage) {
+        if (!isReady) return@LaunchedEffect
         val tab = tabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         if (tab != state.selectedTab) homeViewModel.selectTab(tab)
     }
 
-    // NOTE: setScreenContext is now done inside AiChatScreen, no duplicate call here
-
-    // FIX: Show blank white while settling - no flash of Settings
     if (!isReady) {
         Box(modifier = Modifier.fillMaxSize().background(Color.White))
         return
@@ -120,7 +111,6 @@ fun HomeScreen(
         modifier = modifier,
         containerColor = Color.White,
         bottomBar = {
-            // LIGHT: No shadow, no thick border - just hairline
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -170,8 +160,6 @@ fun HomeScreen(
                     onOpenChapter = { bookId, chapter ->
                         homeViewModel.openChapter(bookId, chapter)
                     },
-                    // FIXED: Only local showAiChat. Do NOT call parent onAskAiClick()
-                    // or AI will open twice.
                     onAskAiClick = {
                         showAiChat = true
                     },
