@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,11 +96,7 @@ fun HomeScreen(
         if (tab != state.selectedTab) homeViewModel.selectTab(tab)
     }
 
-    LaunchedEffect(showAiChat) {
-        if (showAiChat && currentRef.isNotBlank()) {
-            chatViewModel.setScreenContext(currentRef, "NKJV")
-        }
-    }
+    // NOTE: setScreenContext is now done inside AiChatScreen, no duplicate call here
 
     // FIX: Show blank white while settling - no flash of Settings
     if (!isReady) {
@@ -112,12 +107,9 @@ fun HomeScreen(
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
+            onBack = { showAiChat = false },
             currentRef = currentRef,
-            background = MaterialTheme.colorScheme.background,
-            textColor = MaterialTheme.colorScheme.onBackground,
-            gold = Color(0xFFC9A227),
-            panel = MaterialTheme.colorScheme.surfaceVariant,
-            onClose = { showAiChat = false }
+            translation = "NKJV"
         )
         return
     }
