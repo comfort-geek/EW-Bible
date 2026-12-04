@@ -224,11 +224,17 @@ fun AiChatScreen(
     var showHistory by remember { mutableStateOf(false) }
     var selectedTranslation by remember { mutableStateOf("NKJV") }
     val translations = remember { listOf("NKJV", "KJV", "NIV", "ESV", "CSB") }
+
+    // FIX: MODELS + FOLLOW-UP - model picker, synced with ViewModel
+    // Uses ViewModel models if available, else fallback list
+    val modelsFromState = try { state.availableModels } catch (e: Exception) { emptyList<String>() }
+    val models = if (modelsFromState.isNotEmpty()) modelsFromState else listOf("Gemini", "GPT", "Claude")
+    var selectedModel by remember { mutableStateOf(models.firstOrNull() ?: "Gemini") }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    // FIX: Keyboard focus - makes input sensitive / auto-open
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -264,6 +270,12 @@ fun AiChatScreen(
         if (selectedTranslation != state.currentTranslation) {
             selectedTranslation = state.currentTranslation
         }
+    }
+
+    // FIX: Sync selected model from ViewModel when it changes (e.g. after refreshModels)
+    LaunchedEffect(state.selectedModel) {
+        val vmModel = try { state.selectedModel } catch (e: Exception) { "" }
+        if (vmModel.isNotBlank() && vmModel != selectedModel) selectedModel = vmModel
     }
 
     LaunchedEffect(Unit) {
@@ -351,7 +363,9 @@ fun AiChatScreen(
     }
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = background,
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             Column(modifier = Modifier.background(background).statusBarsPadding()) {
                 Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -395,6 +409,25 @@ fun AiChatScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(t, color = if (isSelected) Color.White else textColor, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                        }
+                    }
+                }
+                // FIX: MODEL PICKER ROW - tap to switch model, history stays for follow-up
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Model:", color = gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    models.forEach { m ->
+                        val isSelected = selectedModel == m
+                        Box(
+                            modifier = Modifier.weight(1f).height(32.dp).background(if (isSelected) gold else panel, shape = RoundedCornerShape(16.dp))
+                                .clickable {
+                                    selectedModel = m
+                                    // Tell ViewModel so next send uses this model
+                                    runCatching { viewModel.setModel(m) }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(m, color = if (isSelected) Color.White else textColor, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -448,7 +481,6 @@ fun AiChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(background)
-                    .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -476,11 +508,13 @@ fun AiChatScreen(
                         val q = input.trim()
                         if (q.isBlank()) return@IconButton
                         val refToSend = currentRef.ifBlank { state.currentBibleRef }
-                        viewModel.send(q, refToSend, selectedImage, selectedTranslation)
+                        // FIX: FOLLOW-UP - stay in SAME chat, pass SAME model + history is in ViewModel
+                        // Do NOT call startNewChat() here
+                        runCatching { viewModel.setModel(selectedModel) }
+                        viewModel.send(q, refToSend, selectedImage, selectedTranslation, selectedModel)
                         input = ""
                         selectedImage = null
                         userAtBottom = true
-                        // FIX: Keep keyboard open for next message
                         focusRequester.requestFocus()
                         keyboardController?.show()
                     },
