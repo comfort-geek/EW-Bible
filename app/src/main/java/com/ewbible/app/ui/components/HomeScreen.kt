@@ -59,8 +59,6 @@ fun HomeScreen(
 
     val bibleState by bibleViewModel.state.collectAsState()
 
-    // FIXED: tapped verse from Search / Open EW wins, else Bible tab ref
-    // Old .ifBlank {} never ran because "Genesis 1" is never blank
     val currentRef = remember(bibleState.bookName, bibleState.chapter, state.currentRef) {
         if (state.currentRef.isNotBlank()) state.currentRef
         else "${bibleState.bookName} ${bibleState.chapter}"
@@ -85,7 +83,6 @@ fun HomeScreen(
 
     LaunchedEffect(showAiChat) {
         if (showAiChat && currentRef.isNotBlank()) {
-            // KEPT: NKJV is main - DB is NKJV, other translations are model memory
             chatViewModel.setScreenContext(currentRef, "NKJV")
         }
     }
@@ -160,11 +157,14 @@ private fun RowScope.BottomTab(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    // CHANGED: No gold - Black instead, to match Search pills
-    val selectedBg = Color.Black
-    val selectedText = Color.White
+    // CHANGED: Black -> Faint dark blue pill
+    val faintDarkBlue = Color(0xFFE2E9F7)
+    val darkBlue = Color(0xFF1E3A8A)
+    val faintBorder = Color(0xFFC9D6F0)
+    val selectedBg = faintDarkBlue
+    val selectedText = darkBlue
     val unselectedText = Color.Black
-    val unselectedBorder = Color.Black
+    val unselectedBorder = faintBorder
 
     Box(
         modifier = Modifier
@@ -172,7 +172,7 @@ private fun RowScope.BottomTab(
             .height(52.dp)
             .padding(horizontal = 1.dp)
             .clip(shape)
-            .background(if (selected) selectedBg else MaterialTheme.colorScheme.surfaceVariant)
+            .background(if (selected) selectedBg else Color.Transparent)
             .border(width = 1.dp, color = if (selected) selectedBg else unselectedBorder, shape = shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -182,8 +182,9 @@ private fun RowScope.BottomTab(
     ) {
         Text(
             text = title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            // CHANGED: 16.sp Bold -> 13.sp SemiBold - fixes compacted / clipped look
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
             softWrap = false
