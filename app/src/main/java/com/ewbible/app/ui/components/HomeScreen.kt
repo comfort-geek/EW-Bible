@@ -58,8 +58,12 @@ fun HomeScreen(
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
     val bibleState by bibleViewModel.state.collectAsState()
+
+    // FIXED: tapped verse from Search / Open EW wins, else Bible tab ref
+    // Old .ifBlank {} never ran because "Genesis 1" is never blank
     val currentRef = remember(bibleState.bookName, bibleState.chapter, state.currentRef) {
-        "${bibleState.bookName} ${bibleState.chapter}".ifBlank { state.currentRef }
+        if (state.currentRef.isNotBlank()) state.currentRef
+        else "${bibleState.bookName} ${bibleState.chapter}"
     }
 
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
@@ -81,6 +85,7 @@ fun HomeScreen(
 
     LaunchedEffect(showAiChat) {
         if (showAiChat && currentRef.isNotBlank()) {
+            // KEPT: NKJV is main - DB is NKJV, other translations are model memory
             chatViewModel.setScreenContext(currentRef, "NKJV")
         }
     }
