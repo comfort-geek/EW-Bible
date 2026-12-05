@@ -1,11 +1,11 @@
 package com.ewbible.app.data.database
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.entity.BookEntity
@@ -60,9 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
                 try {
                     val db = database.openHelper.writableDatabase
                     val verseCount = countRows(db, "bible")
-                    if (verseCount == 0L) {
-                        seedBibleData(appContext, db)
-                    }
+                    if (verseCount == 0L) seedBibleData(appContext, db)
 
                     val seededCount = countRows(db, "bible")
                     check(seededCount > 0L) {
@@ -79,13 +77,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        private fun countRows(db: SQLiteDatabase, table: String): Long =
-            db.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { cursor ->
+        private fun countRows(db: SupportSQLiteDatabase, table: String): Long =
+            db.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
                 check(cursor.moveToFirst()) { "Could not count rows in $table" }
                 cursor.getLong(0)
             }
 
-        private fun seedBibleData(context: Context, db: SQLiteDatabase) {
+        private fun seedBibleData(context: Context, db: SupportSQLiteDatabase) {
             val seedFile = File(context.cacheDir, "ewbible_seed.db")
             var attached = false
             try {

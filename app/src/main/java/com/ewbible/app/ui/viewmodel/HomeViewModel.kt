@@ -42,47 +42,19 @@ class HomeViewModel(
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
-    private val _allVerses = MutableStateFlow<List<BibleEntity>>(emptyList())
-    val allVerses: StateFlow<List<BibleEntity>> = _allVerses.asStateFlow()
-    private var versesLoaded = false
-
     init {
-        // FIX: Always start on Bible, never restore last tab
         _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
-    }
-
-    fun ensureVersesLoaded() {
-        if (versesLoaded) return
-        versesLoaded = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val verses = try { dao.getAllVersesSync() } catch (e: Exception) { emptyList() }
-            withContext(Dispatchers.Main) { _allVerses.value = verses }
-        }
     }
 
     suspend fun searchVerses(query: String): List<BibleEntity> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.length < 2) return@withContext emptyList()
-        try {
-            val verses = if (versesLoaded) {
-                _allVerses.value
-            } else {
-                val loaded = dao.getAllVersesSync()
-                versesLoaded = true
-                _allVerses.value = loaded
-                loaded
-            }
-            verses.filter { it.text.contains(q, ignoreCase = true) }.take(100)
-        } catch (e: Exception) {
-            emptyList()
-        }
+        runCatching { dao.searchVerses(q) }.getOrDefault(emptyList())
     }
 
     fun selectTab(tab: HomeTab) {
         if (_state.value.selectedTab == tab) return
         _state.value = _state.value.copy(selectedTab = tab)
-        if (tab == HomeTab.SEARCH) ensureVersesLoaded()
-        // FIX: Do NOT save tab anywhere - always reopen on Bible
     }
 
     fun setOnline(online: Boolean) {
