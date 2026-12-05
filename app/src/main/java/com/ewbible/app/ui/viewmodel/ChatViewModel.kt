@@ -208,12 +208,10 @@ class ChatViewModel(
         }
     }
 
-    // FIXED - FINAL RULE:
-    // 1. ALWAYS hit DB for Bible context - NKJV is the base DB, for ANY translation
-    // 2. Quotes ONLY: if user asks in NIV/KJV/ESV/CSB or Compare, quotes must come from that translation, NOT from DB NKJV text
-    // 3. Bible + NKJV -> DB exact, quotes NKJV
-    // 4. Bible + Compare -> DB NKJV for context + AI provides quotes for other translations
-    // 5. Other topic / Internet search -> NO DB at all
+    // FINAL RULE - MATCHES WORKER WITH LIVE SEARCH:
+    // 1. ALWAYS hit DB for Bible context - NKJV is base DB, for ANY translation
+    // 2. Quotes ONLY: NKJV = DB exact. NIV/KJV/ESV/CSB or Compare = Worker MUST search internet (Tavily/LangSearch/TinyFish/Wikipedia), NEVER memory
+    // 3. Other topic / Internet -> NO DB
     private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String): String {
         val trans = translation.uppercase()
         val qLower = question.lowercase().trim()
@@ -256,20 +254,17 @@ class ChatViewModel(
                 qLower.contains("csb") ||
                 qLower.contains("kjv")
 
-        // RULE 5: Other topic / Internet -> NO DB
         if (!isBibleTopic && !isCompare) {
             return ""
         }
 
-        // RULE 1: ALWAYS DB - DB is NKJV only, used as CONTEXT for any translation
-        // No early return for NIV/KJV/ESV/CSB anymore.
         val dbTranslation = "NKJV"
 
-        // RULE 2: Quote instruction - only quotes switch translation, context stays DB
+        // This string is read by the Worker - it must trigger live search, not memory
         val quoteInstruction = when {
-            isCompare -> "IMPORTANT - QUOTES: This DB context is NKJV for understanding only. For COMPARISON, quote each verse in EACH requested translation separately. Do NOT present NKJV text as NIV/KJV/ESV/CSB text. Use your own knowledge for the non-NKJV quotes."
-            trans != "NKJV" -> "IMPORTANT - QUOTES: This DB context is NKJV for understanding only. The user selected translation is $trans. When you QUOTE a verse, quote it in $trans, NOT in NKJV. Do NOT present NKJV text as $trans text. Use your own knowledge for the $trans quote. Use the DB context only for meaning / summary / explanation."
-            else -> "Quotes must be in NKJV, exactly from the DB context below."
+            isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found on the web (e.g. biblegateway.com / youversion.com). Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
+            trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found on the web (e.g. biblegateway.com / youversion.com). Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
+            else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
         }
 
         return runCatching {
