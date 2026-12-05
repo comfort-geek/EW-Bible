@@ -53,7 +53,6 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
-
     var showAiChat by remember { mutableStateOf(false) }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
@@ -150,12 +149,8 @@ fun HomeScreen(
                     onResultClick = { homeViewModel.openVerse(it) }
                 )
                 HomeTab.SETTINGS -> SettingsScreen(
-                    onOpenChapter = { bookId, chapter ->
-                        homeViewModel.openChapter(bookId, chapter)
-                    },
-                    onAskAiClick = {
-                        showAiChat = true
-                    },
+                    onOpenChapter = { bookId, chapter -> homeViewModel.openChapter(bookId, chapter) },
+                    onAskAiClick = { showAiChat = true },
                     preferences = preferences,
                     dao = dao
                 )
@@ -173,8 +168,6 @@ private fun RowScope.BottomTab(
     val shape = RoundedCornerShape(10.dp)
     val selectedBg = Color(0xFFEEF2FB)
     val darkBlue = Color(0xFF1E3A8A)
-    val selectedText = darkBlue
-    val unselectedText = Color(0xFF6B7280)
 
     Box(
         modifier = Modifier
@@ -193,7 +186,7 @@ private fun RowScope.BottomTab(
             text = title,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (selected) selectedText else unselectedText,
+            color = if (selected) darkBlue else Color(0xFF6B7280),
             maxLines = 1,
             softWrap = false
         )
