@@ -42,8 +42,6 @@ data class ChatState(
     val streamingText: String = "",
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV",
-    // FIXED: Real models from Worker. UI shows labels, Worker gets ids.
-    // First item is always "Auto" = "" to Worker.
     val availableModels: List<String> = listOf("Auto"),
     val selectedModel: String = "Auto"
 )
@@ -78,18 +76,13 @@ class ChatViewModel(
         if (translation.isNotBlank()) setChatTranslation(translation)
     }
 
-    // FIXED: Actually sync from Repository -> Worker /models
     fun refreshModels(context: Context) {
         viewModelScope.launch {
             runCatching { aiRepository.refreshModels(context) }
-            // Repository now has real list, e.g. ["groq-llama...", "gemini-...", ...]
             val real = aiRepository.availableModels
             if (real.isNotEmpty()) {
-                // UI labels: Auto + pretty names, but keep ids for sending
-                // For now show Auto + raw ids - Screen maps them back via toWorkerModel
                 val labels = listOf("Auto") + real.map { prettyLabel(it) }
                 _state.update { it.copy(availableModels = labels) }
-                // If selected model disappeared, reset to Auto
                 val current = _state.value.selectedModel
                 if (current != "Auto" && current !in labels) {
                     _state.update { it.copy(selectedModel = "Auto") }
@@ -112,7 +105,6 @@ class ChatViewModel(
         }
     }
 
-    // FIXED: Map UI label -> Worker id BEFORE saving to Repository
     fun setModel(model: String) = setSelectedModel(model)
     fun setSelectedModel(model: String) {
         if (model.isBlank()) return
@@ -122,7 +114,6 @@ class ChatViewModel(
         aiRepository.setSelectedModel(workerId)
     }
 
-    // Map UI label -> Worker id: Auto="" , Groq="groq", Gemini="gemini", OpenRouter="openrouter"
     private fun toWorkerModel(label: String): String = when (label.trim().lowercase()) {
         "auto", "" -> ""
         "groq" -> "groq"
@@ -218,10 +209,11 @@ class ChatViewModel(
     }
 
     // FIXED - FINAL RULE:
-    // 1. Bible + NKJV -> DB exact
-    // 2. Bible + NIV/KJV/ESV/CSB -> NO DB, AI from itself
-    // 3. Bible + Compare -> DB NKJV + AI others
-    // 4. Other topic / Internet search -> NO DB at all
+    // 1. ALWAYS hit DB for Bible context - NKJV is the base DB, for ANY translation
+    // 2. Quotes ONLY: if user asks in NIV/KJV/ESV/CSB or Compare, quotes must come from that translation, NOT from DB NKJV text
+    // 3. Bible + NKJV -> DB exact, quotes NKJV
+    // 4. Bible + Compare -> DB NKJV for context + AI provides quotes for other translations
+    // 5. Other topic / Internet search -> NO DB at all
     private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String): String {
         val trans = translation.uppercase()
         val qLower = question.lowercase().trim()
@@ -232,10 +224,8 @@ class ChatViewModel(
                 qLower.contains("vs ") ||
                 qLower.contains("versus")
 
-        // --- Is this a Bible question? ---
         val hasVerseRef = questionRef != null
 
-        // Follow-up about the on-screen passage: "explain this", "what does this mean", "summarize this"
         val isAboutThisPassage = qLower.contains("this passage") ||
                 qLower.contains("this verse") ||
                 qLower.contains("this chapter") ||
@@ -266,23 +256,26 @@ class ChatViewModel(
                 qLower.contains("csb") ||
                 qLower.contains("kjv")
 
-        // RULE 4: Other topic / Internet -> NO DB
-        // This covers: "search internet for...", "latest news", "cook rice", "photosynthesis", etc.
-        // Because they are NOT Bible, we return "" here.
+        // RULE 5: Other topic / Internet -> NO DB
         if (!isBibleTopic && !isCompare) {
             return ""
         }
 
-        // RULE 2: Bible but NOT NKJV -> NO DB, let AI provide NIV/KJV/ESV/CSB
-        if (trans != "NKJV" && !isCompare) {
-            return ""
-        }
-
-        // RULE 1 + 3: NKJV, or Compare -> DB is always NKJV
+        // RULE 1: ALWAYS DB - DB is NKJV only, used as CONTEXT for any translation
+        // No early return for NIV/KJV/ESV/CSB anymore.
         val dbTranslation = "NKJV"
+
+        // RULE 2: Quote instruction - only quotes switch translation, context stays DB
+        val quoteInstruction = when {
+            isCompare -> "IMPORTANT - QUOTES: This DB context is NKJV for understanding only. For COMPARISON, quote each verse in EACH requested translation separately. Do NOT present NKJV text as NIV/KJV/ESV/CSB text. Use your own knowledge for the non-NKJV quotes."
+            trans != "NKJV" -> "IMPORTANT - QUOTES: This DB context is NKJV for understanding only. The user selected translation is $trans. When you QUOTE a verse, quote it in $trans, NOT in NKJV. Do NOT present NKJV text as $trans text. Use your own knowledge for the $trans quote. Use the DB context only for meaning / summary / explanation."
+            else -> "Quotes must be in NKJV, exactly from the DB context below."
+        }
 
         return runCatching {
             val sb = StringBuilder()
+            sb.append("User selected translation: $trans\n")
+            sb.append("$quoteInstruction\n\n")
             if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             sb.toString().trim()
