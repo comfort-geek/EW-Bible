@@ -55,7 +55,6 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
 
     var showAiChat by remember { mutableStateOf(false) }
-    var isReady by remember { mutableStateOf(false) }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
@@ -69,24 +68,17 @@ fun HomeScreen(
 
     val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
 
-    // ALWAYS Bible = page 0
     val pagerState = rememberPagerState(
         initialPage = 0,
         pageCount = { tabs.size }
     )
 
-    // FIX: Force BIBLE BEFORE showing anything. No flash.
     LaunchedEffect(Unit) {
         homeViewModel.selectTab(HomeTab.BIBLE)
         pagerState.scrollToPage(0)
-        isReady = true
     }
 
-    // FIX: ADD THIS BACK - pager follows ViewModel AFTER ready.
-    // Needed for openVerse / openChapter / openVerseRef -> jump to Bible.
-    // Safe, no flash: ViewModel always starts on BIBLE, never restores.
     LaunchedEffect(state.selectedTab) {
-        if (!isReady) return@LaunchedEffect
         val target = tabs.indexOf(state.selectedTab)
         if (target >= 0 && pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
@@ -94,14 +86,8 @@ fun HomeScreen(
     }
 
     LaunchedEffect(pagerState.currentPage) {
-        if (!isReady) return@LaunchedEffect
         val tab = tabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         if (tab != state.selectedTab) homeViewModel.selectTab(tab)
-    }
-
-    if (!isReady) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.White))
-        return
     }
 
     if (showAiChat) {
