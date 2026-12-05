@@ -1,6 +1,8 @@
 package com.ewbible.app.data.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -34,69 +36,97 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bibleDao(): BibleDao
 
     companion object {
+        private const val TAG = "AppDatabase"
+        private const val DATABASE_NAME = "ewbible.db"
+        private const val SEED_ASSET = "ewbible_seed.db"
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
-                val ctx = context.applicationContext
-                val instance = Room.databaseBuilder(
-                    ctx,
+            INSTANCE?.let { return it }
+            return synchronized(this) {
+                INSTANCE?.let { return@synchronized it }
+
+                val appContext = context.applicationContext
+                val database = Room.databaseBuilder(
+                    appContext,
                     AppDatabase::class.java,
-                    "ewbible.db"
+                    DATABASE_NAME
                 )
                     .fallbackToDestructiveMigration(true)
                     .build()
 
                 try {
-                    val db = instance.openHelper.writableDatabase
-                    var count = 0L
-                    db.query("SELECT COUNT(*) FROM bible").use { c ->
-                        if (c.moveToFirst()) count = c.getLong(0)
+                    val db = database.openHelper.writableDatabase
+                    val verseCount = countRows(db, "bible")
+                    if (verseCount == 0L) {
+                        seedBibleData(appContext, db)
                     }
-                    if (count == 0L) {
-                        val seedFile = File(ctx.cacheDir, "seed.db")
-                        ctx.assets.open("ewbible_seed.db").use { input ->
-                            FileOutputStream(seedFile).use { out -> input.copyTo(out) }
-                        }
-                        db.execSQL("ATTACH DATABASE '${seedFile.absolutePath}' AS seed")
 
-                        // books: 4 cols, matches
-                        try { db.execSQL("INSERT INTO books SELECT * FROM seed.books") } catch (e: Exception) { android.util.Log.e("SEED", "books", e) }
-
-                        // bible: 7 cols in seed, Room has auto id -> explicit columns
-                        try {
-                            db.execSQL("INSERT INTO bible (bookId, chapter, verse, text, summary, whatHappened, application) SELECT book_id, chapter, verse, text, summary, what_happened, application FROM seed.bible")
-                        } catch (e1: Exception) {
-                            try {
-                                db.execSQL("INSERT INTO bible (book_id, chapter, verse, text, summary, what_happened, application) SELECT book_id, chapter, verse, text, summary, what_happened, application FROM seed.bible")
-                            } catch (e2: Exception) { android.util.Log.e("SEED", "bible failed", e2) }
-                        }
-
-                        // commentary: 3 cols in seed, Room has auto id -> explicit columns, BLOB stays BLOB
-                        try {
-                            db.execSQL("INSERT INTO commentary (bookId, chapter, htmlCompressed) SELECT book_id, chapter, html_compressed FROM seed.commentary")
-                        } catch (e1: Exception) {
-                            try {
-                                db.execSQL("INSERT INTO commentary (book_id, chapter, html_compressed) SELECT book_id, chapter, html_compressed FROM seed.commentary")
-                            } catch (e2: Exception) { android.util.Log.e("SEED", "commentary failed", e2) }
-                        }
-
-                        // rest: try SELECT *
-                        val rest = listOf("chats", "messages", "highlights", "notes", "reading_plan_progress")
-                        for (table in rest) {
-                            try { db.execSQL("INSERT INTO $table SELECT * FROM seed.$table") } catch (e: Exception) { android.util.Log.e("SEED", "seed failed for $table", e) }
-                        }
-
-                        db.execSQL("DETACH DATABASE seed")
-                        seedFile.delete()
+                    val seededCount = countRows(db, "bible")
+                    check(seededCount > 0L) {
+                        "Bible database contains no verses after initialization. Check the $SEED_ASSET asset and its schema."
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("SEED", "seed failed", e)
+                    Log.i(TAG, "Database ready: $seededCount Bible verses")
+                    INSTANCE = database
+                    database
+                } catch (e: Throwable) {
+                    database.close()
+                    Log.e(TAG, "Database initialization failed", e)
+                    throw IllegalStateException("Could not initialize the Bible database: ${e.message}", e)
                 }
+            }
+        }
 
-                INSTANCE = instance
-                instance
+        private fun countRows(db: SQLiteDatabase, table: String): Long =
+            db.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { cursor ->
+                check(cursor.moveToFirst()) { "Could not count rows in $table" }
+                cursor.getLong(0)
+            }
+
+        private fun seedBibleData(context: Context, db: SQLiteDatabase) {
+            val seedFile = File(context.cacheDir, "ewbible_seed.db")
+            var attached = false
+            try {
+                seedFile.delete()
+                context.assets.open(SEED_ASSET).use { input ->
+                    FileOutputStream(seedFile).use { output -> input.copyTo(output) }
+                }
+                check(seedFile.length() > 0L) { "Seed asset was empty" }
+
+                val escapedPath = seedFile.absolutePath.replace("'", "''")
+                db.execSQL("ATTACH DATABASE '$escapedPath' AS bible_seed")
+                attached = true
+
+                // Import required content as one transaction so a failed seed cannot
+                // leave a partially initialized database that appears healthy.
+                db.beginTransaction()
+                try {
+                    db.execSQL("INSERT OR REPLACE INTO books (id, `key`, name, testament) SELECT id, `key`, name, testament FROM bible_seed.books")
+                    db.execSQL("INSERT OR REPLACE INTO bible (book_id, chapter, verse, text, summary, what_happened, application) SELECT book_id, chapter, verse, text, summary, what_happened, application FROM bible_seed.bible")
+                    db.execSQL("INSERT OR REPLACE INTO commentary (book_id, chapter, html_compressed) SELECT book_id, chapter, html_compressed FROM bible_seed.commentary")
+
+                    val versesAfterImport = countRows(db, "bible")
+                    val booksAfterImport = countRows(db, "books")
+                    check(versesAfterImport > 0L) { "Seed import produced no Bible verses" }
+                    check(booksAfterImport >= 66L) { "Seed import produced only $booksAfterImport books" }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "Bible seed import failed", e)
+                throw IllegalStateException("Failed to seed Bible data: ${e.message}", e)
+            } finally {
+                if (attached) {
+                    try {
+                        db.execSQL("DETACH DATABASE bible_seed")
+                    } catch (detachError: Throwable) {
+                        Log.w(TAG, "Could not detach seed database", detachError)
+                    }
+                }
+                seedFile.delete()
             }
         }
     }
