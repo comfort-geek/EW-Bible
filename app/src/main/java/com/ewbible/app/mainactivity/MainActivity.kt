@@ -86,9 +86,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val link = parseDeepLink(intent)
-        if (link != null) {
-            pendingDeepLink = link
-        }
+        if (link != null) pendingDeepLink = link
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -135,7 +133,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         window.setBackgroundDrawableResource(android.R.color.white)
-
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
@@ -143,7 +140,6 @@ class MainActivity : ComponentActivity() {
             .isAppearanceLightStatusBars = true
 
         pendingDeepLink = parseDeepLink(intent)
-
         NetworkMonitor.start(applicationContext)
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
@@ -170,7 +166,11 @@ class MainActivity : ComponentActivity() {
                             CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
                             AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
                         } else {
-                            val nonFatal = try { CrashReporter.getLastNonFatalAsync(this@MainActivity) } catch (_: Throwable) { null }
+                            val nonFatal = try {
+                                CrashReporter.getLastNonFatalAsync(this@MainActivity)
+                            } catch (_: Throwable) {
+                                null
+                            }
                             if (nonFatal != null) {
                                 CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
                             }
@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
-                    crashText = current.savedCrash ?: ""
+                    crashText = current.savedCrash
                     showCrashDialog = true
                 }
             }
@@ -259,7 +259,8 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
                         failed != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp),
+                            Alignment.Center
                         ) {
                             Text(
                                 "Startup failed.\n\n$failed",
@@ -273,7 +274,8 @@ class MainActivity : ComponentActivity() {
                             CircularProgressIndicator()
                         }
                         current.startupError != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp),
+                            Alignment.Center
                         ) {
                             Text(
                                 "Database failed to open.\n\n${current.startupError}",
@@ -281,7 +283,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         current.dao != null -> {
-                            val dao = current.dao!!
+                            val dao = current.dao
                             val homeFactory = remember(dao) {
                                 HomeViewModelFactory(
                                     dao = dao,
@@ -329,8 +331,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 val request = NetworkRequest.Builder()
-                                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-                                try { cm.registerNetworkCallback(request, callback) } catch (e: Throwable) {
+                                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                    .build()
+                                try {
+                                    cm.registerNetworkCallback(request, callback)
+                                } catch (e: Throwable) {
                                     AppLogger.log("NETWORK", "registerNetworkCallback failed: ${e.message}")
                                 }
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
@@ -340,11 +345,13 @@ class MainActivity : ComponentActivity() {
                                 bibleViewModel = bibleViewModel,
                                 openEWViewModel = openEWViewModel,
                                 chatViewModel = chatViewModel,
-                                preferences = preferences
+                                preferences = preferences,
+                                dao = dao
                             )
                         }
                         else -> Box(
-                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp),
+                            Alignment.Center
                         ) {
                             Text(
                                 "Startup failed.\n\nDAO is null and no error was reported.\nCheck Settings > Debug Logs, last STARTUP line.",
@@ -368,7 +375,8 @@ class MainActivity : ComponentActivity() {
                                 lifecycleScope.launch(Dispatchers.IO) {
                                     CrashReporter.consumeFatalAsync(this@MainActivity)
                                 }
-                                crashText = ""; showCrashDialog = false
+                                crashText = ""
+                                showCrashDialog = false
                             },
                             onDismiss = { showCrashDialog = false }
                         )
