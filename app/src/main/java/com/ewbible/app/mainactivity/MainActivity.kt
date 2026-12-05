@@ -16,7 +16,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -51,8 +50,10 @@ import com.ewbible.app.ui.viewmodel.ChatViewModelFactory
 import com.ewbible.app.ui.viewmodel.HomeViewModel
 import com.ewbible.app.ui.viewmodel.HomeViewModelFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 class MainActivity : ComponentActivity() {
 
@@ -155,53 +156,69 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch(CrashReporter.coroutineHandler) {
             val result = try {
-                withContext(Dispatchers.IO) {
-                    val savedCrash = try {
-                        CrashReporter.getLastCrashAsync(this@MainActivity)
-                    } catch (e: Throwable) {
-                        AppLogger.log("CRASH", "Failed to read last crash: ${e.message}")
-                        null
-                    }
-                    if (savedCrash != null) {
-                        CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
-                        AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
-                    } else {
-                        val nonFatal = try { CrashReporter.getLastNonFatalAsync(this@MainActivity) } catch (_: Throwable) { null }
-                        if (nonFatal != null) {
-                            CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
+                withTimeout(10000) {
+                    withContext(Dispatchers.IO) {
+                        AppLogger.log("STARTUP", "Step 1: reading last crash")
+                        val savedCrash = try {
+                            CrashReporter.getLastCrashAsync(this@MainActivity)
+                        } catch (e: Throwable) {
+                            AppLogger.log("CRASH", "Failed to read last crash: ${e.message}")
+                            null
                         }
-                    }
-
-                    val sync = try {
-                        SyncManager().also {
-                            AppLogger.log("SYNC", "SyncManager init OK")
-                            CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK")
+                        if (savedCrash != null) {
+                            CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
+                            AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
+                        } else {
+                            val nonFatal = try { CrashReporter.getLastNonFatalAsync(this@MainActivity) } catch (_: Throwable) { null }
+                            if (nonFatal != null) {
+                                CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
+                            }
                         }
-                    } catch (e: Throwable) {
-                        AppLogger.log("SYNC", "SyncManager init FAILED: ${e.message}")
-                        CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
-                        null
-                    }
 
-                    var startupError: String? = null
-                    var dao: BibleDao? = null
-                    try {
-                        dao = AppDatabase.getInstance(applicationContext).bibleDao()
-                        val dbDir = applicationContext.getDatabasePath("x").parentFile
-                        val dbList = dbDir?.listFiles()
-                            ?.filter { it.name.endsWith(".db") }
-                            ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" }
-                            ?: "(no db dir)"
-                        AppLogger.log("DB", "DAO OK, dbFiles: $dbList")
-                        CrashReporter.dbLog("dao OK, dbFiles: $dbList")
-                    } catch (e: Throwable) {
-                        startupError = e.toString() + "\n" + (e.cause?.toString() ?: "")
-                        AppLogger.log("DB", "DB INIT FAILED: ${e.message} cause=${e.cause}")
-                        CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
-                        CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                        AppLogger.log("STARTUP", "Step 2: SyncManager init")
+                        val sync = try {
+                            SyncManager().also {
+                                AppLogger.log("SYNC", "SyncManager init OK")
+                                CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK")
+                            }
+                        } catch (e: Throwable) {
+                            AppLogger.log("SYNC", "SyncManager init FAILED: ${e.message}")
+                            CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
+                            null
+                        }
+
+                        AppLogger.log("STARTUP", "Step 3: AppDatabase.getInstance")
+                        var startupError: String? = null
+                        var dao: BibleDao? = null
+                        try {
+                            dao = AppDatabase.getInstance(applicationContext).bibleDao()
+                            val dbDir = applicationContext.getDatabasePath("x").parentFile
+                            val dbList = dbDir?.listFiles()
+                                ?.filter { it.name.endsWith(".db") }
+                                ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" }
+                                ?: "(no db dir)"
+                            AppLogger.log("DB", "DAO OK, dbFiles: $dbList")
+                            CrashReporter.dbLog("dao OK, dbFiles: $dbList")
+                        } catch (e: Throwable) {
+                            startupError = e.toString() + "\n" + (e.cause?.toString() ?: "")
+                            AppLogger.log("DB", "DB INIT FAILED: ${e.message} cause=${e.cause}")
+                            CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
+                            CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                        }
+                        // FIX: dao null with no error used to show blank screen
+                        if (dao == null && startupError == null) {
+                            startupError = "DAO is null but no exception was thrown from AppDatabase.getInstance(). Database did not open."
+                            AppLogger.log("DB", startupError)
+                        }
+                        AppLogger.log("STARTUP", "Step 4: done, daoNull=${dao == null} error=$startupError")
+                        Startup(dao, sync, preferences, aiRepository, savedCrash, startupError)
                     }
-                    Startup(dao, sync, preferences, aiRepository, savedCrash, startupError)
                 }
+            } catch (e: TimeoutCancellationException) {
+                AppLogger.log("STARTUP", "Startup TIMED OUT after 10s - stuck in DB / CrashReporter / SyncManager")
+                CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup-Timeout", e)
+                startupFailed = "Startup timed out after 10s.\n\nStuck in: DB open / CrashReporter / SyncManager init.\nCheck Settings > Debug Logs, last line is STARTUP Step 1/2/3."
+                null
             } catch (e: Throwable) {
                 AppLogger.log("STARTUP", "Startup FAILED: ${e.message}")
                 CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup", e)
@@ -245,20 +262,18 @@ class MainActivity : ComponentActivity() {
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
-                                "Startup failed.\n\n$failed\n\nTake a screenshot, or check Settings > Debug Logs.",
+                                "Startup failed.\n\n$failed",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        current == null -> Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(androidx.compose.ui.graphics.Color.White)
-                        ) {}
+                        // No loading text here: splash covers this, and if it hangs,
+                        // the 10s timeout above flips to the real error above.
+                        current == null -> Box(Modifier.fillMaxSize()) {}
                         current.startupError != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
-                                "Database failed to open.\n\n${current.startupError}\n\nTake a screenshot, or copy this from the crash report.",
+                                "Database failed to open.\n\n${current.startupError}",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -323,6 +338,15 @@ class MainActivity : ComponentActivity() {
                                 openEWViewModel = openEWViewModel,
                                 chatViewModel = chatViewModel,
                                 preferences = preferences
+                            )
+                        }
+                        // FIX: every other case used to be blank - now shows real error
+                        else -> Box(
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
+                        ) {
+                            Text(
+                                "Startup failed.\n\nDAO is null and no error was reported.\nCheck Settings > Debug Logs, last STARTUP line.",
+                                style = MaterialTheme.typography.bodyMedium
                             )
                         }
                     }
