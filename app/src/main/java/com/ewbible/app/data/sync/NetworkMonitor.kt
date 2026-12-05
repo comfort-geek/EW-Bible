@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import com.ewbible.app.logcat.AppLogger
+import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -13,28 +15,43 @@ object NetworkMonitor {
     val isOnline: StateFlow<Boolean> = _isOnline
 
     fun start(context: Context) {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
 
-        // Check right now
-        _isOnline.value = isCurrentlyOnline(cm)
+            _isOnline.value = isCurrentlyOnline(cm)
 
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
 
-        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                _isOnline.value = true
-            }
-            override fun onLost(network: Network) {
-                _isOnline.value = isCurrentlyOnline(cm)
-            }
-        })
+            cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    _isOnline.value = true
+                }
+
+                override fun onLost(network: Network) {
+                    _isOnline.value = isCurrentlyOnline(cm)
+                }
+
+                override fun onUnavailable() {
+                    _isOnline.value = false
+                }
+            })
+        } catch (e: Throwable) {
+            _isOnline.value = false
+            AppLogger.log("NETWORK", "NetworkMonitor.start failed: ${e.message}")
+            CrashReporter.recordNonFatal("NetworkMonitor-Start", e)
+        }
     }
 
     private fun isCurrentlyOnline(cm: ConnectivityManager): Boolean {
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return try {
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
