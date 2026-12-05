@@ -140,7 +140,14 @@ class MainActivity : ComponentActivity() {
             .isAppearanceLightStatusBars = true
 
         pendingDeepLink = parseDeepLink(intent)
-        NetworkMonitor.start(applicationContext)
+
+        try {
+            NetworkMonitor.start(applicationContext)
+        } catch (e: Throwable) {
+            AppLogger.log("NETWORK", "NetworkMonitor.start threw: ${e.message}")
+            CrashReporter.recordNonFatal("NetworkMonitor-Start", e)
+        }
+
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
         CrashReporter.breadcrumb(this, "MainActivity.onCreate")
@@ -192,8 +199,9 @@ class MainActivity : ComponentActivity() {
                         var startupError: String? = null
                         var dao: BibleDao? = null
                         try {
-                            dao = AppDatabase.getInstance(applicationContext).bibleDao()
-                            val dbDir = applicationContext.getDatabasePath("x").parentFile
+                            val database = AppDatabase.getInstance(applicationContext)
+                            dao = database.bibleDao()
+                            val dbDir = applicationContext.getDatabasePath("ewbible.db").parentFile
                             val dbList = dbDir?.listFiles()
                                 ?.filter { it.name.endsWith(".db") }
                                 ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" }
@@ -262,17 +270,12 @@ class MainActivity : ComponentActivity() {
                             Modifier.fillMaxSize().padding(16.dp),
                             Alignment.Center
                         ) {
-                            Text(
-                                "Startup failed.\n\n$failed",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            Text("Startup failed.\n\n$failed", style = MaterialTheme.typography.bodyMedium)
                         }
                         current == null -> Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                        ) { CircularProgressIndicator() }
                         current.startupError != null -> Box(
                             Modifier.fillMaxSize().padding(16.dp),
                             Alignment.Center
@@ -285,19 +288,10 @@ class MainActivity : ComponentActivity() {
                         current.dao != null -> {
                             val dao = current.dao
                             val homeFactory = remember(dao) {
-                                HomeViewModelFactory(
-                                    dao = dao,
-                                    preferences = preferences,
-                                    aiRepository = aiRepository,
-                                    syncManager = current.syncManager
-                                )
+                                HomeViewModelFactory(dao, preferences, aiRepository, current.syncManager)
                             }
                             val chatFactory = remember(dao, aiRepository) {
-                                ChatViewModelFactory(
-                                    dao = dao,
-                                    aiRepository = aiRepository,
-                                    syncManager = current.syncManager
-                                )
+                                ChatViewModelFactory(dao, aiRepository, current.syncManager)
                             }
                             val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
                             val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
@@ -326,9 +320,7 @@ class MainActivity : ComponentActivity() {
                                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                                         homeViewModel.setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
                                     }
-                                    override fun onUnavailable() {
-                                        AppLogger.log("NETWORK", "Network unavailable")
-                                    }
+                                    override fun onUnavailable() { AppLogger.log("NETWORK", "Network unavailable") }
                                 }
                                 val request = NetworkRequest.Builder()
                                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
