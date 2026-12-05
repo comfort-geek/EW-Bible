@@ -16,12 +16,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,7 +86,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val link = parseDeepLink(intent)
-        if (link != null) pendingDeepLink = link
+        if (link != null) {
+            pendingDeepLink = link
+        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -137,6 +135,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         window.setBackgroundDrawableResource(android.R.color.white)
+
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
@@ -144,6 +143,7 @@ class MainActivity : ComponentActivity() {
             .isAppearanceLightStatusBars = true
 
         pendingDeepLink = parseDeepLink(intent)
+
         NetworkMonitor.start(applicationContext)
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
 
         val preferences = AppPreferences(applicationContext)
         val aiRepository = AiRepository()
+
         var startup by mutableStateOf<Startup?>(null)
         var startupFailed by mutableStateOf<String?>(null)
 
@@ -169,11 +170,7 @@ class MainActivity : ComponentActivity() {
                             CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
                             AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
                         } else {
-                            val nonFatal = try {
-                                CrashReporter.getLastNonFatalAsync(this@MainActivity)
-                            } catch (_: Throwable) {
-                                null
-                            }
+                            val nonFatal = try { CrashReporter.getLastNonFatalAsync(this@MainActivity) } catch (_: Throwable) { null }
                             if (nonFatal != null) {
                                 CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
                             }
@@ -240,12 +237,13 @@ class MainActivity : ComponentActivity() {
             val useDarkTheme = isDarkMode ?: false
             val current = startup
             val failed = startupFailed
+
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
 
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
-                    crashText = current.savedCrash
+                    crashText = current.savedCrash ?: ""
                     showCrashDialog = true
                 }
             }
@@ -258,38 +256,24 @@ class MainActivity : ComponentActivity() {
                     WindowCompat.getInsetsController(window, window.decorView)
                         .isAppearanceLightStatusBars = isLight
                 }
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
                         failed != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
                                 "Startup failed.\n\n$failed",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        // Show a real loading state after the system splash disappears.
-                        // Startup errors and timeouts are rendered in the branches above.
                         current == null -> Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    "Loading your study Bible…",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
+                            CircularProgressIndicator()
                         }
                         current.startupError != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
                                 "Database failed to open.\n\n${current.startupError}",
@@ -297,7 +281,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         current.dao != null -> {
-                            val dao = current.dao
+                            val dao = current.dao!!
                             val homeFactory = remember(dao) {
                                 HomeViewModelFactory(
                                     dao = dao,
@@ -335,33 +319,18 @@ class MainActivity : ComponentActivity() {
                                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                                 homeViewModel.setOnline(isCurrentlyOnline())
                                 val callback = object : ConnectivityManager.NetworkCallback() {
-                                    override fun onAvailable(network: Network) {
-                                        homeViewModel.setOnline(true)
+                                    override fun onAvailable(network: Network) { homeViewModel.setOnline(true) }
+                                    override fun onLost(network: Network) { homeViewModel.setOnline(false) }
+                                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                                        homeViewModel.setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
                                     }
-
-                                    override fun onLost(network: Network) {
-                                        homeViewModel.setOnline(false)
-                                    }
-
-                                    override fun onCapabilitiesChanged(
-                                        network: Network,
-                                        caps: NetworkCapabilities
-                                    ) {
-                                        homeViewModel.setOnline(
-                                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                                        )
-                                    }
-
                                     override fun onUnavailable() {
                                         AppLogger.log("NETWORK", "Network unavailable")
                                     }
                                 }
                                 val request = NetworkRequest.Builder()
-                                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                                    .build()
-                                try {
-                                    cm.registerNetworkCallback(request, callback)
-                                } catch (e: Throwable) {
+                                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+                                try { cm.registerNetworkCallback(request, callback) } catch (e: Throwable) {
                                     AppLogger.log("NETWORK", "registerNetworkCallback failed: ${e.message}")
                                 }
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
@@ -375,8 +344,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         else -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
+                            Modifier.fillMaxSize().padding(16.dp), Alignment.Center
                         ) {
                             Text(
                                 "Startup failed.\n\nDAO is null and no error was reported.\nCheck Settings > Debug Logs, last STARTUP line.",
@@ -400,8 +368,7 @@ class MainActivity : ComponentActivity() {
                                 lifecycleScope.launch(Dispatchers.IO) {
                                     CrashReporter.consumeFatalAsync(this@MainActivity)
                                 }
-                                crashText = ""
-                                showCrashDialog = false
+                                crashText = ""; showCrashDialog = false
                             },
                             onDismiss = { showCrashDialog = false }
                         )
