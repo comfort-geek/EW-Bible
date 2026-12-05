@@ -150,7 +150,7 @@ fun AiChatScreen(
                         IconButton(onClick = onBack) {
                             Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
                         }
-                        IconButton(onClick = { viewModel.startNewChat() }) {
+                        IconButton(onClick = { viewModel.startNewChat(ref = effectiveRef) }) {
                             Icon(Icons.Filled.Add, contentDescription = "New chat")
                         }
                     }
