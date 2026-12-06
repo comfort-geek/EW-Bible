@@ -47,21 +47,55 @@ fun BibleTab(
     var noteText by remember { mutableStateOf("") }
     var totalDrag by remember { mutableStateOf(0f) }
 
-    LaunchedEffect(state.bookId, state.chapter) {
+    val allBooks = remember { BookCatalog.books }
+    val highlightColors = remember {
+        listOf(Color(0xFFFFF176), Color(0xFFA5D6A7), Color(0xFF90CAF9), Color(0xFFF48FB1), Color(0xFFFFCC80))
+    }
+    val lineHeight = remember(fontSizeSp) { (fontSizeSp * 1.5f).sp }
+    val fontSize = remember(fontSizeSp) { fontSizeSp.sp }
+
+    // FIX FIRST-OPEN SHAKE:
+    // 1. Don't scroll at all on first open - list already starts at 0, scrolling to 0 = shake.
+    // 2. Only scroll on REAL chapter changes AFTER first open.
+    var lastJumpKey by remember { mutableStateOf<String?>(null) }
+    var firstOpenDone by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         selectedVerse = null
         showHighlightNotes = false
         showNotesEditor = false
+
+        val jumpKey = "${state.bookId}-${state.chapter}-${state.targetVerse}"
+        if (jumpKey == lastJumpKey) return@LaunchedEffect
+        lastJumpKey = jumpKey
+
+        // FIRST OPEN: skip scroll completely. No withFrameNanos, no scrollToItem(0).
+        // This was the shake - it laid out, then jumped, then laid out again.
+        if (!firstOpenDone) {
+            firstOpenDone = true
+            return@LaunchedEffect
+        }
+
+        // Only for chapter changes AFTER first open
+        withFrameNanos { }
         if (state.targetVerse != null) {
             val index = state.targetVerse!!
-            if (index < state.verses.size + 1) listState.scrollToItem(index)
+            if (index < state.verses.size + 1 && listState.firstVisibleItemIndex != index + 1) {
+                listState.scrollToItem(index + 1)
+            }
         } else {
-            listState.scrollToItem(0)
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.scrollToItem(0)
+            }
         }
     }
 
     // CHAPTER PANE - 320dp, centered, NO X, tap outside to close
     if (chapterPickerBook != null) {
         val book = chapterPickerBook!!
+        val chunkedChapters = remember(book) {
+            (1..book.chapters).toList().chunked(5)
+        }
         Dialog(
             onDismissRequest = { chapterPickerBook = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -82,9 +116,8 @@ fun BibleTab(
                     Column {
                         Text(book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
                         Spacer(Modifier.height(12.dp))
-                        val columns = 5
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items((1..book.chapters).toList().chunked(columns)) { row ->
+                            items(chunkedChapters, key = { it.first() }) { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     row.forEach { chap ->
                                         Box(
@@ -100,7 +133,7 @@ fun BibleTab(
                                             Text(chap.toString(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, textAlign = TextAlign.Center)
                                         }
                                     }
-                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                    repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
@@ -136,10 +169,11 @@ fun BibleTab(
                         }
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    val allBooks = BookCatalog.books
+                    val oldTestament = remember(allBooks) { allBooks.take(39) }
+                    val newTestament = remember(allBooks) { allBooks.drop(39) }
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        item { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
-                        items(allBooks.take(39)) { book ->
+                        item(contentType = "header") { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
+                        items(oldTestament, key = { it.id }, contentType = { "book" }) { book ->
                             Text(
                                 book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black,
                                 modifier = Modifier.fillMaxWidth().clickable {
@@ -148,8 +182,8 @@ fun BibleTab(
                                 }.padding(vertical = 9.dp)
                             )
                         }
-                        item { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
-                        items(allBooks.drop(39)) { book ->
+                        item(contentType = "header") { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(vertical = 10.dp)) }
+                        items(newTestament, key = { it.id }, contentType = { "book" }) { book ->
                             Text(
                                 book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black,
                                 modifier = Modifier.fillMaxWidth().clickable {
@@ -175,7 +209,11 @@ fun BibleTab(
         }
 
         if (state.isLoading && state.verses.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize()) {}
+            // FIX SHAKE: don't swap a centered spinner for a full list - that swap is a jump.
+            // Keep same Column layout, spinner at top, so when verses appear nothing moves.
+            Box(modifier = Modifier.fillMaxSize().padding(top = 24.dp), contentAlignment = Alignment.TopCenter) {
+                CircularProgressIndicator(color = DarkBlue, modifier = Modifier.size(28.dp))
+            }
         } else if (state.error != null && state.verses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -187,6 +225,7 @@ fun BibleTab(
                 }
             }
         } else {
+            // SWIPE KEPT: outer Box around LazyColumn
             Box(
                 modifier = Modifier.fillMaxSize()
                     .pointerInput(state.bookId, state.chapter) {
@@ -205,7 +244,7 @@ fun BibleTab(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     contentPadding = PaddingValues(bottom = 32.dp)
                 ) {
-                    item(contentType = "header") {
+                    item(contentType = "header", key = "summary-${state.bookId}-${state.chapter}") {
                         if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
                             Card(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
@@ -215,19 +254,19 @@ fun BibleTab(
                                     if (state.summary.isNotBlank()) {
                                         Text("SUMMARY", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(4.dp))
-                                        Text(state.summary, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                                        Text(state.summary, fontSize = fontSize, lineHeight = lineHeight)
                                         Spacer(Modifier.height(12.dp))
                                     }
                                     if (state.whatHappened.isNotBlank()) {
                                         Text("WHAT HAPPENED", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(4.dp))
-                                        Text(state.whatHappened, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                                        Text(state.whatHappened, fontSize = fontSize, lineHeight = lineHeight)
                                         Spacer(Modifier.height(12.dp))
                                     }
                                     if (state.application.isNotBlank()) {
                                         Text("APPLICATION", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(4.dp))
-                                        Text(state.application, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp)
+                                        Text(state.application, fontSize = fontSize, lineHeight = lineHeight)
                                     }
                                 }
                             }
@@ -237,7 +276,8 @@ fun BibleTab(
                         VerseRow(
                             verseNum = verse.verse,
                             verseText = verse.text,
-                            fontSizeSp = fontSizeSp,
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
                             highlightColor = highlights[verse.verse],
                             savedNote = notes[verse.verse],
                             onTapNote = {
@@ -275,7 +315,7 @@ fun BibleTab(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf(Color(0xFFFFF176), Color(0xFFA5D6A7), Color(0xFF90CAF9), Color(0xFFF48FB1), Color(0xFFFFCC80)).forEach { color ->
+                    highlightColors.forEach { color ->
                         Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(color).clickable {
                             viewModel.saveHighlight(selectedVerse!!, color)
                             showHighlightNotes = false
@@ -325,13 +365,14 @@ fun BibleTab(
 private fun VerseRow(
     verseNum: Int,
     verseText: String,
-    fontSizeSp: Float,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    lineHeight: androidx.compose.ui.unit.TextUnit,
     highlightColor: Color?,
     savedNote: String?,
     onTapNote: () -> Unit,
     onLongPress: () -> Unit
 ) {
-    val hasNote = !savedNote.isNullOrBlank()
+    val hasNote = remember(savedNote) { !savedNote.isNullOrBlank() }
     Row(
         modifier = Modifier.fillMaxWidth()
             .background(highlightColor ?: Color.Transparent)
@@ -341,8 +382,8 @@ private fun VerseRow(
     ) {
         Text(
             "$verseNum  $verseText",
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.5f).sp,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
             modifier = Modifier.weight(1f, fill = false)
         )
         if (hasNote) {
