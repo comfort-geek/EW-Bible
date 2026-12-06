@@ -40,6 +40,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.ai.AiRepository
+import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.daily.DailyVerseNotifier
 import com.ewbible.app.data.database.AppDatabase
@@ -415,6 +416,9 @@ class MainActivity : ComponentActivity() {
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
 
+            // Single shared GoogleAuth instance for the whole app
+            val googleAuth = remember { GoogleAuth(applicationContext) }
+
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
                     crashText = current.savedCrash
@@ -607,10 +611,10 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                 val request = NetworkRequest.Builder()
-                                    .addCapability(
-                                        NetworkCapabilities.NET_CAPABILITY_INTERNET
-                                    )
-                                    .build()
+    .addCapability(
+        NetworkCapabilities.NET_CAPABILITY_INTERNET
+    )
+    .build()
 
                                 try {
                                     cm.registerNetworkCallback(
@@ -639,7 +643,9 @@ class MainActivity : ComponentActivity() {
                                 openEWViewModel = openEWViewModel,
                                 chatViewModel = chatViewModel,
                                 preferences = preferences,
-                                dao = dao
+                                dao = dao,
+                                googleAuth = googleAuth,
+                                syncManager = current.syncManager
                             )
                         }
 
