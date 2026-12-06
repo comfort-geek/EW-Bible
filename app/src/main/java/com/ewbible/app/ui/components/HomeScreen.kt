@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -61,6 +62,9 @@ fun HomeScreen(
     var showAiChat by remember { mutableStateOf(false) }
 
     val tabsReady = remember { true }
+
+    // PRELOAD: Bible list state created ONCE here, survives tab switches
+    val bibleListState = rememberLazyListState()
 
     val fontSizeState = preferences?.fontSize?.collectAsState(
         initial = AppPreferences.DEFAULT_FONT_SIZE
@@ -153,7 +157,11 @@ fun HomeScreen(
                         .alpha(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
                         .zIndex(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
                 ) {
-                    BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
+                    BibleTab(
+                        viewModel = bibleViewModel,
+                        fontSizeSp = fontSize,
+                        listState = bibleListState
+                    )
                 }
                 Box(
                     modifier = Modifier
