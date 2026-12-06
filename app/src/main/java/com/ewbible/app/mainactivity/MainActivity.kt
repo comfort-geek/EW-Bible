@@ -405,10 +405,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val isDarkMode by preferences.isDarkMode.collectAsState(
-                initial = null
-            )
-            val useDarkTheme = isDarkMode ?: false
+            val savedTheme by preferences.appTheme.collectAsState(initial = "light")
             val current = startup
             val failed = startupFailed
 
@@ -422,17 +419,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            EWBibleTheme(darkTheme = useDarkTheme) {
-                SideEffect {
-                    val isLight = !useDarkTheme
+            EWBibleTheme(theme = savedTheme) {
+                val isLightTheme = savedTheme.lowercase() != "dark"
 
-                    window.statusBarColor = if (isLight) {
+                SideEffect {
+                    window.statusBarColor = if (isLightTheme) {
                         Color.WHITE
                     } else {
                         Color.BLACK
                     }
 
-                    window.navigationBarColor = if (isLight) {
+                    window.navigationBarColor = if (isLightTheme) {
                         Color.WHITE
                     } else {
                         Color.BLACK
@@ -441,7 +438,7 @@ class MainActivity : ComponentActivity() {
                     WindowCompat.getInsetsController(
                         window,
                         window.decorView
-                    ).isAppearanceLightStatusBars = isLight
+                    ).isAppearanceLightStatusBars = isLightTheme
                 }
 
                 Surface(
