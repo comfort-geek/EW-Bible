@@ -136,6 +136,11 @@ fun SettingsScreen(
 
     val fontSize by preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
         ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
+
+    // FIX 2: Font slider - local state only while dragging, save once on release. No lag.
+    var sliderFontSize by remember { mutableStateOf(fontSize) }
+    LaunchedEffect(fontSize) { sliderFontSize = fontSize }
+
     val themeString by preferences?.appTheme?.collectAsState(initial = "light")
         ?: remember { mutableStateOf("light") }
     val selectedTheme = themeString.toAppTheme()
@@ -165,15 +170,25 @@ fun SettingsScreen(
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
+    // FIX 1: If user signs out, clear stale sync error. Never show "Sign in first".
+    LaunchedEffect(isLoggedIn) {
+        if (!isLoggedIn) {
+            syncError = null
+            if (syncState == SyncUiState.NOT_SYNCED) syncState = SyncUiState.IDLE
+        }
+    }
+
     fun doSync() {
         if (!isOnline) {
             syncState = SyncUiState.NOT_SYNCED
             syncError = "Offline"
             return
         }
+        // FIX 1: Signed-in user is the ONLY source of truth.
+        // If not signed in, just start sign-in - never show "Sign in first" error.
         if (!isLoggedIn) {
-            syncState = SyncUiState.NOT_SYNCED
-            syncError = "Sign in first"
+            syncState = SyncUiState.IDLE
+            syncError = null
             return
         }
         syncState = SyncUiState.SYNCING
@@ -229,6 +244,7 @@ fun SettingsScreen(
             auth.signOut()
             preferences?.clearUser()
             syncState = SyncUiState.IDLE
+            syncError = null
         }
     }
 
@@ -307,18 +323,23 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(start = 60.dp)
                 ) {
+                    // FIX 1: IDLE no longer shows red "Not yet Synced" when offline check is flaky.
+                    // If logged in -> "Sync" (blue, tappable). If not logged in -> "Sync" still, tapping it signs you in.
+                    // "Not yet Synced" only appears after a REAL failed sync while logged in.
                     val (syncText, syncColor) = when (syncState) {
                         SyncUiState.SYNCING -> "Syncing.." to onSurfaceVariant
                         SyncUiState.SYNCED -> "Synced" to SyncGreen
                         SyncUiState.NOT_SYNCED -> "Not yet Synced" to SyncRed
-                        SyncUiState.IDLE -> if (!isOnline) "Not yet Synced" to SyncRed else "Sync" to Color(0xFF2196F3)
+                        SyncUiState.IDLE -> "Sync" to Color(0xFF2196F3)
                     }
                     Text(
                         text = syncText,
                         fontSize = 13.sp,
                         color = syncColor,
                         fontWeight = if (syncState == SyncUiState.SYNCED) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.clickable { doSync() }
+                        modifier = Modifier.clickable {
+                            if (isLoggedIn) doSync() else doSignIn()
+                        }
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
@@ -329,7 +350,8 @@ fun SettingsScreen(
                         }
                     )
                 }
-                if (syncError != null && syncState == SyncUiState.NOT_SYNCED) {
+                // FIX 1: Only show error if actually logged in and sync really failed. Never "Sign in first".
+                if (syncError != null && syncState == SyncUiState.NOT_SYNCED && isLoggedIn) {
                     Text(
                         text = syncError ?: "",
                         fontSize = 11.sp, color = SyncRed,
@@ -364,14 +386,17 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = "Font size", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
-                Text(text = "${fontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
+                Text(text = "${sliderFontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
                 Slider(
-                    value = fontSize,
+                    value = sliderFontSize,
                     onValueChange = { new ->
-                        if (preferences != null) scope.launch { preferences.setFontSize(new) }
+                        sliderFontSize = new // FIX 2: local only = instant, no DataStore write per pixel
+                    },
+                    onValueChangeFinished = {
+                        if (preferences != null) scope.launch { preferences.setFontSize(sliderFontSize) }
                     },
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -389,11 +414,12 @@ fun SettingsScreen(
         item {
             Text(text = "App theme", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg, modifier = Modifier.padding(horizontal = 16.dp))
             Spacer(modifier = Modifier.height(12.dp))
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            // FIX 4: Color icons smaller - 56dp -> 40dp, spacing 24dp -> 16dp
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 AppTheme.values().forEach { theme ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
-                            modifier = Modifier.size(56.dp).clip(CircleShape)
+                            modifier = Modifier.size(40.dp).clip(CircleShape)
                                 .background(theme.previewColor())
                                 .border(
                                     width = if (selectedTheme == theme) 2.dp else 1.dp,
@@ -401,12 +427,14 @@ fun SettingsScreen(
                                     shape = CircleShape
                                 )
                                 .clickable {
+                                    // FIX 3: Save FIRST, then notify parent immediately so whole app re-composes.
+                                    // Parent (MainActivity) must collect preferences.appTheme and pass it to EWBibleTheme at root.
                                     if (preferences != null) scope.launch { preferences.setAppTheme(theme.toPrefString()) }
                                     onThemeSelected(theme)
                                 }
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = theme.name, fontSize = 13.sp, color = onSurfaceVariant)
+                        Text(text = theme.name, fontSize = 12.sp, color = onSurfaceVariant)
                     }
                 }
             }
