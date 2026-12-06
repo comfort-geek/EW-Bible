@@ -32,8 +32,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
+import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.preferences.AppPreferences
+import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.openew.OpenEWTab
 import com.ewbible.app.openew.OpenEWViewModel
 import com.ewbible.app.ui.aiscreen.AiChatScreen
@@ -50,6 +52,8 @@ fun HomeScreen(
     onAskAiClick: () -> Unit = {},
     preferences: AppPreferences? = null,
     dao: BibleDao? = null,
+    googleAuth: GoogleAuth? = null,
+    syncManager: SyncManager? = null,
     modifier: Modifier = Modifier
 ) {
     val state by homeViewModel.state.collectAsState()
@@ -182,7 +186,9 @@ fun HomeScreen(
                         },
                         onAskAiClick = { showAiChat = true },
                         preferences = preferences,
-                        dao = dao
+                        dao = dao,
+                        googleAuth = googleAuth,
+                        syncManager = syncManager
                     )
                 }
             }
