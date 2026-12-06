@@ -150,11 +150,6 @@ class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        // FIX: Removed forced white window colors here.
-        // Before: window.statusBarColor = WHITE, navigationBarColor = WHITE
-        // = app flashed white then jumped to real theme.
-        // Now theme in setContent controls status/nav bar via SideEffect.
-
         pendingDeepLink = parseDeepLink(intent)
 
         try {
@@ -335,6 +330,16 @@ class MainActivity : ComponentActivity() {
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
                             val deepLink = pendingDeepLink
 
+                            // PRELOAD: trigger as soon as ViewModel exists, before Home draws
+                            LaunchedEffect(bibleViewModel) {
+                                bibleViewModel.preload()
+                            }
+                            val bibleState by bibleViewModel.state.collectAsState()
+                            // Gate Home: don't show Home until Bible first chapter is loaded.
+                            // This is the actual "Bible preloads before homescreen" behaviour.
+                            // If there's an error, show Home anyway so Retry button works.
+                            val bibleReady = bibleState.verses.isNotEmpty() || bibleState.error != null
+
                             LaunchedEffect(deepLink) {
                                 if (deepLink != null && deepLink != deepLinkHandled) {
                                     deepLinkHandled = deepLink
@@ -371,16 +376,23 @@ class MainActivity : ComponentActivity() {
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
                             }
 
-                            HomeScreen(
-                                homeViewModel = homeViewModel,
-                                bibleViewModel = bibleViewModel,
-                                openEWViewModel = openEWViewModel,
-                                chatViewModel = chatViewModel,
-                                preferences = preferences,
-                                dao = dao,
-                                googleAuth = googleAuth,
-                                syncManager = current.syncManager
-                            )
+                            if (!bibleReady) {
+                                // Still preloading - keep splash-feel background, no blank Home
+                                Box(
+                                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                                ) { }
+                            } else {
+                                HomeScreen(
+                                    homeViewModel = homeViewModel,
+                                    bibleViewModel = bibleViewModel,
+                                    openEWViewModel = openEWViewModel,
+                                    chatViewModel = chatViewModel,
+                                    preferences = preferences,
+                                    dao = dao,
+                                    googleAuth = googleAuth,
+                                    syncManager = current.syncManager
+                                )
+                            }
                         }
                         else -> {
                             Box(
