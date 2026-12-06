@@ -83,7 +83,6 @@ private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Dark -> Color(0xFF121212)
 }
 
-// Status colors - these SHOULD stay same in all themes
 private val SyncGreen = Color(0xFF2E7D32)
 private val SyncRed = Color(0xFFD32F2F)
 
@@ -362,6 +361,7 @@ fun SettingsScreen(
                         Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
                         Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
+                    // KEPT - Ask AI keeps its <>
                     Text(text = "<>", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = onSurfaceVariant)
                 }
             }
@@ -490,7 +490,7 @@ private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> 
             Text(text = title, fontSize = 16.sp, color = onBg)
             if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = primary)
         }
-        Text(text = ">", fontSize = 18.sp, color = muted)
+        // NO > here anymore
     }
 }
 
