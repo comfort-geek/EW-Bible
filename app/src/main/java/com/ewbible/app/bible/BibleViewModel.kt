@@ -8,6 +8,7 @@ import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.entity.HighlightEntity
 import com.ewbible.app.data.entity.NoteEntity
+import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.Job
@@ -32,7 +33,9 @@ data class BibleChapterState(
 )
 
 class BibleViewModel(
-    private val dao: BibleDao
+    private val dao: BibleDao,
+    private val preferences: AppPreferences? = null,
+    loadInitialChapter: Boolean = true
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BibleChapterState())
@@ -41,8 +44,6 @@ class BibleViewModel(
     private val _highlights = MutableStateFlow<Map<Int, Color>>(emptyMap())
     val highlights: StateFlow<Map<Int, Color>> = _highlights
 
-    // ADDED: notes for current chapter - verse -> note text
-    // This is what makes 🗒️ appear in BibleTab
     private val _notes = MutableStateFlow<Map<Int, String>>(emptyMap())
     val notes: StateFlow<Map<Int, String>> = _notes
 
@@ -51,7 +52,7 @@ class BibleViewModel(
     private var notesJob: Job? = null
 
     init {
-        loadChapter(1, 1)
+        if (loadInitialChapter) loadChapter(1, 1)
     }
 
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
@@ -68,6 +69,18 @@ class BibleViewModel(
 
         val bookName = BookCatalog.name(bookId)
         val totalChapters = BookCatalog.chapters(bookId)
+
+        preferences?.let { prefs ->
+            viewModelScope.launch {
+                runCatching {
+                    prefs.saveReadingPosition(
+                        bookId = bookId,
+                        chapter = chapter,
+                        verse = targetVerse ?: 1
+                    )
+                }
+            }
+        }
 
         CrashReporter.setState(bookName, chapter, "Bible", targetVerse ?: -1)
         CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
@@ -87,7 +100,6 @@ class BibleViewModel(
                 }
         }
 
-        // ADDED: load notes for this chapter, same pattern as highlights
         notesJob = viewModelScope.launch {
             dao.getNotesForChapter(bookId, chapter)
                 .catch { e ->
@@ -171,7 +183,6 @@ class BibleViewModel(
                         timestamp = System.currentTimeMillis()
                     )
                 )
-                // Update instantly so 🗒️ appears without leaving the chapter
                 _notes.value = _notes.value + (verse to text)
             } catch (e: Exception) {
                 CrashReporter.bibleLog("SAVE NOTE FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}")
@@ -186,9 +197,7 @@ class BibleViewModel(
             loadChapter(s.bookId, s.chapter + 1, null)
         } else {
             val nextBookId = s.bookId + 1
-            if (nextBookId <= BookCatalog.totalBooks()) {
-                loadChapter(nextBookId, 1, null)
-            }
+            if (nextBookId <= BookCatalog.totalBooks()) loadChapter(nextBookId, 1, null)
         }
     }
 
@@ -199,8 +208,7 @@ class BibleViewModel(
         } else {
             val prevBookId = s.bookId - 1
             if (prevBookId >= 1) {
-                val lastChapter = BookCatalog.chapters(prevBookId)
-                loadChapter(prevBookId, lastChapter, null)
+                loadChapter(prevBookId, BookCatalog.chapters(prevBookId), null)
             }
         }
     }
