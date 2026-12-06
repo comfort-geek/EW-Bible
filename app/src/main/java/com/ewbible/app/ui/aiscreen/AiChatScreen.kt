@@ -291,22 +291,16 @@ fun AiChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = "Your Bible Assistant",
+                        color = Color.Black,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 2.dp)
-                    ) {
-                        AiChatTriangleLogo(isActive = isAiActive)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Your Bible Assistant",
-                            color = Color.Black,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 },
                 navigationIcon = {
                     Row(
@@ -331,7 +325,14 @@ fun AiChatScreen(
                         }
                     }
                 },
-                actions = {},
+                actions = {
+                    Box(
+                        modifier = Modifier.padding(end = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AiChatTriangleLogo(isActive = isAiActive)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LightGray,
                     titleContentColor = Color.Black,
