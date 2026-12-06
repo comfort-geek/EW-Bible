@@ -3,6 +3,7 @@ package com.ewbible.app.openew
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.logcat.CrashReporter
@@ -40,7 +41,8 @@ private val VERSE_REF_REGEX = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 class OpenEWViewModel(
-    private val dao: BibleDao
+    private val dao: BibleDao,
+    private val preferences: AppPreferences? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(OpenEWState())
@@ -48,12 +50,18 @@ class OpenEWViewModel(
 
     private var loadJob: Job? = null
 
-    // CHANGED: Cache - tap = instant, no DB hit 2nd time
     private val verseCache = mutableMapOf<String, String?>()
     private val verseCacheLock = Any()
 
     init {
-        loadChapter(1, 1)
+        if (preferences == null) {
+            loadChapter(1, 1)
+        } else {
+            viewModelScope.launch {
+                val last = runCatching { preferences.getLastOpenEWReading() }.getOrNull()
+                loadChapter(last?.bookId ?: 1, last?.chapter ?: 1)
+            }
+        }
     }
 
     fun parseVerseRef(ref: String): ParsedVerseRef? {
@@ -68,11 +76,8 @@ class OpenEWViewModel(
         return ParsedVerseRef(bookId, bookName, chapter, verseFrom, verseTo)
     }
 
-    private fun resolveBookId(bookPart: String): Int? {
-        return BookCatalog.idOrNull(bookPart)
-    }
+    private fun resolveBookId(bookPart: String): Int? = BookCatalog.idOrNull(bookPart)
 
-    // CHANGED: Sync cache check - UI can show instantly without suspend
     fun getCachedVerseText(ref: String): String? {
         synchronized(verseCacheLock) {
             if (verseCache.containsKey(ref)) return verseCache[ref]
@@ -85,7 +90,6 @@ class OpenEWViewModel(
     }
 
     suspend fun getVerseText(ref: String): String? {
-        // CHANGED: Return cache first, don't touch DB
         synchronized(verseCacheLock) {
             if (verseCache.containsKey(ref)) return verseCache[ref]
         }
@@ -103,8 +107,6 @@ class OpenEWViewModel(
         }
     }
 
-    // CHANGED: Preload all verse links in this chapter in background
-    // Call this from Tab when html loads - taps then feel instant
     fun preloadVerseRefs(refs: List<String>) {
         if (refs.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -115,7 +117,6 @@ class OpenEWViewModel(
                     val verses = dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
                     val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
                     synchronized(verseCacheLock) {
-                        // Keep cache small - don't grow forever
                         if (verseCache.size > 500) verseCache.clear()
                         verseCache[ref] = text
                     }
@@ -132,6 +133,13 @@ class OpenEWViewModel(
             _state.update { it.copy(isLoading = false, error = "Invalid book/chapter") }
             return
         }
+
+        preferences?.let { prefs ->
+            viewModelScope.launch {
+                runCatching { prefs.saveOpenEWPosition(bookId, chapter) }
+            }
+        }
+
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val bookName = BookCatalog.name(bookId)
