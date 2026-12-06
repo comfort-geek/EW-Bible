@@ -25,6 +25,12 @@ private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter
 private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
 private val BAD_BOOK_NAMES = setOf("chapter", "verse", "verses", "book", "the", "about", "what", "explain")
 
+// CHANGED #2: stripping regexes
+private val URL_REGEX = Regex("""https?://[^\s)>\]]+""")
+private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
+private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
+private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
+
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
@@ -57,6 +63,45 @@ class ChatViewModel(
     private var chatTranslation: String = "NKJV"
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
+
+    // CHANGED #2: did user explicitly ask for sources/links?
+    private fun userWantsSources(question: String): Boolean {
+        val q = question.lowercase()
+        return q.contains("source") ||
+                q.contains("link") ||
+                q.contains("reference") ||
+                q.contains("citation") ||
+                q.contains("where did you get") ||
+                q.contains("give me the link") ||
+                q.contains("show me the link") ||
+                q.contains("provide sources") ||
+                q.contains("include sources")
+    }
+
+    // CHANGED #2: safety net - remove links/sources if user didn't ask
+    private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
+        if (wantsSources) return text
+        if (text.isBlank()) return text
+        var out = text
+        // [text](https://...) -> text
+        out = MARKDOWN_LINK_REGEX.replace(out, "$1")
+        // bare https://... and www....
+        out = URL_REGEX.replace(out, "")
+        out = WWW_REGEX.replace(out, "")
+        // "Sources:" / "References:" section -> cut everything from there
+        val lines = out.lines()
+        val cutAt = lines.indexOfFirst { SOURCE_LINE_REGEX.matches(it.trim()) }
+        if (cutAt >= 0) {
+            out = lines.subList(0, cutAt).joinToString("\n")
+        }
+        // leftover "Source: ..." / "(Source: ...)" fragments
+        out = out.replace(Regex("""(?i)\s*\(?\s*sources?\s*:\s*[^)\n]*\)?"""), "")
+        // clean up empty parens / double spaces left behind
+        out = out.replace(Regex("""\(\s*\)"""), "")
+        out = out.replace(Regex("""[ \t]+"""), " ")
+        out = out.replace(Regex("""\n{3,}"""), "\n\n")
+        return out.trim()
+    }
 
     fun setBibleRef(ref: String) {
         val cleanRef = ref.trim()
@@ -192,14 +237,22 @@ class ChatViewModel(
             val history = allHistory.dropLast(1).takeLast(12)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val activeRef = questionRef ?: useRef.ifBlank { "" }
-            val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation) }.getOrDefault("")
+            // CHANGED #2: pass wantsSources
+            val wantsSources = userWantsSources(q)
+            val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation, wantsSources) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
                 aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel).collect { chunk ->
-                    if (chunk.isNotEmpty()) { aiBuilder.append(chunk); _state.update { it.copy(streamingText = aiBuilder.toString()) } }
+                    if (chunk.isNotEmpty()) {
+                        aiBuilder.append(chunk)
+                        // CHANGED #2: strip links live while streaming
+                        val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
+                        _state.update { it.copy(streamingText = cleanStreaming) }
+                    }
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
-            val aiText = aiBuilder.toString()
+            // CHANGED #2: strip before saving / showing final message
+            val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = aiRepository.lastProvider.ifBlank { useModelLabel })
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
@@ -212,9 +265,17 @@ class ChatViewModel(
     // 1. ALWAYS hit DB for Bible context - NKJV is base DB, for ANY translation
     // 2. Quotes ONLY: NKJV = DB exact. NIV/KJV/ESV/CSB or Compare = Worker MUST search internet (Tavily/LangSearch/TinyFish/Wikipedia), NEVER memory
     // 3. Other topic / Internet -> NO DB
-    private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String): String {
+    // CHANGED #2: added wantsSources param + NO SOURCES / NO LINKS rule
+    private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String, wantsSources: Boolean = false): String {
         val trans = translation.uppercase()
         val qLower = question.lowercase().trim()
+
+        // CHANGED #2: strict no-sources rule - sent to Worker every time
+        val sourcesRule = if (wantsSources) {
+            "SOURCES ALLOWED: User explicitly asked for sources/links in this message, so you MAY include sources/links."
+        } else {
+            "STRICT - NO SOURCES / NO LINKS: Do NOT include sources, citations, references, URLs, https links, www links, biblegateway.com / youversion.com links, or a Sources / References / Learn more section. Do NOT mention where you got the quote from. Just give the answer / quote itself. Only if the user explicitly asks for sources/links in a later message may you include them."
+        }
 
         val isCompare = qLower.contains("compare") ||
                 qLower.contains("difference between") ||
@@ -255,26 +316,29 @@ class ChatViewModel(
                 qLower.contains("kjv")
 
         if (!isBibleTopic && !isCompare) {
-            return ""
+            // CHANGED #2: even for non-Bible topics, still send the no-sources rule
+            return sourcesRule
         }
 
         val dbTranslation = "NKJV"
 
         // This string is read by the Worker - it must trigger live search, not memory
+        // CHANGED #2: removed "e.g. biblegateway.com / youversion.com" as a link to show - now says quote exactly, no link
         val quoteInstruction = when {
-            isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found on the web (e.g. biblegateway.com / youversion.com). Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
-            trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found on the web (e.g. biblegateway.com / youversion.com). Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
+            isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found. Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
+            trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found. Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
             else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
         }
 
         return runCatching {
             val sb = StringBuilder()
             sb.append("User selected translation: $trans\n")
+            sb.append("$sourcesRule\n\n")
             sb.append("$quoteInstruction\n\n")
             if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             sb.toString().trim()
-        }.getOrDefault("")
+        }.getOrDefault(sourcesRule)
     }
 
     private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
