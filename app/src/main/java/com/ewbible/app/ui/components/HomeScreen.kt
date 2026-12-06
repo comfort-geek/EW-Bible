@@ -23,11 +23,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.dao.BibleDao
@@ -52,6 +54,10 @@ fun HomeScreen(
 ) {
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
+
+    // Keep the existing default Bible-first behavior, while composing the other
+    // tabs up front so their first selection doesn't pay the initial Compose cost.
+    val tabsReady = remember { true }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(
         initial = AppPreferences.DEFAULT_FONT_SIZE
@@ -110,45 +116,18 @@ fun HomeScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BottomTab(
-                            title = "Bible",
-                            selected = state.selectedTab == HomeTab.BIBLE,
-                            onClick = {
-                                if (state.selectedTab != HomeTab.BIBLE) {
-                                    homeViewModel.selectTab(HomeTab.BIBLE)
-                                }
-                            }
-                        )
-
-                        BottomTab(
-                            title = "Open EW",
-                            selected = state.selectedTab == HomeTab.OPEN_EW,
-                            onClick = {
-                                if (state.selectedTab != HomeTab.OPEN_EW) {
-                                    homeViewModel.selectTab(HomeTab.OPEN_EW)
-                                }
-                            }
-                        )
-
-                        BottomTab(
-                            title = "Search",
-                            selected = state.selectedTab == HomeTab.SEARCH,
-                            onClick = {
-                                if (state.selectedTab != HomeTab.SEARCH) {
-                                    homeViewModel.selectTab(HomeTab.SEARCH)
-                                }
-                            }
-                        )
-
-                        BottomTab(
-                            title = "Settings",
-                            selected = state.selectedTab == HomeTab.SETTINGS,
-                            onClick = {
-                                if (state.selectedTab != HomeTab.SETTINGS) {
-                                    homeViewModel.selectTab(HomeTab.SETTINGS)
-                                }
-                            }
-                        )
+                        BottomTab("Bible", state.selectedTab == HomeTab.BIBLE) {
+                            homeViewModel.selectTab(HomeTab.BIBLE)
+                        }
+                        BottomTab("Open EW", state.selectedTab == HomeTab.OPEN_EW) {
+                            homeViewModel.selectTab(HomeTab.OPEN_EW)
+                        }
+                        BottomTab("Search", state.selectedTab == HomeTab.SEARCH) {
+                            homeViewModel.selectTab(HomeTab.SEARCH)
+                        }
+                        BottomTab("Settings", state.selectedTab == HomeTab.SETTINGS) {
+                            homeViewModel.selectTab(HomeTab.SETTINGS)
+                        }
                     }
                 }
             }
@@ -159,39 +138,53 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            when (state.selectedTab) {
-                HomeTab.BIBLE -> BibleTab(
-                    viewModel = bibleViewModel,
-                    fontSizeSp = fontSize
-                )
-
-                HomeTab.OPEN_EW -> OpenEWTab(
-                    viewModel = openEWViewModel,
-                    onReadBible = { ref ->
-                        homeViewModel.openVerseRef(ref)
-                    },
-                    fontSizeSp = fontSize
-                )
-
-                HomeTab.SEARCH -> SearchTab(
-                    onSearch = { query ->
-                        homeViewModel.searchVerses(query)
-                    },
-                    onResultClick = { verse ->
-                        homeViewModel.openVerse(verse)
-                    }
-                )
-
-                HomeTab.SETTINGS -> SettingsScreen(
-                    onOpenChapter = { bookId, chapter ->
-                        homeViewModel.openChapter(bookId, chapter)
-                    },
-                    onAskAiClick = {
-                        showAiChat = true
-                    },
-                    preferences = preferences,
-                    dao = dao
-                )
+            if (tabsReady) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
+                        .zIndex(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
+                ) {
+                    BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (state.selectedTab == HomeTab.OPEN_EW) 1f else 0f)
+                        .zIndex(if (state.selectedTab == HomeTab.OPEN_EW) 1f else 0f)
+                ) {
+                    OpenEWTab(
+                        viewModel = openEWViewModel,
+                        onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
+                        fontSizeSp = fontSize
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (state.selectedTab == HomeTab.SEARCH) 1f else 0f)
+                        .zIndex(if (state.selectedTab == HomeTab.SEARCH) 1f else 0f)
+                ) {
+                    SearchTab(
+                        onSearch = { query -> homeViewModel.searchVerses(query) },
+                        onResultClick = { verse -> homeViewModel.openVerse(verse) }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (state.selectedTab == HomeTab.SETTINGS) 1f else 0f)
+                        .zIndex(if (state.selectedTab == HomeTab.SETTINGS) 1f else 0f)
+                ) {
+                    SettingsScreen(
+                        onOpenChapter = { bookId, chapter ->
+                            homeViewModel.openChapter(bookId, chapter)
+                        },
+                        onAskAiClick = { showAiChat = true },
+                        preferences = preferences,
+                        dao = dao
+                    )
+                }
             }
         }
     }
@@ -213,25 +206,17 @@ private fun RowScope.BottomTab(
             .height(44.dp)
             .padding(horizontal = 2.dp)
             .clip(shape)
-            .background(
-                if (selected) selectedBg else Color.Transparent
-            )
+            .background(if (selected) selectedBg else Color.Transparent)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) {
-                onClick()
-            },
+            ) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
             fontSize = 13.sp,
-            fontWeight = if (selected) {
-                FontWeight.Bold
-            } else {
-                FontWeight.SemiBold
-            },
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = if (selected) darkBlue else Color(0xFF6B7280),
             maxLines = 1,
             softWrap = false
