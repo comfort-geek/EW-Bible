@@ -1,6 +1,5 @@
 package com.ewbible.app.ui.components
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -155,14 +154,12 @@ fun HomeScreen(
             }
         }
     ) { padding ->
-        Crossfade(
-            targetState = state.selectedTab,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            label = "HomeTabCrossfade"
-        ) { selectedTab ->
-            when (selectedTab) {
+                .padding(padding)
+        ) {
+            when (state.selectedTab) {
                 HomeTab.BIBLE -> BibleTab(
                     viewModel = bibleViewModel,
                     fontSizeSp = fontSize
