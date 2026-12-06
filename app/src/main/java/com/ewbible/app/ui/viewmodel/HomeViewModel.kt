@@ -52,7 +52,8 @@ class HomeViewModel(
         loadInitialChapter = false
     )
 
-    val openEWViewModel = OpenEWViewModel(dao)
+    // Pass preferences through so Open EW can restore and persist its own reading position.
+    val openEWViewModel = OpenEWViewModel(dao, preferences)
 
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
@@ -113,10 +114,6 @@ class HomeViewModel(
         _state.value = _state.value.copy(
             selectedTab = tab
         )
-
-        if (tab == HomeTab.OPEN_EW) {
-            loadOpenEwForCurrentPosition()
-        }
     }
 
     fun setOnline(online: Boolean) {
