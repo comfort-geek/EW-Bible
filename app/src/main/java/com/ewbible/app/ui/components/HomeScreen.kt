@@ -1,5 +1,6 @@
 package com.ewbible.app.ui.components
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -55,38 +54,27 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    val fontSizeState = preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
+    val fontSizeState = preferences?.fontSize?.collectAsState(
+        initial = AppPreferences.DEFAULT_FONT_SIZE
+    )
     val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
 
     val bibleState by bibleViewModel.state.collectAsState()
 
-    val currentRef = remember(bibleState.bookName, bibleState.chapter, state.currentRef) {
-        if (state.currentRef.isNotBlank()) state.currentRef
-        else "${bibleState.bookName} ${bibleState.chapter}"
-    }
-
-    val tabs = remember { listOf(HomeTab.BIBLE, HomeTab.OPEN_EW, HomeTab.SEARCH, HomeTab.SETTINGS) }
-
-    val pagerState = rememberPagerState(
-        initialPage = 0,
-        pageCount = { tabs.size }
-    )
-
-    LaunchedEffect(Unit) {
-        homeViewModel.selectTab(HomeTab.BIBLE)
-        pagerState.scrollToPage(0)
-    }
-
-    LaunchedEffect(state.selectedTab) {
-        val target = tabs.indexOf(state.selectedTab)
-        if (target >= 0 && pagerState.currentPage != target) {
-            pagerState.scrollToPage(target)
+    val currentRef = remember(
+        bibleState.bookName,
+        bibleState.chapter,
+        state.currentRef
+    ) {
+        if (state.currentRef.isNotBlank()) {
+            state.currentRef
+        } else {
+            "${bibleState.bookName} ${bibleState.chapter}"
         }
     }
 
-    LaunchedEffect(pagerState.currentPage) {
-        val tab = tabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
-        if (tab != state.selectedTab) homeViewModel.selectTab(tab)
+    LaunchedEffect(Unit) {
+        homeViewModel.selectTab(HomeTab.BIBLE)
     }
 
     if (showAiChat) {
@@ -115,6 +103,7 @@ fun HomeScreen(
                             .height(0.5.dp)
                             .background(Color(0xFFEDEFF2))
                     )
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -122,35 +111,87 @@ fun HomeScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BottomTab(title = "Bible", selected = state.selectedTab == HomeTab.BIBLE, onClick = { if (state.selectedTab != HomeTab.BIBLE) homeViewModel.selectTab(HomeTab.BIBLE) })
-                        BottomTab(title = "Open EW", selected = state.selectedTab == HomeTab.OPEN_EW, onClick = { if (state.selectedTab != HomeTab.OPEN_EW) homeViewModel.selectTab(HomeTab.OPEN_EW) })
-                        BottomTab(title = "Search", selected = state.selectedTab == HomeTab.SEARCH, onClick = { if (state.selectedTab != HomeTab.SEARCH) homeViewModel.selectTab(HomeTab.SEARCH) })
-                        BottomTab(title = "Settings", selected = state.selectedTab == HomeTab.SETTINGS, onClick = { if (state.selectedTab != HomeTab.SETTINGS) homeViewModel.selectTab(HomeTab.SETTINGS) })
+                        BottomTab(
+                            title = "Bible",
+                            selected = state.selectedTab == HomeTab.BIBLE,
+                            onClick = {
+                                if (state.selectedTab != HomeTab.BIBLE) {
+                                    homeViewModel.selectTab(HomeTab.BIBLE)
+                                }
+                            }
+                        )
+
+                        BottomTab(
+                            title = "Open EW",
+                            selected = state.selectedTab == HomeTab.OPEN_EW,
+                            onClick = {
+                                if (state.selectedTab != HomeTab.OPEN_EW) {
+                                    homeViewModel.selectTab(HomeTab.OPEN_EW)
+                                }
+                            }
+                        )
+
+                        BottomTab(
+                            title = "Search",
+                            selected = state.selectedTab == HomeTab.SEARCH,
+                            onClick = {
+                                if (state.selectedTab != HomeTab.SEARCH) {
+                                    homeViewModel.selectTab(HomeTab.SEARCH)
+                                }
+                            }
+                        )
+
+                        BottomTab(
+                            title = "Settings",
+                            selected = state.selectedTab == HomeTab.SETTINGS,
+                            onClick = {
+                                if (state.selectedTab != HomeTab.SETTINGS) {
+                                    homeViewModel.selectTab(HomeTab.SETTINGS)
+                                }
+                            }
+                        )
                     }
                 }
             }
         }
     ) { padding ->
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            beyondViewportPageCount = 1,
-            userScrollEnabled = false
-        ) { page ->
-            when (tabs[page]) {
-                HomeTab.BIBLE -> BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize)
-                HomeTab.OPEN_EW -> OpenEWTab(
-                    viewModel = openEWViewModel,
-                    onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
+        Crossfade(
+            targetState = state.selectedTab,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            label = "HomeTabCrossfade"
+        ) { selectedTab ->
+            when (selectedTab) {
+                HomeTab.BIBLE -> BibleTab(
+                    viewModel = bibleViewModel,
                     fontSizeSp = fontSize
                 )
-                HomeTab.SEARCH -> SearchTab(
-                    onSearch = { q -> homeViewModel.searchVerses(q) },
-                    onResultClick = { homeViewModel.openVerse(it) }
+
+                HomeTab.OPEN_EW -> OpenEWTab(
+                    viewModel = openEWViewModel,
+                    onReadBible = { ref ->
+                        homeViewModel.openVerseRef(ref)
+                    },
+                    fontSizeSp = fontSize
                 )
+
+                HomeTab.SEARCH -> SearchTab(
+                    onSearch = { query ->
+                        homeViewModel.searchVerses(query)
+                    },
+                    onResultClick = { verse ->
+                        homeViewModel.openVerse(verse)
+                    }
+                )
+
                 HomeTab.SETTINGS -> SettingsScreen(
-                    onOpenChapter = { bookId, chapter -> homeViewModel.openChapter(bookId, chapter) },
-                    onAskAiClick = { showAiChat = true },
+                    onOpenChapter = { bookId, chapter ->
+                        homeViewModel.openChapter(bookId, chapter)
+                    },
+                    onAskAiClick = {
+                        showAiChat = true
+                    },
                     preferences = preferences,
                     dao = dao
                 )
@@ -175,17 +216,25 @@ private fun RowScope.BottomTab(
             .height(44.dp)
             .padding(horizontal = 2.dp)
             .clip(shape)
-            .background(if (selected) selectedBg else Color.Transparent)
+            .background(
+                if (selected) selectedBg else Color.Transparent
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) { onClick() },
+            ) {
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontWeight = if (selected) {
+                FontWeight.Bold
+            } else {
+                FontWeight.SemiBold
+            },
             color = if (selected) darkBlue else Color(0xFF6B7280),
             maxLines = 1,
             softWrap = false
