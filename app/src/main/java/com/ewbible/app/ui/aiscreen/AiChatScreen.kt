@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -170,9 +170,18 @@ fun AiChatScreen(
         },
         containerColor = LightGray
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+        ) {
             FlowRow(
-                modifier = Modifier.fillMaxWidth().background(LightGray).padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LightGray)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -184,7 +193,10 @@ fun AiChatScreen(
                             if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName)
                         },
                         label = {
-                            Text(translationName, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold)
+                            Text(
+                                translationName,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                            )
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = if (isSelected) Gold else White,
@@ -198,7 +210,9 @@ fun AiChatScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -206,7 +220,12 @@ fun AiChatScreen(
                 items(state.messages) { message ->
                     val isExpanded = expanded[message.id] == true
                     val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
-                    val displayText = if (isLong && !isExpanded) message.text.take(READ_MORE_LIMIT) + "…" else message.text
+                    val displayText = if (isLong && !isExpanded) {
+                        message.text.take(READ_MORE_LIMIT) + "…"
+                    } else {
+                        message.text
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
@@ -217,25 +236,51 @@ fun AiChatScreen(
                         ) {
                             Card(
                                 shape = if (message.isUser) {
-                                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
+                                    RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = 16.dp,
+                                        bottomEnd = 4.dp
+                                    )
                                 } else {
-                                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+                                    RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = 4.dp,
+                                        bottomEnd = 16.dp
+                                    )
                                 },
-                                colors = CardDefaults.cardColors(containerColor = if (message.isUser) Gold else White),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (message.isUser) Gold else White
+                                ),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
-                                    .combinedClickable(onClick = {}, onLongClick = { copyText(message.text) })
+                                modifier = Modifier
+                                    .widthIn(max = 300.dp)
+                                    .padding(horizontal = 4.dp)
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { copyText(message.text) }
+                                    )
                             ) {
                                 Column {
                                     Text(
-                                        text = remember(displayText) { markdownToAnnotatedString(displayText) },
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        text = remember(displayText) {
+                                            markdownToAnnotatedString(displayText)
+                                        },
+                                        modifier = Modifier.padding(
+                                            horizontal = 12.dp,
+                                            vertical = 10.dp
+                                        ),
                                         color = if (message.isUser) Color.Black else Color.DarkGray
                                     )
+
                                     if (isLong) {
                                         TextButton(
                                             onClick = { expanded[message.id] = !isExpanded },
-                                            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                                            modifier = Modifier.padding(
+                                                start = 4.dp,
+                                                bottom = 2.dp
+                                            )
                                         ) {
                                             Text(
                                                 text = if (isExpanded) "Show less" else "Read more",
@@ -247,28 +292,65 @@ fun AiChatScreen(
                                 }
                             }
                         }
+
                         if (!message.isUser) {
-                            Row(modifier = Modifier.padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { copyText(message.text) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                            Row(
+                                modifier = Modifier.padding(
+                                    start = 8.dp,
+                                    top = 2.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { copyText(message.text) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy",
+                                        tint = Color.Gray,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
-                                if (message.provider.isNotBlank()) Text(message.provider, color = Color.Gray)
+
+                                if (message.provider.isNotBlank()) {
+                                    Text(
+                                        text = message.provider,
+                                        color = Color.Gray
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
                 if (state.streamingText.isNotBlank()) {
                     item {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
                             Card(
-                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
+                                shape = RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 16.dp,
+                                    bottomStart = 4.dp,
+                                    bottomEnd = 16.dp
+                                ),
                                 colors = CardDefaults.cardColors(containerColor = White),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
+                                modifier = Modifier
+                                    .widthIn(max = 300.dp)
+                                    .padding(horizontal = 4.dp)
                             ) {
                                 Text(
-                                    text = remember(state.streamingText) { markdownToAnnotatedString(state.streamingText) },
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    text = remember(state.streamingText) {
+                                        markdownToAnnotatedString(state.streamingText)
+                                    },
+                                    modifier = Modifier.padding(
+                                        horizontal = 12.dp,
+                                        vertical = 10.dp
+                                    ),
                                     color = Color.DarkGray
                                 )
                             }
@@ -278,38 +360,66 @@ fun AiChatScreen(
             }
 
             if (selectedImageUri != null) {
-                Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
-                    val bitmap = remember(selectedImageUri) { selectedImageUri?.let { uriToBitmap(it) } }
+                Box(
+                    modifier = Modifier.padding(
+                        start = 12.dp,
+                        bottom = 4.dp
+                    )
+                ) {
+                    val bitmap = remember(selectedImageUri) {
+                        selectedImageUri?.let { uriToBitmap(it) }
+                    }
+
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = "Selected image",
-                            modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
+                            modifier = Modifier
+                                .size(80.dp)
+                                .clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
+
                     IconButton(
                         onClick = { selectedImageUri = null },
-                        modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(Color.Black, CircleShape)
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(24.dp)
+                            .background(Color.Black, CircleShape)
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Remove image", tint = White, modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Remove image",
+                            tint = White,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
-                    .background(LightGray).padding(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LightGray)
+                    .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = "Attach image", tint = Color.DarkGray)
+                    Icon(
+                        Icons.Filled.AttachFile,
+                        contentDescription = "Attach image",
+                        tint = Color.DarkGray
+                    )
                 }
+
                 TextField(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text("Type a message...") },
-                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = White,
                         unfocusedContainerColor = White,
@@ -322,10 +432,12 @@ fun AiChatScreen(
                     shape = RoundedCornerShape(24.dp),
                     enabled = !state.isLoading
                 )
+
                 IconButton(
                     onClick = {
                         val question = input.trim()
                         val hasImage = selectedImageUri != null
+
                         if (question.isNotBlank() || hasImage) {
                             viewModel.send(
                                 question = question,
@@ -334,6 +446,7 @@ fun AiChatScreen(
                                 translation = state.currentTranslation,
                                 model = state.selectedModel
                             )
+
                             input = ""
                             selectedImageUri = null
                             keyboardController?.hide()
@@ -344,7 +457,11 @@ fun AiChatScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
+                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) {
+                            Gold
+                        } else {
+                            Color.Gray
+                        }
                     )
                 }
             }
@@ -355,29 +472,43 @@ fun AiChatScreen(
 /** Renders common Markdown emphasis so model output such as **bold** isn't shown with asterisks. */
 private fun markdownToAnnotatedString(markdown: String): AnnotatedString = buildAnnotatedString {
     var position = 0
+
     while (position < markdown.length) {
         val candidates = listOf("**", "__", "*", "_")
-            .mapNotNull { marker -> markdown.indexOf(marker, position).takeIf { it >= 0 }?.let { it to marker } }
-        val (start, marker) = candidates.minWithOrNull(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
-            ?: run {
-                append(markdown.substring(position))
-                break
+            .mapNotNull { marker ->
+                markdown.indexOf(marker, position)
+                    .takeIf { it >= 0 }
+                    ?.let { it to marker }
             }
+
+        val (start, marker) = candidates.minWithOrNull(
+            compareBy<Pair<Int, String>> { it.first }
+                .thenByDescending { it.second.length }
+        ) ?: run {
+            append(markdown.substring(position))
+            break
+        }
+
         append(markdown.substring(position, start))
+
         val end = markdown.indexOf(marker, start + marker.length)
+
         if (end < 0 || end == start + marker.length) {
             append(marker)
             position = start + marker.length
             continue
         }
+
         val style = if (marker.length == 2) {
             SpanStyle(fontWeight = FontWeight.Bold)
         } else {
             SpanStyle(fontWeight = FontWeight.Medium)
         }
+
         pushStyle(style)
         append(markdown.substring(start + marker.length, end))
         pop()
+
         position = end + marker.length
     }
 }
