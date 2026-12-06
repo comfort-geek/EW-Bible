@@ -66,20 +66,73 @@ class BibleViewModel(
                         if (found != null && BookCatalog.isValid(found.id, savedChapter)) {
                             bookId = found.id
                             chapter = savedChapter
-                            // FIX: 1 = top of chapter, not a jump. Only jump if > 1
                             verse = if (savedVerse > 1) savedVerse else null
                         }
                     }
                 } catch (e: Exception) {
-                    // Fallback to Genesis 1 - don't crash first open
                 }
                 loadChapter(bookId, chapter, verse)
             }
         }
     }
 
+    // PRELOAD: called from MainActivity BEFORE setContent.
+    // init{} already started the current chapter.
+    // This just warms next/prev so swipe is instant.
+    // Safe to call twice - cache check prevents double load.
+    fun preload() {
+        val s = _state.value
+        if (s.verses.isNotEmpty()) {
+            preloadAdjacent(s.bookId, s.chapter)
+            return
+        }
+        // If init hasn't finished yet, wait a tick then warm adjacent
+        viewModelScope.launch {
+            preloadAdjacent(s.bookId, s.chapter)
+        }
+    }
+
+    private fun preloadAdjacent(bookId: Int, chapter: Int) {
+        viewModelScope.launch {
+            try {
+                val next = if (chapter < BookCatalog.chapters(bookId)) {
+                    bookId to chapter + 1
+                } else if (bookId < BookCatalog.totalBooks()) {
+                    bookId + 1 to 1
+                } else null
+
+                val prev = if (chapter > 1) {
+                    bookId to chapter - 1
+                } else if (bookId > 1) {
+                    bookId - 1 to BookCatalog.chapters(bookId - 1)
+                } else null
+
+                listOfNotNull(next, prev).forEach { (b, c) ->
+                    if (chapterCache[b to c] == null) {
+                        val rows = dao.getVerses(b, c).first()
+                        if (rows.isNotEmpty()) {
+                            val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
+                            chapterCache[b to c] = BibleChapterState(
+                                bookId = b,
+                                bookName = BookCatalog.name(b),
+                                chapter = c,
+                                totalChapters = BookCatalog.chapters(b),
+                                summary = first.summary ?: "",
+                                whatHappened = first.whatHappened ?: "",
+                                application = first.application ?: "",
+                                verses = rows.sortedBy { it.verse },
+                                targetVerse = null,
+                                isLoading = false,
+                                error = null
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+    }
+
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
-        // FIX: normalize 1 -> null, so 1 never counts as a jump
         val target = if (targetVerse != null && targetVerse <= 1) null else targetVerse
 
         if (!BookCatalog.isValid(bookId, chapter)) {
@@ -102,6 +155,8 @@ class BibleViewModel(
             _state.value = cached.copy(targetVerse = target, isLoading = false, error = null)
             refreshHighlightsNotes(bookId, chapter)
             savePosition(bookId, chapter, target)
+            // Warm neighbours even on cache hit
+            preloadAdjacent(bookId, chapter)
             return
         }
 
@@ -155,6 +210,8 @@ class BibleViewModel(
                 )
                 chapterCache[bookId to chapter] = newState
                 _state.value = newState
+                // PRELOAD neighbours for instant swipe
+                preloadAdjacent(bookId, chapter)
             } catch (e: Exception) {
                 CrashReporter.bibleLog("BIBLE LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
                 CrashReporter.recordNonFatal("BibleLoad", e)
