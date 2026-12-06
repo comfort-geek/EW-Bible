@@ -11,10 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.ewbible.app.data.preferences.AppPreferences
 
-// Your app palette - NOT the default purple template
-private val Gold = Color(0xFFC9A227)
-private val GoldDark = Color(0xFF8A6D1A)
-
 private val LightColorScheme = lightColorScheme(
     primary = Gold,
     secondary = GoldDark,
