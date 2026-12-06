@@ -13,7 +13,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -106,16 +106,29 @@ fun AiChatScreen(
     val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
-    val selectedTranslation = if (state.currentTranslation.isNotBlank()) state.currentTranslation else translation
-    val effectiveRef = if (state.currentBibleRef.isNotBlank()) state.currentBibleRef else currentRef
+    val selectedTranslation = if (state.currentTranslation.isNotBlank()) {
+        state.currentTranslation
+    } else {
+        translation
+    }
+
+    val effectiveRef = if (state.currentBibleRef.isNotBlank()) {
+        state.currentBibleRef
+    } else {
+        currentRef
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> selectedImageUri = uri }
+    ) { uri: Uri? ->
+        selectedImageUri = uri
+    }
 
     fun uriToBitmap(uri: Uri) = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+            ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource(context.contentResolver, uri)
+            )
         } else {
             @Suppress("DEPRECATION")
             MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
@@ -126,23 +139,35 @@ fun AiChatScreen(
 
     fun copyText(text: String) {
         clipboard.setText(AnnotatedString(text))
-        scope.launch { snackbarHostState.showSnackbar("Copied!") }
+        scope.launch {
+            snackbarHostState.showSnackbar("Copied!")
+        }
     }
 
     LaunchedEffect(currentRef, translation) {
         val cleanRef = currentRef.trim()
-        if (cleanRef.isNotBlank()) viewModel.setScreenContext(cleanRef, translation)
+        if (cleanRef.isNotBlank()) {
+            viewModel.setScreenContext(cleanRef, translation)
+        }
     }
 
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
+
     LaunchedEffect(totalItems) {
         if (totalItems == 0) return@LaunchedEffect
+
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val isNearBottom = total == 0 || (total - 1 - lastVisible) <= 2 || lastVisible == -1
-        if (totalItems <= 1) listState.scrollToItem(totalItems - 1)
-        else if (isNearBottom) listState.animateScrollToItem(totalItems - 1)
+        val isNearBottom = total == 0 ||
+                (total - 1 - lastVisible) <= 2 ||
+                lastVisible == -1
+
+        if (totalItems <= 1) {
+            listState.scrollToItem(totalItems - 1)
+        } else if (isNearBottom) {
+            listState.animateScrollToItem(totalItems - 1)
+        }
     }
 
     Scaffold(
@@ -154,10 +179,21 @@ fun AiChatScreen(
                 navigationIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(
+                                imageVector = Icons.Filled.ArrowBack,
+                                contentDescription = "Back"
+                            )
                         }
-                        IconButton(onClick = { viewModel.startNewChat(ref = effectiveRef) }) {
-                            Icon(Icons.Filled.Add, contentDescription = "New chat")
+
+                        IconButton(
+                            onClick = {
+                                viewModel.startNewChat(ref = effectiveRef)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "New chat"
+                            )
                         }
                     }
                 },
@@ -177,25 +213,38 @@ fun AiChatScreen(
                 .consumeWindowInsets(innerPadding)
                 .imePadding()
         ) {
-            FlowRow(
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LightGray)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(LightGray),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Translations.forEach { translationName ->
+                items(
+                    items = Translations,
+                    key = { translationName -> translationName }
+                ) { translationName ->
                     val isSelected = translationName == selectedTranslation
+
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName)
+                            if (!isSelected) {
+                                viewModel.setScreenContext(
+                                    ref = effectiveRef,
+                                    translation = translationName
+                                )
+                            }
                         },
                         label = {
                             Text(
-                                translationName,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                text = translationName,
+                                fontWeight = if (isSelected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.SemiBold
+                                }
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -217,7 +266,10 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(state.messages) { message ->
+                items(
+                    items = state.messages,
+                    key = { message -> message.id }
+                ) { message ->
                     val isExpanded = expanded[message.id] == true
                     val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
                     val displayText = if (isLong && !isExpanded) {
@@ -228,11 +280,19 @@ fun AiChatScreen(
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
+                        horizontalAlignment = if (message.isUser) {
+                            Alignment.End
+                        } else {
+                            Alignment.Start
+                        }
                     ) {
                         Box(
                             modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
+                            contentAlignment = if (message.isUser) {
+                                Alignment.CenterEnd
+                            } else {
+                                Alignment.CenterStart
+                            }
                         ) {
                             Card(
                                 shape = if (message.isUser) {
@@ -253,13 +313,17 @@ fun AiChatScreen(
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (message.isUser) Gold else White
                                 ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                elevation = CardDefaults.cardElevation(
+                                    defaultElevation = 1.dp
+                                ),
                                 modifier = Modifier
                                     .widthIn(max = 300.dp)
                                     .padding(horizontal = 4.dp)
                                     .combinedClickable(
                                         onClick = {},
-                                        onLongClick = { copyText(message.text) }
+                                        onLongClick = {
+                                            copyText(message.text)
+                                        }
                                     )
                             ) {
                                 Column {
@@ -271,19 +335,29 @@ fun AiChatScreen(
                                             horizontal = 12.dp,
                                             vertical = 10.dp
                                         ),
-                                        color = if (message.isUser) Color.Black else Color.DarkGray
+                                        color = if (message.isUser) {
+                                            Color.Black
+                                        } else {
+                                            Color.DarkGray
+                                        }
                                     )
 
                                     if (isLong) {
                                         TextButton(
-                                            onClick = { expanded[message.id] = !isExpanded },
+                                            onClick = {
+                                                expanded[message.id] = !isExpanded
+                                            },
                                             modifier = Modifier.padding(
                                                 start = 4.dp,
                                                 bottom = 2.dp
                                             )
                                         ) {
                                             Text(
-                                                text = if (isExpanded) "Show less" else "Read more",
+                                                text = if (isExpanded) {
+                                                    "Show less"
+                                                } else {
+                                                    "Read more"
+                                                },
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.Black
                                             )
@@ -306,7 +380,7 @@ fun AiChatScreen(
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(
-                                        Icons.Filled.ContentCopy,
+                                        imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = "Copy",
                                         tint = Color.Gray,
                                         modifier = Modifier.size(16.dp)
@@ -337,8 +411,12 @@ fun AiChatScreen(
                                     bottomStart = 4.dp,
                                     bottomEnd = 16.dp
                                 ),
-                                colors = CardDefaults.cardColors(containerColor = White),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = White
+                                ),
+                                elevation = CardDefaults.cardElevation(
+                                    defaultElevation = 1.dp
+                                ),
                                 modifier = Modifier
                                     .widthIn(max = 300.dp)
                                     .padding(horizontal = 4.dp)
@@ -389,7 +467,7 @@ fun AiChatScreen(
                             .background(Color.Black, CircleShape)
                     ) {
                         Icon(
-                            Icons.Filled.Close,
+                            imageVector = Icons.Filled.Close,
                             contentDescription = "Remove image",
                             tint = White,
                             modifier = Modifier.size(14.dp)
@@ -407,7 +485,7 @@ fun AiChatScreen(
             ) {
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(
-                        Icons.Filled.AttachFile,
+                        imageVector = Icons.Filled.AttachFile,
                         contentDescription = "Attach image",
                         tint = Color.DarkGray
                     )
@@ -452,12 +530,15 @@ fun AiChatScreen(
                             keyboardController?.hide()
                         }
                     },
-                    enabled = (input.isNotBlank() || selectedImageUri != null) && !state.isLoading
+                    enabled = (input.isNotBlank() || selectedImageUri != null) &&
+                            !state.isLoading
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) {
+                        tint = if ((input.isNotBlank() || selectedImageUri != null) &&
+                            !state.isLoading
+                        ) {
                             Gold
                         } else {
                             Color.Gray
