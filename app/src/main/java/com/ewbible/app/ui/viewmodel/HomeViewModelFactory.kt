@@ -20,7 +20,8 @@ class HomeViewModelFactory(
             return HomeViewModel(
                 dao = dao,
                 aiRepository = aiRepository,
-                syncManager = syncManager
+                syncManager = syncManager,
+                preferences = preferences
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
