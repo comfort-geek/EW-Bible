@@ -13,19 +13,19 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -184,14 +184,16 @@ fun AiChatScreen(
             TopAppBar(
                 title = {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 2.dp)
                     ) {
                         Text(
                             text = "AI Chat",
                             color = Color.Black,
-                            fontSize = 20.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
 
@@ -202,25 +204,33 @@ fun AiChatScreen(
                 },
                 navigationIcon = {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        modifier = Modifier.padding(start = 2.dp)
                     ) {
-                        IconButton(onClick = onBack) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = Color.Black
+                                tint = Color.Black,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
 
                         IconButton(
                             onClick = {
                                 viewModel.startNewChat(ref = effectiveRef)
-                            }
+                            },
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Add,
                                 contentDescription = "New chat",
-                                tint = Color.Black
+                                tint = Color.Black,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -232,11 +242,12 @@ fun AiChatScreen(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 12.dp)
+                        modifier = Modifier.padding(end = 10.dp)
                     )
                 },
-                colors = TopAppBarDefaults.mediumTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LightGray,
                     titleContentColor = Color.Black,
                     navigationIconContentColor = Color.Black,
@@ -249,19 +260,18 @@ fun AiChatScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
                 .imePadding()
         ) {
-            FlowRow(
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LightGray)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .background(LightGray),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Translations.forEach { translationName ->
+                items(Translations) { translationName ->
                     val isSelected = translationName == selectedTranslation
 
                     FilterChip(
@@ -277,12 +287,14 @@ fun AiChatScreen(
                         label = {
                             Text(
                                 text = translationName,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
                                 fontWeight = if (isSelected) {
                                     FontWeight.Bold
                                 } else {
                                     FontWeight.SemiBold
-                                },
-                                maxLines = 1
+                                }
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -525,10 +537,14 @@ fun AiChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(LightGray)
-                    .padding(8.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { imagePicker.launch("image/*") }) {
+                IconButton(
+                    onClick = { imagePicker.launch("image/*") },
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.AttachFile,
                         contentDescription = "Attach image",
@@ -540,7 +556,11 @@ fun AiChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = {
-                        Text(text = "Type a message...")
+                        Text(
+                            text = "Type a message...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -579,6 +599,7 @@ fun AiChatScreen(
                             keyboardController?.hide()
                         }
                     },
+                    modifier = Modifier.size(40.dp),
                     enabled = (input.isNotBlank() || selectedImageUri != null) &&
                             !state.isLoading
                 ) {
@@ -607,24 +628,26 @@ private fun AiChatTriangleLogo() {
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(8.dp)
                 .clip(CircleShape)
                 .background(Green)
         )
 
+        Spacer(modifier = Modifier.size(2.dp))
+
         Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(Red)
             )
 
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(Purple)
             )
