@@ -94,7 +94,7 @@ private fun cloudColorToInt(color: String): Int = try {
 
 @Composable
 fun SettingsScreen(
-    onOpenChapter: (bookId: String, chapter: Int) -> Unit,
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit,
     onAskAiClick: () -> Unit = {},
     preferences: AppPreferences? = null,
     dao: BibleDao? = null
@@ -174,12 +174,6 @@ fun SettingsScreen(
         item {
             Button(onClick = onAskAiClick) {
                 Text("Ask AI")
-            }
-        }
-
-        item {
-            Button(onClick = { onOpenChapter("GEN", 1) }) {
-                Text("Open Genesis 1")
             }
         }
     }
