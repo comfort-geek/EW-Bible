@@ -24,7 +24,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -48,12 +47,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.preferences.AppPreferences
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
 enum class AppTheme { Light, Sepia, Dark }
+
+private fun String.toAppTheme(): AppTheme = when (this) {
+    "sepia" -> AppTheme.Sepia
+    "dark" -> AppTheme.Dark
+    else -> AppTheme.Light
+}
+
+private fun AppTheme.toPrefString(): String = when (this) {
+    AppTheme.Light -> "light"
+    AppTheme.Sepia -> "sepia"
+    AppTheme.Dark -> "dark"
+}
 
 private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Light -> Color(0xFFFFFFFF)
@@ -62,7 +73,6 @@ private fun AppTheme.previewColor(): Color = when (this) {
 }
 
 private val Teal = Color(0xFF009688)
-private val LightBg = Color(0xFFF5F5F5)
 
 @Composable
 fun SettingsScreen(
@@ -70,42 +80,59 @@ fun SettingsScreen(
     onAskAiClick: () -> Unit = {},
     preferences: AppPreferences? = null,
     dao: BibleDao? = null,
-    userName: String = "Comfort Chatuwa",
     isSynced: Boolean = false,
     onSignOut: () -> Unit = {},
     onThemeSelected: (AppTheme) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val activity = context as? Activity
 
-    // --- State ---
     var showReadingPlans by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
-    var selectedTheme by remember { mutableStateOf(AppTheme.Light) }
-    var keepScreenOn by remember { mutableStateOf(false) }
     var reminderTimeText by remember { mutableStateOf<String?>(null) }
 
-    val fontSizeState = preferences?.fontSize?.collectAsState(
-        initial = AppPreferences.DEFAULT_FONT_SIZE
-    )
-    var localFontSize by remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
-    val fontSize = fontSizeState?.value ?: localFontSize
+    // --- REAL PREFS - these all exist in AppPreferences.kt ---
+    val fontSize by preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
+        ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
 
-    // Keep screen on - apply to Activity window
-    val activity = context as? Activity
-    if (keepScreenOn) {
+    val themeString by preferences?.appTheme?.collectAsState(initial = "light")
+        ?: remember { mutableStateOf("light") }
+    val selectedTheme = themeString.toAppTheme()
+
+    val keepScreenOnPref by preferences?.keepScreenOn?.collectAsState(initial = false)
+        ?: remember { mutableStateOf(false) }
+
+    val userName by preferences?.userName?.collectAsState(initial = "Guest")
+        ?: remember { mutableStateOf("Guest") }
+
+    val readingPlanId by preferences?.readingPlanId?.collectAsState(initial = "bible_1yr")
+        ?: remember { mutableStateOf("bible_1yr") }
+    val readingPlanDay by preferences?.readingPlanDay?.collectAsState(initial = 1)
+        ?: remember { mutableStateOf(1) }
+
+    // Apply Keep Screen On to window
+    if (keepScreenOnPref) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    // --- Reading Plans sub-screen ---
     if (showReadingPlans) {
-        ReadingPlansScreen(onBack = { showReadingPlans = false })
+        ReadingPlansScreen(
+            readingPlanId = readingPlanId,
+            readingPlanDay = readingPlanDay,
+            onBack = { showReadingPlans = false },
+            onSelectPlan = { planId ->
+                if (preferences != null) {
+                    scope.launch { preferences.saveReadingPlan(planId, day = 1) }
+                }
+                showReadingPlans = false
+            }
+        )
         return
     }
 
-    // --- Reminder Dialog ---
     if (showReminderDialog) {
         ReminderTimePickerDialog(
             onDismiss = { showReminderDialog = false },
@@ -118,22 +145,20 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color.White),
-        verticalArrangement = Arrangement.spacedBy(0.dp)
+        modifier = Modifier.fillMaxSize().background(Color.White)
     ) {
         item {
-            // ===== ACCOUNT HEADER =====
+            // ACCOUNT
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape)
-                        .background(Color(0xFF4CAF50)),
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF4CAF50)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = userName.firstOrNull()?.toString() ?: "C",
+                        text = userName.firstOrNull()?.toString() ?: "G",
                         color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
                     )
                 }
@@ -142,18 +167,22 @@ fun SettingsScreen(
                     Text(text = userName, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
                         text = if (isSynced) "Synced" else "Not yet synced",
-                        fontSize = 13.sp,
-                        color = Color(0xFF2196F3)
+                        fontSize = 13.sp, color = Color(0xFF2196F3)
                     )
                 }
-                TextButton(onClick = onSignOut) {
+                TextButton(onClick = {
+                    if (preferences != null) {
+                        scope.launch { preferences.clearUser() }
+                    }
+                    onSignOut()
+                }) {
                     Text(text = "Sign out", color = Color(0xFF2196F3), fontSize = 14.sp)
                 }
             }
         }
 
         item {
-            // ===== ASK AI =====
+            // ASK AI
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clickable { onAskAiClick() },
@@ -175,7 +204,7 @@ fun SettingsScreen(
         }
 
         item {
-            // ===== FONT SIZE =====
+            // FONT SIZE - FIXED: 12f..20f from AppPreferences
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,12 +221,11 @@ fun SettingsScreen(
                 Slider(
                     value = fontSize,
                     onValueChange = { new ->
-                        localFontSize = new
                         if (preferences != null) {
                             scope.launch { preferences.setFontSize(new) }
                         }
                     },
-                    valueRange = 12f..28f,
+                    valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     colors = SliderDefaults.colors(
                         thumbColor = Color.Black,
@@ -211,7 +239,7 @@ fun SettingsScreen(
         }
 
         item {
-            // ===== APP THEME =====
+            // APP THEME - FIXED: uses preferences.appTheme / setAppTheme()
             Text(
                 text = "App theme",
                 fontWeight = FontWeight.Bold, fontSize = 16.sp,
@@ -233,7 +261,9 @@ fun SettingsScreen(
                                     shape = CircleShape
                                 )
                                 .clickable {
-                                    selectedTheme = theme
+                                    if (preferences != null) {
+                                        scope.launch { preferences.setAppTheme(theme.toPrefString()) }
+                                    }
                                     onThemeSelected(theme)
                                 }
                         )
@@ -246,19 +276,19 @@ fun SettingsScreen(
         }
 
         item {
-            // ===== KEEP SCREEN ON =====
+            // KEEP SCREEN ON - FIXED: uses preferences.keepScreenOn / setKeepScreenOn()
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Keep the screen on",
-                    fontSize = 16.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Text(text = "Keep the screen on", fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Switch(
-                    checked = keepScreenOn,
-                    onCheckedChange = { keepScreenOn = it },
+                    checked = keepScreenOnPref,
+                    onCheckedChange = { checked ->
+                        if (preferences != null) {
+                            scope.launch { preferences.setKeepScreenOn(checked) }
+                        }
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = Color(0xFFBDBDBD),
@@ -271,7 +301,6 @@ fun SettingsScreen(
         }
 
         item {
-            // ===== REMINDER / READING PLAN / SHARE =====
             SettingsRow(
                 title = "Reminder",
                 subtitle = reminderTimeText,
@@ -298,14 +327,9 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsRow(
-    title: String,
-    subtitle: String? = null,
-    onClick: () -> Unit
-) {
+private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth()
-            .clickable { onClick() }
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -319,9 +343,13 @@ private fun SettingsRow(
     }
 }
 
-// ===== READING PLANS SCREEN =====
 @Composable
-fun ReadingPlansScreen(onBack: () -> Unit) {
+fun ReadingPlansScreen(
+    readingPlanId: String = "bible_1yr",
+    readingPlanDay: Int = 1,
+    onBack: () -> Unit,
+    onSelectPlan: (String) -> Unit = {}
+) {
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -339,20 +367,31 @@ fun ReadingPlansScreen(onBack: () -> Unit) {
         ReadingPlanCard(
             title = "Bible in 1 Year",
             subtitle = "365 days • ~3 chapters a day",
-            progressText = "0 / 365 days done"
+            progressText = if (readingPlanId == "bible_1yr") "${(readingPlanDay - 1).coerceAtLeast(0)} / 365 days done" else "0 / 365 days done",
+            isSelected = readingPlanId == "bible_1yr",
+            onClick = { onSelectPlan("bible_1yr") }
         )
         ReadingPlanCard(
             title = "Bible in 6 Months",
             subtitle = "182 days • ~6 chapters a day",
-            progressText = "0 / 182 days done"
+            progressText = if (readingPlanId == "bible_6mo") "${(readingPlanDay - 1).coerceAtLeast(0)} / 182 days done" else "0 / 182 days done",
+            isSelected = readingPlanId == "bible_6mo",
+            onClick = { onSelectPlan("bible_6mo") }
         )
     }
 }
 
 @Composable
-private fun ReadingPlanCard(title: String, subtitle: String, progressText: String) {
+private fun ReadingPlanCard(
+    title: String,
+    subtitle: String,
+    progressText: String,
+    isSelected: Boolean = false,
+    onClick: () -> Unit = {}
+) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -363,11 +402,13 @@ private fun ReadingPlanCard(title: String, subtitle: String, progressText: Strin
             Text(text = subtitle, fontSize = 13.sp, color = Color(0xFF757575))
             Spacer(modifier = Modifier.height(12.dp))
             Text(text = progressText, fontSize = 13.sp, color = Color(0xFF757575))
+            if (isSelected) {
+                Text(text = "Selected", fontSize = 12.sp, color = Teal, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
 
-// ===== REMINDER TIME PICKER =====
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderTimePickerDialog(
@@ -385,8 +426,7 @@ private fun ReminderTimePickerDialog(
         confirmButton = {
             TextButton(onClick = {
                 val hour = state.hour
-                val isAm = hour < 12
-                onConfirm(hour, state.minute, isAm)
+                onConfirm(hour, state.minute, hour < 12)
             }) { Text("OK", color = Teal) }
         },
         dismissButton = {
