@@ -6,6 +6,12 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,11 +69,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -176,6 +184,9 @@ fun AiChatScreen(
         }
     }
 
+    // CHANGED: glow state - true while AI is streaming / loading
+    val isAiActive = state.isLoading || state.streamingText.isNotBlank()
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -198,7 +209,8 @@ fun AiChatScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        AiChatTriangleLogo()
+                        // CHANGED: pass isAiActive
+                        AiChatTriangleLogo(isActive = isAiActive)
                     }
                 },
                 navigationIcon = {
@@ -619,36 +631,88 @@ fun AiChatScreen(
 }
 
 @Composable
-private fun AiChatTriangleLogo() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(Green)
-        )
-
-        Spacer(modifier = Modifier.size(2.dp))
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+private fun AiChatTriangleLogo(isActive: Boolean) {
+    if (!isActive) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(Red)
+                    .background(Green)
             )
 
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Purple)
-            )
+            Spacer(modifier = Modifier.size(2.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Red)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Purple)
+                )
+            }
+        }
+        return
+    }
+
+    val infinite = rememberInfiniteTransition(label = "logoGlow")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.6f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    val scale by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    Box(contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }
+                .blur(8.dp)
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
+            Spacer(modifier = Modifier.size(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Red))
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Purple))
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.7f + (pulse * 0.3f) }
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
+            Spacer(modifier = Modifier.size(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Red))
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Purple))
+            }
         }
     }
 }
