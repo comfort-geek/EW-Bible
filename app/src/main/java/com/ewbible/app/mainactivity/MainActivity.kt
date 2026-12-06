@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -406,10 +407,13 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val isDarkMode by preferences.isDarkMode.collectAsState(
-                initial = null
-            )
-            val useDarkTheme = isDarkMode ?: false
+            // FIXED: Single theme source = appTheme (light / sepia / dark).
+            // Theme.kt already reads this same pref, so MainActivity must NOT
+            // use isDarkMode anymore - it was fighting appTheme.
+            val appTheme by preferences.appTheme.collectAsState(initial = "light")
+            val isDark = appTheme.lowercase() == "dark"
+            val isLightBars = appTheme.lowercase() != "dark"
+
             val current = startup
             val failed = startupFailed
 
@@ -426,26 +430,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            EWBibleTheme(darkTheme = useDarkTheme) {
+            // EWBibleTheme reads appTheme itself - don't pass darkTheme here.
+            EWBibleTheme {
+                val backgroundColor = MaterialTheme.colorScheme.background
+
                 SideEffect {
-                    val isLight = !useDarkTheme
-
-                    window.statusBarColor = if (isLight) {
-                        Color.WHITE
-                    } else {
-                        Color.BLACK
-                    }
-
-                    window.navigationBarColor = if (isLight) {
-                        Color.WHITE
-                    } else {
-                        Color.BLACK
-                    }
-
+                    // Status / nav bar follow the real theme, not isDarkMode.
+                    // Light = white bar + dark icons, Sepia = sepia bar + dark icons,
+                    // Dark = dark bar + light icons.
+                    window.statusBarColor = backgroundColor.toArgb()
+                    window.navigationBarColor = backgroundColor.toArgb()
                     WindowCompat.getInsetsController(
                         window,
                         window.decorView
-                    ).isAppearanceLightStatusBars = isLight
+                    ).isAppearanceLightStatusBars = isLightBars
+                    // Keep window background in sync so splash / overscroll matches theme
+                    window.setBackgroundDrawableResource(android.R.color.transparent)
                 }
 
                 Surface(
@@ -471,7 +471,7 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(ComposeColor.White),
+                                    .background(MaterialTheme.colorScheme.background),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
@@ -611,10 +611,10 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                 val request = NetworkRequest.Builder()
-    .addCapability(
-        NetworkCapabilities.NET_CAPABILITY_INTERNET
-    )
-    .build()
+                                    .addCapability(
+                                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                                    )
+                                    .build()
 
                                 try {
                                     cm.registerNetworkCallback(
