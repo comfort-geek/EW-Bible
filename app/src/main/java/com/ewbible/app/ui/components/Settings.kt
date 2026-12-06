@@ -86,6 +86,8 @@ private fun AppTheme.previewColor(): Color = when (this) {
 private val Teal = Color(0xFF009688)
 private val SyncGreen = Color(0xFF2E7D32)
 private val SyncRed = Color(0xFFD32F2F)
+private val DarkBlue = Color(0xFF1A237E)
+private val DarkBlueLight = Color(0xFF3949AB)
 
 private enum class SyncUiState { IDLE, SYNCING, SYNCED, NOT_SYNCED }
 
@@ -373,7 +375,8 @@ fun SettingsScreen(
                         Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
                         Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
-                    Text(text = ">", fontSize = 20.sp, color = onSurfaceVariant)
+                    // CHANGED: ">" -> "<>" , a little bit bigger - 20.sp -> 24.sp
+                    Text(text = "<>", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
@@ -389,24 +392,28 @@ fun SettingsScreen(
                 Text(text = "${sliderFontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
+                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DarkBlue)
                 Slider(
                     value = sliderFontSize,
                     onValueChange = { new ->
-                        sliderFontSize = new // FIX 2: local only = instant, no DataStore write per pixel
+                        sliderFontSize = new // local only = instant, no DataStore write per pixel
                     },
                     onValueChangeFinished = {
                         if (preferences != null) scope.launch { preferences.setFontSize(sliderFontSize) }
                     },
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    // CHANGED: smaller slider - height 20dp + tighter padding, was default ~48dp tall
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(20.dp),
                     colors = SliderDefaults.colors(
-                        thumbColor = onBg,
-                        activeTrackColor = onSurfaceVariant,
-                        inactiveTrackColor = surfaceVariant
+                        // CHANGED: dark blue, not black
+                        thumbColor = DarkBlue,
+                        activeTrackColor = DarkBlue,
+                        inactiveTrackColor = DarkBlue.copy(alpha = 0.25f),
+                        activeTickColor = DarkBlue,
+                        inactiveTickColor = DarkBlueLight.copy(alpha = 0.4f)
                     )
                 )
-                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
+                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DarkBlue)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
