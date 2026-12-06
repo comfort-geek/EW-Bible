@@ -24,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -96,7 +97,14 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val activity = context as? Activity
 
-    // Real auth + sync - created if HomeScreen didn't pass them
+    // Theme colors - these change with Light / Sepia / Dark
+    val bg = MaterialTheme.colorScheme.background
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val surface = MaterialTheme.colorScheme.surface
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val muted = if (selectedThemeIsDarkOrSepia(preferences)) onSurfaceVariant else Color(0xFF757575)
+
     val auth = googleAuth ?: remember { GoogleAuth(context) }
 
     var showReadingPlans by remember { mutableStateOf(false) }
@@ -105,20 +113,16 @@ fun SettingsScreen(
     var syncState by remember { mutableStateOf(SyncUiState.IDLE) }
     var syncError by remember { mutableStateOf<String?>(null) }
 
-    // --- Online state from real NetworkMonitor ---
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    // --- Firebase user - single source of truth for name ---
     val firebaseUser by auth.authState.collectAsState(initial = auth.currentUser())
     val isLoggedIn = firebaseUser != null
     val savedName by preferences?.userName?.collectAsState(initial = "Guest")
         ?: remember { mutableStateOf("Guest") }
-    // Firebase name wins, fallback to saved DataStore name, fallback Guest
     val displayName = firebaseUser?.displayName?.takeIf { it.isNotBlank() }
         ?: savedName.takeIf { it.isNotBlank() && it != "Guest" }
         ?: "Guest"
 
-    // --- Prefs ---
     val fontSize by preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
         ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
     val themeString by preferences?.appTheme?.collectAsState(initial = "light")
@@ -127,7 +131,6 @@ fun SettingsScreen(
     val keepScreenOnPref by preferences?.keepScreenOn?.collectAsState(initial = false)
         ?: remember { mutableStateOf(false) }
 
-    // Data needed for real sync upload
     val lastMode by preferences?.lastMode?.collectAsState(initial = "New King James Version")
         ?: remember { mutableStateOf("New King James Version") }
     val lastBook by preferences?.lastBook?.collectAsState(initial = "Genesis")
@@ -152,7 +155,6 @@ fun SettingsScreen(
     }
 
     fun doSync() {
-        // Offline -> immediately red, no Firestore call
         if (!isOnline) {
             syncState = SyncUiState.NOT_SYNCED
             syncError = "Offline"
@@ -201,7 +203,6 @@ fun SettingsScreen(
             if (result.isSuccess) {
                 val name = result.getOrNull() ?: auth.userName()
                 preferences?.saveUser(name, "")
-                // After sign-in, try sync immediately
                 doSync()
             }
         }
@@ -241,11 +242,9 @@ fun SettingsScreen(
         )
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.White)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(bg)) {
         item {
-            // ===== ACCOUNT - FIXED LAYOUT =====
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                // LINE 1: Avatar + Name - ONE LINE, NO WRAP
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier.size(48.dp).clip(CircleShape)
@@ -261,20 +260,19 @@ fun SettingsScreen(
                     Text(
                         text = displayName,
                         fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, // <-- ONE SENTENCE, NO WRAP
+                        color = onBg,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                // LINE 2: Sync (left, tappable) + Sign out / Sign in (far right)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(start = 60.dp)
                 ) {
-                    // Sync status - tap to sync
                     val (syncText, syncColor) = when (syncState) {
-                        SyncUiState.SYNCING -> "Syncing.." to Color(0xFF757575)
+                        SyncUiState.SYNCING -> "Syncing.." to onSurfaceVariant
                         SyncUiState.SYNCED -> "Synced" to SyncGreen
                         SyncUiState.NOT_SYNCED -> "Not yet Synced" to SyncRed
                         SyncUiState.IDLE -> if (!isOnline) "Not yet Synced" to SyncRed else "Sync" to Color(0xFF2196F3)
@@ -306,36 +304,34 @@ fun SettingsScreen(
         }
 
         item {
-            // ASK AI
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clickable { onAskAiClick() },
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFEEEEEE))
+                colors = CardDefaults.cardColors(containerColor = surfaceVariant)
             ) {
                 Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = Color(0xFF757575))
+                        Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
+                        Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
-                    Text(text = ">", fontSize = 20.sp, color = Color(0xFF9E9E9E))
+                    Text(text = ">", fontSize = 20.sp, color = onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
 
         item {
-            // FONT SIZE 12..20
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Font size", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(text = "${fontSize.toInt()}sp", fontSize = 14.sp, color = Color(0xFF757575))
+                Text(text = "Font size", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
+                Text(text = "${fontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
                 Slider(
                     value = fontSize,
                     onValueChange = { new ->
@@ -344,19 +340,18 @@ fun SettingsScreen(
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     colors = SliderDefaults.colors(
-                        thumbColor = Color.Black,
-                        activeTrackColor = Color(0xFF424242),
-                        inactiveTrackColor = Color(0xFFE0E0E0)
+                        thumbColor = onBg,
+                        activeTrackColor = onSurfaceVariant,
+                        inactiveTrackColor = surfaceVariant
                     )
                 )
-                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
 
         item {
-            // APP THEME
-            Text(text = "App theme", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            Text(text = "App theme", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg, modifier = Modifier.padding(horizontal = 16.dp))
             Spacer(modifier = Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 AppTheme.values().forEach { theme ->
@@ -366,7 +361,7 @@ fun SettingsScreen(
                                 .background(theme.previewColor())
                                 .border(
                                     width = if (selectedTheme == theme) 2.dp else 1.dp,
-                                    color = if (selectedTheme == theme) Color.Black else Color(0xFFBDBDBD),
+                                    color = if (selectedTheme == theme) onBg else onSurfaceVariant,
                                     shape = CircleShape
                                 )
                                 .clickable {
@@ -375,7 +370,7 @@ fun SettingsScreen(
                                 }
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = theme.name, fontSize = 13.sp, color = Color(0xFF616161))
+                        Text(text = theme.name, fontSize = 13.sp, color = onSurfaceVariant)
                     }
                 }
             }
@@ -383,9 +378,8 @@ fun SettingsScreen(
         }
 
         item {
-            // KEEP SCREEN ON
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "Keep the screen on", fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(text = "Keep the screen on", fontSize = 16.sp, color = onBg, modifier = Modifier.weight(1f))
                 Switch(
                     checked = keepScreenOnPref,
                     onCheckedChange = { checked ->
@@ -393,9 +387,9 @@ fun SettingsScreen(
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFFBDBDBD),
+                        checkedTrackColor = onSurfaceVariant,
                         uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = Color(0xFFE0E0E0)
+                        uncheckedTrackColor = surfaceVariant
                     )
                 )
             }
@@ -422,17 +416,26 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun selectedThemeIsDarkOrSepia(preferences: AppPreferences?): Boolean {
+    // Helper kept simple: we use onSurfaceVariant for muted text in all themes,
+    // so this is only here to avoid an unused warning if you extend it.
+    return false
+}
+
+@Composable
 private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> Unit) {
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, fontSize = 16.sp)
+            Text(text = title, fontSize = 16.sp, color = onBg)
             if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = Teal)
         }
-        Text(text = ">", fontSize = 18.sp, color = Color(0xFF9E9E9E))
+        Text(text = ">", fontSize = 18.sp, color = muted)
     }
 }
 
@@ -443,11 +446,13 @@ fun ReadingPlansScreen(
     onBack: () -> Unit,
     onSelectPlan: (String) -> Unit = {}
 ) {
-    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+    val bg = MaterialTheme.colorScheme.background
+    val onBg = MaterialTheme.colorScheme.onBackground
+    Column(modifier = Modifier.fillMaxSize().background(bg)) {
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(text = "<  Back", color = Color.Black, fontSize = 16.sp) }
+            TextButton(onClick = onBack) { Text(text = "<  Back", color = onBg, fontSize = 16.sp) }
         }
-        Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         ReadingPlanCard(title = "Bible in 1 Year", subtitle = "365 days • ~3 chapters a day", progressText = if (readingPlanId == "bible_1yr") "${(readingPlanDay - 1).coerceAtLeast(0)} / 365 days done" else "0 / 365 days done", isSelected = readingPlanId == "bible_1yr", onClick = { onSelectPlan("bible_1yr") })
         ReadingPlanCard(title = "Bible in 6 Months", subtitle = "182 days • ~6 chapters a day", progressText = if (readingPlanId == "bible_6mo") "${(readingPlanDay - 1).coerceAtLeast(0)} / 182 days done" else "0 / 182 days done", isSelected = readingPlanId == "bible_6mo", onClick = { onSelectPlan("bible_6mo") })
     }
@@ -455,18 +460,21 @@ fun ReadingPlansScreen(
 
 @Composable
 private fun ReadingPlanCard(title: String, subtitle: String, progressText: String, isSelected: Boolean = false, onClick: () -> Unit = {}) {
+    val surface = MaterialTheme.colorScheme.surface
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(text = title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = onBg)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = subtitle, fontSize = 13.sp, color = Color(0xFF757575))
+            Text(text = subtitle, fontSize = 13.sp, color = muted)
             Spacer(modifier = Modifier.height(12.dp))
-            Text(text = progressText, fontSize = 13.sp, color = Color(0xFF757575))
+            Text(text = progressText, fontSize = 13.sp, color = muted)
             if (isSelected) Text(text = "Selected", fontSize = 12.sp, color = Teal, fontWeight = FontWeight.Bold)
         }
     }
