@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,7 +61,6 @@ private fun bookIdsFor(filter: SearchFilter): Set<Int> {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchTab(
     onSearch: suspend (String) -> List<BibleEntity>,
@@ -145,33 +142,106 @@ fun SearchTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // FILTER - FIXED: FlowRow, no cut, no maxLines=1
-        FlowRow(
+        // FILTER - FIXED: 2 rows, 3 per row, all visible at once, no scroll, no wrap
+        // Row 1: All | Old Testament | Gospel
+        // Row 2: New Testament | Prophecy | Historical
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SearchFilter.entries.forEach { f ->
-                val selected = filter == f
-                Box(
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) primaryContainer else surface)
-                        .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
-                        .clickable {
-                            filter = f
-                            CrashReporter.breadcrumb("SEARCH: filter=$f query='$query'")
-                        }
-                        .padding(vertical = 9.dp, horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        f.label,
-                        textAlign = TextAlign.Center,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (selected) onPrimaryContainer else onSurfaceVariant
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChipBox(
+                    filter = SearchFilter.ALL,
+                    selected = filter == SearchFilter.ALL,
+                    weight = 0.7f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.ALL
+                        CrashReporter.breadcrumb("SEARCH: filter=ALL query='$query'")
+                    }
+                )
+                FilterChipBox(
+                    filter = SearchFilter.OT,
+                    selected = filter == SearchFilter.OT,
+                    weight = 1.5f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.OT
+                        CrashReporter.breadcrumb("SEARCH: filter=OT query='$query'")
+                    }
+                )
+                FilterChipBox(
+                    filter = SearchFilter.GOSPEL,
+                    selected = filter == SearchFilter.GOSPEL,
+                    weight = 1f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.GOSPEL
+                        CrashReporter.breadcrumb("SEARCH: filter=GOSPEL query='$query'")
+                    }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChipBox(
+                    filter = SearchFilter.NT,
+                    selected = filter == SearchFilter.NT,
+                    weight = 1.5f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.NT
+                        CrashReporter.breadcrumb("SEARCH: filter=NT query='$query'")
+                    }
+                )
+                FilterChipBox(
+                    filter = SearchFilter.PROPHECY,
+                    selected = filter == SearchFilter.PROPHECY,
+                    weight = 1f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.PROPHECY
+                        CrashReporter.breadcrumb("SEARCH: filter=PROPHECY query='$query'")
+                    }
+                )
+                FilterChipBox(
+                    filter = SearchFilter.HISTORICAL,
+                    selected = filter == SearchFilter.HISTORICAL,
+                    weight = 1.2f,
+                    surface = surface,
+                    surfaceVariant = surfaceVariant,
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
+                    onSurfaceVariant = onSurfaceVariant,
+                    onClick = {
+                        filter = SearchFilter.HISTORICAL
+                        CrashReporter.breadcrumb("SEARCH: filter=HISTORICAL query='$query'")
+                    }
+                )
             }
         }
 
@@ -207,5 +277,38 @@ fun SearchTab(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RowScope.FilterChipBox(
+    filter: SearchFilter,
+    selected: Boolean,
+    weight: Float,
+    surface: androidx.compose.ui.graphics.Color,
+    surfaceVariant: androidx.compose.ui.graphics.Color,
+    primaryContainer: androidx.compose.ui.graphics.Color,
+    onPrimaryContainer: androidx.compose.ui.graphics.Color,
+    onSurfaceVariant: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier.weight(weight)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) primaryContainer else surface)
+            .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(vertical = 9.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            filter.label,
+            textAlign = TextAlign.Center,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) onPrimaryContainer else onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
