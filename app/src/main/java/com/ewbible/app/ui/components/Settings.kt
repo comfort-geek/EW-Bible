@@ -55,8 +55,6 @@ import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.readingplan.PlanProgress
 import com.ewbible.app.data.readingplan.getAllPlans
 import com.ewbible.app.data.reminder.ReminderManager
-import com.ewbible.app.data.sync.CloudHighlight
-import com.ewbible.app.data.sync.CloudNote
 import com.ewbible.app.data.sync.CloudProgress
 import com.ewbible.app.data.sync.CloudReadingPlan
 import com.ewbible.app.data.sync.NetworkMonitor
@@ -298,6 +296,8 @@ fun SettingsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val accountName = userName?.trim().takeUnless { it.isNullOrBlank() } ?: "Comfort Chatuwa"
+
     Column(modifier = modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         if (!isSignedIn) {
             Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black)
@@ -308,17 +308,20 @@ fun SettingsTab(
         } else {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF1E3A8A)), contentAlignment = Alignment.Center) {
-                    Text(text = (userName?.trim()?.firstOrNull()?.uppercaseChar() ?: 'C').toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text(text = accountName.firstOrNull()?.uppercaseChar()?.toString() ?: "C", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(text = userName?.trim().takeUnless { it.isNullOrBlank() } ?: "Comfort Chatuwa", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                TextButton(onClick = onSignOutClick, modifier = Modifier.padding(start = 4.dp)) { Text("Sign out", color = Color(0xFF6B7280), maxLines = 1, softWrap = false) }
+                Text(text = accountName, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = onSignOutClick, modifier = Modifier.padding(start = 4.dp)) {
+                    Text("Sign out", color = Color(0xFF6B7280), maxLines = 1, softWrap = false)
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(text = "Sync", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (!isSignedIn) Color(0xFF6B7280) else if (isSyncing) Color(0xFF1E3A8A) else if (syncStatus == "Synced") Color(0xFF2E7D32) else Color(0xFF1E3A8A), modifier = Modifier.weight(1f).clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }.padding(vertical = 4.dp))
+            Text(text = "Sync", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (!isSignedIn) Color(0xFF6B7280) else if (isSyncing) Color(0xFF1E3A8A) else if (syncStatus == "Synced") Color(0xFF2E7D32) else Color(0xFF1E3A8A), modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }.padding(vertical = 4.dp))
+            Spacer(modifier = Modifier.weight(1f))
             if (isSignedIn) {
                 Text(text = if (isSyncing) "Syncing..." else syncStatus, fontSize = 12.sp, color = Color(0xFF6B7280), maxLines = 1, softWrap = false)
             }
@@ -394,7 +397,7 @@ fun DirectReminderPicker(onDismiss: () -> Unit, onTimePicked: (hour: Int, minute
     val current by ReminderManager.reminderFlow.collectAsState()
     val now = Calendar.getInstance()
     LaunchedEffect(Unit) {
-        val dialog = android.app.TimePickerDialog(context, { _, hour, minute -> onTimePicked(hour, minute) }, current?.first ?: now.get(Calendar.HOUR_OF_DAY), current?.second ?: now.get(Calendar.MINUTE), false)
+        val dialog = android.app.TimePickerDialog(context, { _, hour, minute -> onTimePicked(hour, minute) }, current?.first ?: now.get(Calendar.HOUR_OF_DAY), current?.second ?: now.get(Calendar.MINUTE))
         dialog.setOnDismissListener { onDismiss() }
         dialog.show()
     }
@@ -415,7 +418,7 @@ fun ReadingPlanScreen(onBack: () -> Unit, onOpenChapter: (bookId: Int, chapter: 
             plans.forEach { p ->
                 val completed = p.days.count { done.contains("${p.id}_${it.day}") }
                 Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF9FAFB)).clickable { selectedPlanId = p.id }.padding(16.dp)) {
-                    Column { Text(p.title, style = MaterialTheme.typography.titleMedium, color = Color.Black); Text(p.subtitle, color = Color(0xFF6B7280)); Text("$completed / ${p.totalDays} days done", color = Color(0xFF6B7280)) }
+                    Column { Text(p.title, style = MaterialTheme.typography.titleMedium, color = Color.Black); Text(p.subtitle, color = Color(0xFF6B7280)); Text("$completed / ${p.totalDays} days", fontSize = 12.sp, color = Color(0xFF6B7280)) }
                 }
             }
         } else {
@@ -425,7 +428,7 @@ fun ReadingPlanScreen(onBack: () -> Unit, onOpenChapter: (bookId: Int, chapter: 
                 val isDone = done.contains("${plan.id}_${day.day}")
                 Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF9FAFB)).padding(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) { Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF6B7280)); Text(day.title, color = Color.Black) }
+                        Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) { Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF1E3A8A)); Text(day.title, style = MaterialTheme.typography.bodyMedium, color = Color.Black) }
                         Checkbox(checked = isDone, onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) })
                     }
                 }
