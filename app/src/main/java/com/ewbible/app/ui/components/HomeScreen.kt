@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,8 +60,6 @@ fun HomeScreen(
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
 
-    // Keep the existing default Bible-first behavior, while composing the other
-    // tabs up front so their first selection doesn't pay the initial Compose cost.
     val tabsReady = remember { true }
 
     val fontSizeState = preferences?.fontSize?.collectAsState(
@@ -96,21 +95,25 @@ fun HomeScreen(
         return
     }
 
+    val bg = MaterialTheme.colorScheme.background
+    val surface = MaterialTheme.colorScheme.surface
+    val dividerColor = MaterialTheme.colorScheme.surfaceVariant
+
     Scaffold(
         modifier = modifier,
-        containerColor = Color.White,
+        containerColor = bg,
         bottomBar = {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White)
+                    .background(surface)
             ) {
                 Column {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(0.5.dp)
-                            .background(Color(0xFFEDEFF2))
+                            .background(dividerColor)
                     )
 
                     Row(
@@ -141,6 +144,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .background(bg)
         ) {
             if (tabsReady) {
                 Box(
@@ -203,8 +207,9 @@ private fun RowScope.BottomTab(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val selectedBg = Color(0xFFEEF2FB)
-    val darkBlue = Color(0xFF1E3A8A)
+    val selectedBg = MaterialTheme.colorScheme.primaryContainer
+    val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
+    val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
 
     Box(
         modifier = Modifier
@@ -223,7 +228,7 @@ private fun RowScope.BottomTab(
             text = title,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (selected) darkBlue else Color(0xFF6B7280),
+            color = if (selected) selectedText else unselectedText,
             maxLines = 1,
             softWrap = false
         )
