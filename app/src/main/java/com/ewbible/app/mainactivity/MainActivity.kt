@@ -18,22 +18,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -172,7 +167,6 @@ class MainActivity : ComponentActivity() {
             CrashReporter.recordNonFatal("NetworkMonitor-Start", e)
         }
 
-        // --- Preload real state, once ---
         ReminderManager.preload(applicationContext)
         PlanProgress.preload(applicationContext)
 
@@ -280,15 +274,16 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            // FIXED: Single theme source = appTheme (light / sepia / dark).
-            // Theme.kt already reads this same pref, so MainActivity must NOT use isDarkMode.
-            val appTheme by preferences.appTheme.collectAsState(initial = "light")
-            val isLightBars = appTheme.lowercase() != "dark"
+            // FIX SHAKE 1: No double theme collect here. EWBibleTheme is the ONLY theme source.
+            // Before: collectAsState(initial="light") here + EWBibleTheme reading it again
+            // = first frame light, second frame real theme = flash / shake.
             val current = startup
             val failed = startupFailed
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
             val googleAuth = remember { GoogleAuth(applicationContext) }
+            // FIX SHAKE 3: remember if deep link was already handled, so it never fires twice
+            var deepLinkHandled by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
@@ -297,14 +292,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // EWBibleTheme reads appTheme itself - don't pass darkTheme here.
             EWBibleTheme {
                 val backgroundColor = MaterialTheme.colorScheme.background
                 SideEffect {
                     window.statusBarColor = backgroundColor.toArgb()
                     window.navigationBarColor = backgroundColor.toArgb()
                     WindowCompat.getInsetsController(window, window.decorView)
-                        .isAppearanceLightStatusBars = isLightBars
+                        .isAppearanceLightStatusBars = backgroundColor.luminance() > 0.5f
                     window.setBackgroundDrawableResource(android.R.color.transparent)
                 }
 
@@ -322,25 +316,12 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         current == null -> {
+                            // FIX SHAKE 2: No second loading screen.
+                            // Before: Splash -> 72dp spinner + "Preparing your Bible..." -> HomeScreen = jump.
+                            // Splash already covers startup, so blank themed background only.
                             Box(
-                                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(72.dp),
-                                        color = ComposeColor(0xFF1E3A8A),
-                                        strokeWidth = 7.dp
-                                    )
-                                    Text(
-                                        text = "Preparing your Bible...",
-                                        modifier = Modifier.padding(top = 24.dp),
-                                        color = ComposeColor(0xFF1E3A8A),
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                            ) { }
                         }
                         current.startupError != null -> {
                             Box(
@@ -364,11 +345,17 @@ class MainActivity : ComponentActivity() {
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
                             val deepLink = pendingDeepLink
 
+                            // FIX SHAKE 3: Deep-link guard - complete version
                             LaunchedEffect(deepLink) {
-                                if (deepLink != null) {
+                                if (deepLink != null && deepLink != deepLinkHandled) {
+                                    deepLinkHandled = deepLink
                                     try {
-                                        bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
-                                        AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
+                                        val cur = bibleViewModel.state.value
+                                        // Only load if we're NOT already on that chapter
+                                        if (cur.bookId != deepLink.first || cur.chapter != deepLink.second) {
+                                            bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
+                                            AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
+                                        }
                                     } catch (e: Exception) {
                                         AppLogger.log("DAILY_VERSE", "Deep link failed: ${e.message}")
                                     }
