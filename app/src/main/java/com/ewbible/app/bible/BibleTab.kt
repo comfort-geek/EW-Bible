@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -61,24 +62,24 @@ fun BibleTab(
         listOf(Color(0xFFFFF176), Color(0xFFA5D6A7), Color(0xFF90CAF9), Color(0xFFF48FB1), Color(0xFFFFCC80))
     }
 
+    // FIX 1 - JUMP: only book/chapter/target. NO verses.size, NO isLoading
     var lastJumpKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.bookId, state.chapter, state.targetVerse, state.verses.size, state.isLoading) {
-        if (state.verses.isEmpty() || state.isLoading) return@LaunchedEffect
-        selectedVerse = null
-        showHighlightNotes = false
-        showNotesEditor = false
+    LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         val jumpKey = "${state.bookId}-${state.chapter}-${state.targetVerse}"
         if (jumpKey == lastJumpKey) return@LaunchedEffect
         lastJumpKey = jumpKey
+        if (state.verses.isEmpty()) return@LaunchedEffect
+
+        selectedVerse = null
+        showHighlightNotes = false
+        showNotesEditor = false
+
         if (state.targetVerse != null) {
-            val index = state.targetVerse!! + 1
-            if (index < state.verses.size + 1 && listState.firstVisibleItemIndex != index) {
-                listState.scrollToItem(index)
-            }
+            // FIX: header=0, Verse N = index N, NOT N+1
+            val index = state.targetVerse!!.coerceIn(1, state.verses.size)
+            listState.scrollToItem(index, scrollOffset = 0)
         } else {
-            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                listState.scrollToItem(0)
-            }
+            listState.scrollToItem(0, scrollOffset = 0)
         }
     }
 
@@ -225,11 +226,13 @@ fun BibleTab(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     contentPadding = PaddingValues(bottom = 32.dp)
                 ) {
+                    // Summary stays as item 0 always - if blank it takes 0 height,
+                    // but key stays same so list doesn't re-measure / jump when it loads
                     item(contentType = "header", key = "summary-${state.bookId}-${state.chapter}") {
                         if (state.summary.isNotBlank() || state.whatHappened.isNotBlank() || state.application.isNotBlank()) {
                             Card(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                colors = CardDefaults.cardColors(containerColor = surfaceVariant)
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     if (state.summary.isNotBlank()) {
@@ -261,6 +264,8 @@ fun BibleTab(
                             lineHeight = lineHeight,
                             highlightColor = highlights[verse.verse],
                             savedNote = notes[verse.verse],
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
                             onTapNote = {
                                 selectedVerse = verse.verse
                                 noteText = notes[verse.verse] ?: ""
@@ -346,16 +351,19 @@ fun BibleTab(
 private fun VerseRow(
     verseNum: Int,
     verseText: String,
-    fontSize: androidx.compose.ui.unit.TextUnit,
-    lineHeight: androidx.compose.ui.unit.TextUnit,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
     highlightColor: Color?,
     savedNote: String?,
+    onBg: Color,
+    surfaceVariant: Color,
     onTapNote: () -> Unit,
     onLongPress: () -> Unit
 ) {
+    // FIX 2 - PERF: don't read MaterialTheme inside every row,
+    // colors passed in from parent so row can be skipped when unchanged
     val hasNote = remember(savedNote) { !savedNote.isNullOrBlank() }
-    val onBg = MaterialTheme.colorScheme.onBackground
-    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    // Combine number + text in one Text = 1 layout instead of 2
     Row(
         modifier = Modifier.fillMaxWidth()
             .background(highlightColor ?: Color.Transparent)
