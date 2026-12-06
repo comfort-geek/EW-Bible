@@ -4,11 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import com.ewbible.app.data.preferences.AppPreferences
 
 private val DarkColorScheme = darkColorScheme(
     primary = Purple80,
@@ -44,13 +40,10 @@ private val SepiaColorScheme = lightColorScheme(
 
 @Composable
 fun EWBibleTheme(
-    darkTheme: Boolean = false,
-    dynamicColor: Boolean = false,
+    theme: String = "light",
     content: @Composable () -> Unit
 ) {
-    val preferences = AppPreferences(LocalContext.current.applicationContext)
-    val savedTheme by preferences.appTheme.collectAsState(initial = if (darkTheme) "dark" else "light")
-    val colorScheme = when (savedTheme) {
+    val colorScheme = when (theme.lowercase()) {
         "dark" -> DarkColorScheme
         "sepia" -> SepiaColorScheme
         else -> LightColorScheme
