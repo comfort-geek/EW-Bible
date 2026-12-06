@@ -32,6 +32,8 @@ class AppPreferences(context: Context) {
         val LAST_BOOK = stringPreferencesKey("last_book")
         val LAST_CHAPTER = intPreferencesKey("last_chapter")
         val LAST_VERSE = intPreferencesKey("last_verse")
+        val OPEN_EW_BOOK_ID = intPreferencesKey("open_ew_book_id")
+        val OPEN_EW_CHAPTER = intPreferencesKey("open_ew_chapter")
         val IS_DARK_MODE = booleanPreferencesKey("is_dark_mode")
         val APP_THEME = stringPreferencesKey("app_theme")
         val FONT_SIZE = floatPreferencesKey("font_size")
@@ -110,6 +112,24 @@ class AppPreferences(context: Context) {
         }
     }
 
+    suspend fun saveOpenEWPosition(bookId: Int, chapter: Int) {
+        if (!BookCatalog.isValid(bookId, chapter)) return
+        writeMutex.withLock {
+            appContext.dataStore.edit { prefs ->
+                prefs[OPEN_EW_BOOK_ID] = bookId
+                prefs[OPEN_EW_CHAPTER] = chapter
+            }
+        }
+    }
+
+    suspend fun getLastOpenEWReading(): LastReading {
+        val prefs = data.first()
+        val bookId = (prefs[OPEN_EW_BOOK_ID] ?: 1).takeIf { it in 1..66 } ?: 1
+        val maxChapter = runCatching { BookCatalog.chapters(bookId) }.getOrDefault(1).coerceAtLeast(1)
+        val chapter = (prefs[OPEN_EW_CHAPTER] ?: 1).coerceIn(1, maxChapter)
+        return LastReading(bookId, chapter, verse = 1, scrollIndex = 0, scrollOffset = 0)
+    }
+
     suspend fun saveReading(mode: String, book: String, chapter: Int, verse: Int) {
         saveReadingPosition(mode = mode, book = book, chapter = chapter, verse = verse)
     }
@@ -142,7 +162,7 @@ class AppPreferences(context: Context) {
                 appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
             }
         } else if (storedId == null && bookIdFromName != null) {
-            val fixedId = bookIdFromName
+            val fixedId = bookId
             writeMutex.withLock {
                 appContext.dataStore.edit { it[LAST_BOOK_ID] = fixedId }
             }
@@ -220,11 +240,7 @@ class AppPreferences(context: Context) {
             appContext.dataStore.edit { prefs ->
                 prefs[READING_PLAN_ID] = planId
                 prefs[READING_PLAN_DAY] = day.coerceAtLeast(1)
-                if (day <= 1 && done.isEmpty()) {
-                    prefs[READING_PLAN_STARTED] = false
-                } else {
-                    prefs[READING_PLAN_STARTED] = true
-                }
+                prefs[READING_PLAN_STARTED] = !(day <= 1 && done.isEmpty())
             }
         }
     }
