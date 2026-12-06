@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -156,7 +157,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.ALL,
                     selected = filter == SearchFilter.ALL,
-                    weight = 0.7f,
+                    modifier = Modifier.weight(0.7f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -170,7 +171,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.OT,
                     selected = filter == SearchFilter.OT,
-                    weight = 1.5f,
+                    modifier = Modifier.weight(1.5f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -184,7 +185,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.GOSPEL,
                     selected = filter == SearchFilter.GOSPEL,
-                    weight = 1f,
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -203,7 +204,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.NT,
                     selected = filter == SearchFilter.NT,
-                    weight = 1.5f,
+                    modifier = Modifier.weight(1.5f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -217,7 +218,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.PROPHECY,
                     selected = filter == SearchFilter.PROPHECY,
-                    weight = 1f,
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -231,7 +232,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.HISTORICAL,
                     selected = filter == SearchFilter.HISTORICAL,
-                    weight = 1.2f,
+                    modifier = Modifier.weight(1.2f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -281,19 +282,19 @@ fun SearchTab(
 }
 
 @Composable
-private fun RowScope.FilterChipBox(
+private fun FilterChipBox(
     filter: SearchFilter,
     selected: Boolean,
-    weight: Float,
-    surface: androidx.compose.ui.graphics.Color,
-    surfaceVariant: androidx.compose.ui.graphics.Color,
-    primaryContainer: androidx.compose.ui.graphics.Color,
-    onPrimaryContainer: androidx.compose.ui.graphics.Color,
-    onSurfaceVariant: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    surface: Color,
+    surfaceVariant: Color,
+    primaryContainer: Color,
+    onPrimaryContainer: Color,
+    onSurfaceVariant: Color,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier.weight(weight)
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) primaryContainer else surface)
             .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
