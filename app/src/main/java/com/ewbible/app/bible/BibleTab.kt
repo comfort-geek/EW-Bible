@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,12 +31,14 @@ import com.ewbible.app.data.util.BookInfo
 @Composable
 fun BibleTab(
     viewModel: BibleViewModel,
-    fontSizeSp: Float = 16f
+    fontSizeSp: Float = 16f,
+    // PRELOAD-READY: Home creates this ONCE and passes it in.
+    // If Home doesn't pass it yet, default still works.
+    listState: LazyListState = rememberLazyListState()
 ) {
     val state by viewModel.state.collectAsState()
     val highlights by viewModel.highlights.collectAsState()
     val notes by viewModel.notes.collectAsState()
-    val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
     var chapterPickerBook by remember { mutableStateOf<BookInfo?>(null) }
@@ -206,7 +209,10 @@ fun BibleTab(
                 }
             }
         } else if (state.verses.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize()) {}
+            // Was: Box(){} blank. Now: spinner so preload state is visible, not blank.
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = primary)
+            }
         } else {
             Box(
                 modifier = Modifier.fillMaxSize()
