@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -34,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +55,9 @@ import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.preferences.AppPreferences
+import com.ewbible.app.data.readingplan.PlanProgress
+import com.ewbible.app.data.readingplan.getAllPlans
+import com.ewbible.app.data.reminder.ReminderManager
 import com.ewbible.app.data.sync.CloudProgress
 import com.ewbible.app.data.sync.CloudReadingPlan
 import com.ewbible.app.data.sync.NetworkMonitor
@@ -97,23 +103,28 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val activity = context as? Activity
 
-    // Theme colors - these change with Light / Sepia / Dark
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
-    val surface = MaterialTheme.colorScheme.surface
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val muted = if (selectedThemeIsDarkOrSepia(preferences)) onSurfaceVariant else Color(0xFF757575)
 
     val auth = googleAuth ?: remember { GoogleAuth(context) }
 
     var showReadingPlans by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
-    var reminderTimeText by remember { mutableStateOf<String?>(null) }
     var syncState by remember { mutableStateOf(SyncUiState.IDLE) }
     var syncError by remember { mutableStateOf<String?>(null) }
 
     val isOnline by NetworkMonitor.isOnline.collectAsState()
+
+    // --- REAL REMINDER ---
+    LaunchedEffect(Unit) { ReminderManager.preload(context.applicationContext) }
+    val reminder by ReminderManager.reminderFlow.collectAsState()
+    val reminderTimeText = reminder?.let { ReminderManager.getReminderText(context) }
+
+    // --- REAL PLAN PROGRESS ---
+    LaunchedEffect(Unit) { PlanProgress.preload(context.applicationContext) }
+    val doneSet by PlanProgress.doneFlow.collectAsState()
 
     val firebaseUser by auth.authState.collectAsState(initial = auth.currentUser())
     val isLoggedIn = firebaseUser != null
@@ -177,10 +188,15 @@ fun SettingsScreen(
                 scrollOffset = lastScrollOffset,
                 updatedAt = System.currentTimeMillis()
             )
+            // REAL doneDays - from PlanProgress, not emptyList()
+            val doneDays = doneSet
+                .filter { it.startsWith("${readingPlanId}_") }
+                .mapNotNull { it.substringAfterLast("_").toIntOrNull() }
+                .sorted()
             val plan = CloudReadingPlan(
                 planId = readingPlanId,
                 currentDay = readingPlanDay,
-                doneDays = emptyList(),
+                doneDays = doneDays,
                 updatedAt = System.currentTimeMillis()
             )
             val result = SyncManager.syncAllFromSettings(
@@ -225,7 +241,16 @@ fun SettingsScreen(
                 if (preferences != null) {
                     scope.launch { preferences.saveReadingPlan(planId, day = 1) }
                 }
+                // stay on plans screen so user sees days for new plan
+            },
+            onOpenChapter = { bookId, chapter ->
                 showReadingPlans = false
+                onOpenChapter(bookId, chapter)
+            },
+            onSelectDay = { planId, day ->
+                if (preferences != null) {
+                    scope.launch { preferences.saveReadingPlan(planId, day = day) }
+                }
             }
         )
         return
@@ -233,10 +258,21 @@ fun SettingsScreen(
 
     if (showReminderDialog) {
         ReminderTimePickerDialog(
+            hasReminder = reminder != null,
             onDismiss = { showReminderDialog = false },
             onConfirm = { hour, minute, isAm ->
-                val h12 = if (hour % 12 == 0) 12 else hour % 12
-                reminderTimeText = "$h12:${minute.toString().padStart(2, '0')} ${if (isAm) "AM" else "PM"}"
+                // TimePicker is 12h: convert to 24h correctly
+                val hour24 = when {
+                    isAm && hour == 12 -> 0
+                    !isAm && hour != 12 -> hour + 12
+                    else -> hour
+                }
+                ReminderManager.setReminder(context, hour24, minute)
+                ReminderManager.requestExactAlarmPermission(context)
+                showReminderDialog = false
+            },
+            onClear = {
+                ReminderManager.cancelReminder(context)
                 showReminderDialog = false
             }
         )
@@ -397,8 +433,18 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsRow(title = "Reminder", subtitle = reminderTimeText, onClick = { showReminderDialog = true })
-            SettingsRow(title = "Reading Plan", onClick = { showReadingPlans = true })
+            SettingsRow(
+                title = "Reminder",
+                subtitle = reminderTimeText ?: "Set Reminder",
+                onClick = { showReminderDialog = true }
+            )
+            // Real progress from PlanProgress
+            val planDone = doneSet.count { it.startsWith("${readingPlanId}_") }
+            SettingsRow(
+                title = "Reading Plan",
+                subtitle = "$planDone days done",
+                onClick = { showReadingPlans = true }
+            )
             SettingsRow(
                 title = "Share",
                 onClick = {
@@ -413,13 +459,6 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
-}
-
-@Composable
-private fun selectedThemeIsDarkOrSepia(preferences: AppPreferences?): Boolean {
-    // Helper kept simple: we use onSurfaceVariant for muted text in all themes,
-    // so this is only here to avoid an unused warning if you extend it.
-    return false
 }
 
 @Composable
@@ -439,22 +478,79 @@ private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> 
     }
 }
 
+// --- REAL READING PLANS ---
 @Composable
 fun ReadingPlansScreen(
     readingPlanId: String = "bible_1yr",
     readingPlanDay: Int = 1,
     onBack: () -> Unit,
-    onSelectPlan: (String) -> Unit = {}
+    onSelectPlan: (String) -> Unit = {},
+    onOpenChapter: (bookId: Int, chapter: Int) -> Unit = { _, _ -> },
+    onSelectDay: (planId: String, day: Int) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val plans = remember { getAllPlans() }
+    val doneSet by PlanProgress.doneFlow.collectAsState()
+    val selectedPlan = plans.firstOrNull { it.id == readingPlanId } ?: plans.first()
+
     Column(modifier = Modifier.fillMaxSize().background(bg)) {
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text(text = "<  Back", color = onBg, fontSize = 16.sp) }
         }
         Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        ReadingPlanCard(title = "Bible in 1 Year", subtitle = "365 days • ~3 chapters a day", progressText = if (readingPlanId == "bible_1yr") "${(readingPlanDay - 1).coerceAtLeast(0)} / 365 days done" else "0 / 365 days done", isSelected = readingPlanId == "bible_1yr", onClick = { onSelectPlan("bible_1yr") })
-        ReadingPlanCard(title = "Bible in 6 Months", subtitle = "182 days • ~6 chapters a day", progressText = if (readingPlanId == "bible_6mo") "${(readingPlanDay - 1).coerceAtLeast(0)} / 182 days done" else "0 / 182 days done", isSelected = readingPlanId == "bible_6mo", onClick = { onSelectPlan("bible_6mo") })
+
+        // Plan picker - real progress
+        plans.forEach { plan ->
+            val doneCount = doneSet.count { it.startsWith("${plan.id}_") }
+            ReadingPlanCard(
+                title = plan.title,
+                subtitle = plan.subtitle,
+                progressText = "$doneCount / ${plan.totalDays} days done",
+                isSelected = plan.id == readingPlanId,
+                onClick = { onSelectPlan(plan.id) }
+            )
+        }
+
+        Text(
+            text = "${selectedPlan.title} - Day $readingPlanDay",
+            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = onBg,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(selectedPlan.days) { day ->
+                val done = PlanProgress.isDone(selectedPlan.id, day.day)
+                val isCurrent = day.day == readingPlanDay
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            onSelectDay(selectedPlan.id, day.day)
+                            onOpenChapter(day.bookId, day.chapter)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = done,
+                        onCheckedChange = {
+                            PlanProgress.toggle(context, selectedPlan.id, day.day)
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(
+                            text = "Day ${day.day}: ${day.title}",
+                            fontSize = 15.sp,
+                            color = if (isCurrent) Teal else onBg,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = Teal)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -482,13 +578,25 @@ private fun ReadingPlanCard(title: String, subtitle: String, progressText: Strin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReminderTimePickerDialog(onDismiss: () -> Unit, onConfirm: (hour: Int, minute: Int, isAm: Boolean) -> Unit) {
+private fun ReminderTimePickerDialog(
+    hasReminder: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (hour: Int, minute: Int, isAm: Boolean) -> Unit,
+    onClear: () -> Unit = {}
+) {
     val now = Calendar.getInstance()
     val state = rememberTimePickerState(initialHour = now.get(Calendar.HOUR_OF_DAY), initialMinute = now.get(Calendar.MINUTE), is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute, state.hour < 12) }) { Text("OK", color = Teal) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Teal) } },
+        dismissButton = {
+            Row {
+                if (hasReminder) {
+                    TextButton(onClick = onClear) { Text("CLEAR", color = SyncRed) }
+                }
+                TextButton(onClick = onDismiss) { Text("CANCEL", color = Teal) }
+            }
+        },
         text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { TimePicker(state = state) } }
     )
 }
