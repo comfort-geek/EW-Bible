@@ -80,14 +80,12 @@ private fun AppTheme.toPrefString(): String = when (this) {
 private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Light -> Color(0xFFFFFFFF)
     AppTheme.Sepia -> Color(0xFFF5E6C8)
-    AppTheme.Dark -> Color(0xFF1A1A1A)
+    AppTheme.Dark -> Color(0xFF121212)
 }
 
-private val Teal = Color(0xFF009688)
+// Status colors - these SHOULD stay same in all themes
 private val SyncGreen = Color(0xFF2E7D32)
 private val SyncRed = Color(0xFFD32F2F)
-private val DarkBlue = Color(0xFF1A237E)
-private val DarkBlueLight = Color(0xFF3949AB)
 
 private enum class SyncUiState { IDLE, SYNCING, SYNCED, NOT_SYNCED }
 
@@ -109,6 +107,8 @@ fun SettingsScreen(
     val onBg = MaterialTheme.colorScheme.onBackground
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
 
     val auth = googleAuth ?: remember { GoogleAuth(context) }
 
@@ -119,12 +119,10 @@ fun SettingsScreen(
 
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    // --- REAL REMINDER ---
     LaunchedEffect(Unit) { ReminderManager.preload(context.applicationContext) }
     val reminder by ReminderManager.reminderFlow.collectAsState()
     val reminderTimeText = reminder?.let { ReminderManager.getReminderText(context) }
 
-    // --- REAL PLAN PROGRESS ---
     LaunchedEffect(Unit) { PlanProgress.preload(context.applicationContext) }
     val doneSet by PlanProgress.doneFlow.collectAsState()
 
@@ -139,7 +137,6 @@ fun SettingsScreen(
     val fontSize by preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
         ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
 
-    // FIX 2: Font slider - local state only while dragging, save once on release. No lag.
     var sliderFontSize by remember { mutableStateOf(fontSize) }
     LaunchedEffect(fontSize) { sliderFontSize = fontSize }
 
@@ -172,7 +169,6 @@ fun SettingsScreen(
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    // FIX 1: If user signs out, clear stale sync error. Never show "Sign in first".
     LaunchedEffect(isLoggedIn) {
         if (!isLoggedIn) {
             syncError = null
@@ -186,8 +182,6 @@ fun SettingsScreen(
             syncError = "Offline"
             return
         }
-        // FIX 1: Signed-in user is the ONLY source of truth.
-        // If not signed in, just start sign-in - never show "Sign in first" error.
         if (!isLoggedIn) {
             syncState = SyncUiState.IDLE
             syncError = null
@@ -205,7 +199,6 @@ fun SettingsScreen(
                 scrollOffset = lastScrollOffset,
                 updatedAt = System.currentTimeMillis()
             )
-            // REAL doneDays - from PlanProgress, not emptyList()
             val doneDays = doneSet
                 .filter { it.startsWith("${readingPlanId}_") }
                 .mapNotNull { it.substringAfterLast("_").toIntOrNull() }
@@ -259,7 +252,6 @@ fun SettingsScreen(
                 if (preferences != null) {
                     scope.launch { preferences.saveReadingPlan(planId, day = 1) }
                 }
-                // stay on plans screen so user sees days for new plan
             },
             onOpenChapter = { bookId, chapter ->
                 showReadingPlans = false
@@ -279,7 +271,6 @@ fun SettingsScreen(
             hasReminder = reminder != null,
             onDismiss = { showReminderDialog = false },
             onConfirm = { hour, minute, isAm ->
-                // TimePicker is 12h: convert to 24h correctly
                 val hour24 = when {
                     isAm && hour == 12 -> 0
                     !isAm && hour != 12 -> hour + 12
@@ -302,12 +293,12 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier.size(48.dp).clip(CircleShape)
-                            .background(Color(0xFF4CAF50)),
+                            .background(primary),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = displayName.firstOrNull()?.toString() ?: "G",
-                            color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                            color = onPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
@@ -325,14 +316,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(start = 60.dp)
                 ) {
-                    // FIX 1: IDLE no longer shows red "Not yet Synced" when offline check is flaky.
-                    // If logged in -> "Sync" (blue, tappable). If not logged in -> "Sync" still, tapping it signs you in.
-                    // "Not yet Synced" only appears after a REAL failed sync while logged in.
                     val (syncText, syncColor) = when (syncState) {
                         SyncUiState.SYNCING -> "Syncing.." to onSurfaceVariant
                         SyncUiState.SYNCED -> "Synced" to SyncGreen
                         SyncUiState.NOT_SYNCED -> "Not yet Synced" to SyncRed
-                        SyncUiState.IDLE -> "Sync" to Color(0xFF2196F3)
+                        SyncUiState.IDLE -> "Sync" to primary
                     }
                     Text(
                         text = syncText,
@@ -346,13 +334,12 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = if (isLoggedIn) "Sign out" else "Sign in",
-                        color = Color(0xFF2196F3), fontSize = 14.sp,
+                        color = primary, fontSize = 14.sp,
                         modifier = Modifier.clickable {
                             if (isLoggedIn) doSignOut() else doSignIn()
                         }
                     )
                 }
-                // FIX 1: Only show error if actually logged in and sync really failed. Never "Sign in first".
                 if (syncError != null && syncState == SyncUiState.NOT_SYNCED && isLoggedIn) {
                     Text(
                         text = syncError ?: "",
@@ -375,7 +362,6 @@ fun SettingsScreen(
                         Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
                         Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
-                    // CHANGED: ">" -> "<>" , a little bit bigger - 20.sp -> 24.sp
                     Text(text = "<>", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = onSurfaceVariant)
                 }
             }
@@ -392,28 +378,26 @@ fun SettingsScreen(
                 Text(text = "${sliderFontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DarkBlue)
+                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = primary)
                 Slider(
                     value = sliderFontSize,
                     onValueChange = { new ->
-                        sliderFontSize = new // local only = instant, no DataStore write per pixel
+                        sliderFontSize = new
                     },
                     onValueChangeFinished = {
                         if (preferences != null) scope.launch { preferences.setFontSize(sliderFontSize) }
                     },
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
-                    // CHANGED: smaller slider - height 20dp + tighter padding, was default ~48dp tall
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(20.dp),
                     colors = SliderDefaults.colors(
-                        // CHANGED: dark blue, not black
-                        thumbColor = DarkBlue,
-                        activeTrackColor = DarkBlue,
-                        inactiveTrackColor = DarkBlue.copy(alpha = 0.25f),
-                        activeTickColor = DarkBlue,
-                        inactiveTickColor = DarkBlueLight.copy(alpha = 0.4f)
+                        thumbColor = primary,
+                        activeTrackColor = primary,
+                        inactiveTrackColor = primary.copy(alpha = 0.25f),
+                        activeTickColor = primary,
+                        inactiveTickColor = primary.copy(alpha = 0.4f)
                     )
                 )
-                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DarkBlue)
+                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = primary)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -421,7 +405,6 @@ fun SettingsScreen(
         item {
             Text(text = "App theme", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg, modifier = Modifier.padding(horizontal = 16.dp))
             Spacer(modifier = Modifier.height(12.dp))
-            // FIX 4: Color icons smaller - 56dp -> 40dp, spacing 24dp -> 16dp
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 AppTheme.values().forEach { theme ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -434,8 +417,6 @@ fun SettingsScreen(
                                     shape = CircleShape
                                 )
                                 .clickable {
-                                    // FIX 3: Save FIRST, then notify parent immediately so whole app re-composes.
-                                    // Parent (MainActivity) must collect preferences.appTheme and pass it to EWBibleTheme at root.
                                     if (preferences != null) scope.launch { preferences.setAppTheme(theme.toPrefString()) }
                                     onThemeSelected(theme)
                                 }
@@ -457,9 +438,9 @@ fun SettingsScreen(
                         if (preferences != null) scope.launch { preferences.setKeepScreenOn(checked) }
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = onSurfaceVariant,
-                        uncheckedThumbColor = Color.White,
+                        checkedThumbColor = onPrimary,
+                        checkedTrackColor = primary,
+                        uncheckedThumbColor = onSurfaceVariant,
                         uncheckedTrackColor = surfaceVariant
                     )
                 )
@@ -473,7 +454,6 @@ fun SettingsScreen(
                 subtitle = reminderTimeText ?: "Set Reminder",
                 onClick = { showReminderDialog = true }
             )
-            // Real progress from PlanProgress
             val planDone = doneSet.count { it.startsWith("${readingPlanId}_") }
             SettingsRow(
                 title = "Reading Plan",
@@ -500,6 +480,7 @@ fun SettingsScreen(
 private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> Unit) {
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 16.dp),
@@ -507,13 +488,12 @@ private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> 
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, fontSize = 16.sp, color = onBg)
-            if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = Teal)
+            if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = primary)
         }
         Text(text = ">", fontSize = 18.sp, color = muted)
     }
 }
 
-// --- REAL READING PLANS ---
 @Composable
 fun ReadingPlansScreen(
     readingPlanId: String = "bible_1yr",
@@ -527,6 +507,7 @@ fun ReadingPlansScreen(
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
     val plans = remember { getAllPlans() }
     val doneSet by PlanProgress.doneFlow.collectAsState()
     val selectedPlan = plans.firstOrNull { it.id == readingPlanId } ?: plans.first()
@@ -537,7 +518,6 @@ fun ReadingPlansScreen(
         }
         Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
-        // Plan picker - real progress
         plans.forEach { plan ->
             val doneCount = doneSet.count { it.startsWith("${plan.id}_") }
             ReadingPlanCard(
@@ -578,10 +558,10 @@ fun ReadingPlansScreen(
                         Text(
                             text = "Day ${day.day}: ${day.title}",
                             fontSize = 15.sp,
-                            color = if (isCurrent) Teal else onBg,
+                            color = if (isCurrent) primary else onBg,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
                         )
-                        if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = Teal)
+                        if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = primary)
                     }
                 }
             }
@@ -594,6 +574,7 @@ private fun ReadingPlanCard(title: String, subtitle: String, progressText: Strin
     val surface = MaterialTheme.colorScheme.surface
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
@@ -606,7 +587,7 @@ private fun ReadingPlanCard(title: String, subtitle: String, progressText: Strin
             Text(text = subtitle, fontSize = 13.sp, color = muted)
             Spacer(modifier = Modifier.height(12.dp))
             Text(text = progressText, fontSize = 13.sp, color = muted)
-            if (isSelected) Text(text = "Selected", fontSize = 12.sp, color = Teal, fontWeight = FontWeight.Bold)
+            if (isSelected) Text(text = "Selected", fontSize = 12.sp, color = primary, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -620,16 +601,17 @@ private fun ReminderTimePickerDialog(
     onClear: () -> Unit = {}
 ) {
     val now = Calendar.getInstance()
+    val primary = MaterialTheme.colorScheme.primary
     val state = rememberTimePickerState(initialHour = now.get(Calendar.HOUR_OF_DAY), initialMinute = now.get(Calendar.MINUTE), is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute, state.hour < 12) }) { Text("OK", color = Teal) } },
+        confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute, state.hour < 12) }) { Text("OK", color = primary) } },
         dismissButton = {
             Row {
                 if (hasReminder) {
                     TextButton(onClick = onClear) { Text("CLEAR", color = SyncRed) }
                 }
-                TextButton(onClick = onDismiss) { Text("CANCEL", color = Teal) }
+                TextButton(onClick = onDismiss) { Text("CANCEL", color = primary) }
             }
         },
         text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { TimePicker(state = state) } }
