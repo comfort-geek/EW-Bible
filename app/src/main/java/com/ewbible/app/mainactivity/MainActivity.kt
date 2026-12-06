@@ -16,9 +16,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -64,20 +69,30 @@ class MainActivity : ComponentActivity() {
 
     private fun parseDeepLink(intent: Intent?): Pair<Int, Int>? {
         if (intent == null) return null
+
         val bookId = intent.getIntExtra("open_book_id", -1)
         val chapter = intent.getIntExtra("open_chapter", -1)
+
         if (bookId <= 0 || chapter <= 0) return null
+
         return bookId to chapter
     }
 
     private fun fireDailyVerse() {
         if (dailyVerseFired) return
+
         val dao = daoForDailyVerse ?: return
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) return
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
         }
+
         dailyVerseFired = true
         DailyVerseNotifier.showVerseOnAppOpen(applicationContext, dao)
     }
@@ -85,36 +100,66 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+
         val link = parseDeepLink(intent)
-        if (link != null) pendingDeepLink = link
+        if (link != null) {
+            pendingDeepLink = link
+        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        AppLogger.log("PERMISSION", "Notification permission granted=$granted")
-        CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
-        if (granted) fireDailyVerse()
+        AppLogger.log(
+            "PERMISSION",
+            "Notification permission granted=$granted"
+        )
+        CrashReporter.breadcrumb(
+            this,
+            "Notification permission granted=$granted"
+        )
+
+        if (granted) {
+            fireDailyVerse()
+        }
     }
 
     private fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
         }
     }
 
     private fun isCurrentlyOnline(): Boolean {
         return try {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cm = getSystemService(
+                Context.CONNECTIVITY_SERVICE
+            ) as ConnectivityManager
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+            caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET
+            ) && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED
+            )
         } catch (e: Throwable) {
-            AppLogger.log("NETWORK", "isCurrentlyOnline failed: ${e.message}")
-            CrashReporter.recordNonFatal("MainActivity-OnlineCheck", e)
+            AppLogger.log(
+                "NETWORK",
+                "isCurrentlyOnline failed: ${e.message}"
+            )
+            CrashReporter.recordNonFatal(
+                "MainActivity-OnlineCheck",
+                e
+            )
             false
         }
     }
@@ -129,13 +174,14 @@ class MainActivity : ComponentActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
         window.setBackgroundDrawableResource(android.R.color.white)
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
+
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
 
@@ -144,8 +190,14 @@ class MainActivity : ComponentActivity() {
         try {
             NetworkMonitor.start(applicationContext)
         } catch (e: Throwable) {
-            AppLogger.log("NETWORK", "NetworkMonitor.start threw: ${e.message}")
-            CrashReporter.recordNonFatal("NetworkMonitor-Start", e)
+            AppLogger.log(
+                "NETWORK",
+                "NetworkMonitor.start threw: ${e.message}"
+            )
+            CrashReporter.recordNonFatal(
+                "NetworkMonitor-Start",
+                e
+            )
         }
 
         askNotificationPermission()
@@ -158,81 +210,192 @@ class MainActivity : ComponentActivity() {
         var startup by mutableStateOf<Startup?>(null)
         var startupFailed by mutableStateOf<String?>(null)
 
+        splashScreen.setKeepOnScreenCondition {
+            startup == null && startupFailed == null
+        }
+
         lifecycleScope.launch(CrashReporter.coroutineHandler) {
             val result = try {
                 withTimeout(10000) {
                     withContext(Dispatchers.IO) {
-                        AppLogger.log("STARTUP", "Step 1: reading last crash")
+                        AppLogger.log(
+                            "STARTUP",
+                            "Step 1: reading last crash"
+                        )
+
                         val savedCrash = try {
-                            CrashReporter.getLastCrashAsync(this@MainActivity)
+                            CrashReporter.getLastCrashAsync(
+                                this@MainActivity
+                            )
                         } catch (e: Throwable) {
-                            AppLogger.log("CRASH", "Failed to read last crash: ${e.message}")
+                            AppLogger.log(
+                                "CRASH",
+                                "Failed to read last crash: ${e.message}"
+                            )
                             null
                         }
+
                         if (savedCrash != null) {
-                            CrashReporter.breadcrumb(this@MainActivity, "App restarted after FATAL crash")
-                            AppLogger.log("CRASH", "Previous FATAL crash found, will show dialog")
+                            CrashReporter.breadcrumb(
+                                this@MainActivity,
+                                "App restarted after FATAL crash"
+                            )
+                            AppLogger.log(
+                                "CRASH",
+                                "Previous FATAL crash found, will show dialog"
+                            )
                         } else {
                             val nonFatal = try {
-                                CrashReporter.getLastNonFatalAsync(this@MainActivity)
+                                CrashReporter.getLastNonFatalAsync(
+                                    this@MainActivity
+                                )
                             } catch (_: Throwable) {
                                 null
                             }
+
                             if (nonFatal != null) {
-                                CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
+                                CrashReporter.breadcrumb(
+                                    this@MainActivity,
+                                    "Non-fatal report available in Settings, no popup"
+                                )
                             }
                         }
 
-                        AppLogger.log("STARTUP", "Step 2: SyncManager init")
+                        AppLogger.log(
+                            "STARTUP",
+                            "Step 2: SyncManager init"
+                        )
+
                         val sync = try {
                             SyncManager().also {
-                                AppLogger.log("SYNC", "SyncManager init OK")
-                                CrashReporter.breadcrumb(this@MainActivity, "SyncManager init OK")
+                                AppLogger.log(
+                                    "SYNC",
+                                    "SyncManager init OK"
+                                )
+                                CrashReporter.breadcrumb(
+                                    this@MainActivity,
+                                    "SyncManager init OK"
+                                )
                             }
                         } catch (e: Throwable) {
-                            AppLogger.log("SYNC", "SyncManager init FAILED: ${e.message}")
-                            CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
+                            AppLogger.log(
+                                "SYNC",
+                                "SyncManager init FAILED: ${e.message}"
+                            )
+                            CrashReporter.recordNonFatal(
+                                this@MainActivity,
+                                "MainActivity-Sync-Init",
+                                e
+                            )
                             null
                         }
 
-                        AppLogger.log("STARTUP", "Step 3: AppDatabase.getInstance")
+                        AppLogger.log(
+                            "STARTUP",
+                            "Step 3: AppDatabase.getInstance"
+                        )
+
                         var startupError: String? = null
                         var dao: BibleDao? = null
+
                         try {
-                            val database = AppDatabase.getInstance(applicationContext)
+                            val database = AppDatabase.getInstance(
+                                applicationContext
+                            )
                             dao = database.bibleDao()
-                            val dbDir = applicationContext.getDatabasePath("ewbible.db").parentFile
+
+                            val dbDir = applicationContext.getDatabasePath(
+                                "ewbible.db"
+                            ).parentFile
+
                             val dbList = dbDir?.listFiles()
                                 ?.filter { it.name.endsWith(".db") }
-                                ?.joinToString(", ") { "${it.name}=${it.length() / 1024}KB" }
+                                ?.joinToString(", ") {
+                                    "${it.name}=${it.length() / 1024}KB"
+                                }
                                 ?: "(no db dir)"
-                            AppLogger.log("DB", "DAO OK, dbFiles: $dbList")
-                            CrashReporter.dbLog("dao OK, dbFiles: $dbList")
+
+                            AppLogger.log(
+                                "DB",
+                                "DAO OK, dbFiles: $dbList"
+                            )
+                            CrashReporter.dbLog(
+                                "dao OK, dbFiles: $dbList"
+                            )
                         } catch (e: Throwable) {
-                            startupError = e.toString() + "\n" + (e.cause?.toString() ?: "")
-                            AppLogger.log("DB", "DB INIT FAILED: ${e.message} cause=${e.cause}")
-                            CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-DB-Init", e)
-                            CrashReporter.dbLog("DB INIT FAILED: ${e.message}")
+                            startupError = e.toString() + "\n" +
+                                    (e.cause?.toString() ?: "")
+
+                            AppLogger.log(
+                                "DB",
+                                "DB INIT FAILED: ${e.message} cause=${e.cause}"
+                            )
+                            CrashReporter.recordNonFatal(
+                                this@MainActivity,
+                                "MainActivity-DB-Init",
+                                e
+                            )
+                            CrashReporter.dbLog(
+                                "DB INIT FAILED: ${e.message}"
+                            )
                         }
+
                         if (dao == null && startupError == null) {
-                            startupError = "DAO is null but no exception was thrown from AppDatabase.getInstance(). Database did not open."
+                            startupError =
+                                "DAO is null but no exception was thrown from AppDatabase.getInstance(). Database did not open."
+
                             AppLogger.log("DB", startupError)
                         }
-                        AppLogger.log("STARTUP", "Step 4: done, daoNull=${dao == null} error=$startupError")
-                        Startup(dao, sync, preferences, aiRepository, savedCrash, startupError)
+
+                        AppLogger.log(
+                            "STARTUP",
+                            "Step 4: done, daoNull=${dao == null} error=$startupError"
+                        )
+
+                        Startup(
+                            dao = dao,
+                            syncManager = sync,
+                            preferences = preferences,
+                            aiRepository = aiRepository,
+                            savedCrash = savedCrash,
+                            startupError = startupError
+                        )
                     }
                 }
             } catch (e: TimeoutCancellationException) {
-                AppLogger.log("STARTUP", "Startup TIMED OUT after 10s - stuck in DB / CrashReporter / SyncManager")
-                CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup-Timeout", e)
-                startupFailed = "Startup timed out after 10s.\n\nStuck in: DB open / CrashReporter / SyncManager init.\nCheck Settings > Debug Logs, last line is STARTUP Step 1/2/3."
+                AppLogger.log(
+                    "STARTUP",
+                    "Startup TIMED OUT after 10s - stuck in DB / CrashReporter / SyncManager"
+                )
+
+                CrashReporter.recordNonFatal(
+                    this@MainActivity,
+                    "MainActivity-Startup-Timeout",
+                    e
+                )
+
+                startupFailed =
+                    "Startup timed out after 10s.\n\nStuck in: DB open / CrashReporter / SyncManager init.\nCheck Settings > Debug Logs, last line is STARTUP Step 1/2/3."
+
                 null
             } catch (e: Throwable) {
-                AppLogger.log("STARTUP", "Startup FAILED: ${e.message}")
-                CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Startup", e)
-                startupFailed = e.toString() + "\n" + (e.cause?.toString() ?: "")
+                AppLogger.log(
+                    "STARTUP",
+                    "Startup FAILED: ${e.message}"
+                )
+
+                CrashReporter.recordNonFatal(
+                    this@MainActivity,
+                    "MainActivity-Startup",
+                    e
+                )
+
+                startupFailed = e.toString() + "\n" +
+                        (e.cause?.toString() ?: "")
+
                 null
             }
+
             if (result != null) {
                 startup = result
                 daoForDailyVerse = result.dao
@@ -241,7 +404,9 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val isDarkMode by preferences.isDarkMode.collectAsState(initial = null)
+            val isDarkMode by preferences.isDarkMode.collectAsState(
+                initial = null
+            )
             val useDarkTheme = isDarkMode ?: false
             val current = startup
             val failed = startupFailed
@@ -259,79 +424,214 @@ class MainActivity : ComponentActivity() {
             EWBibleTheme(darkTheme = useDarkTheme) {
                 SideEffect {
                     val isLight = !useDarkTheme
-                    window.statusBarColor = if (isLight) Color.WHITE else Color.BLACK
-                    window.navigationBarColor = if (isLight) Color.WHITE else Color.BLACK
-                    WindowCompat.getInsetsController(window, window.decorView)
-                        .isAppearanceLightStatusBars = isLight
+
+                    window.statusBarColor = if (isLight) {
+                        Color.WHITE
+                    } else {
+                        Color.BLACK
+                    }
+
+                    window.navigationBarColor = if (isLight) {
+                        Color.WHITE
+                    } else {
+                        Color.BLACK
+                    }
+
+                    WindowCompat.getInsetsController(
+                        window,
+                        window.decorView
+                    ).isAppearanceLightStatusBars = isLight
                 }
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
                     when {
-                        failed != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
-                        ) {
-                            Text("Startup failed.\n\n$failed", style = MaterialTheme.typography.bodyMedium)
+                        failed != null -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Startup failed.\n\n$failed",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
-                        current == null -> Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) { CircularProgressIndicator() }
-                        current.startupError != null -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
-                        ) {
-                            Text(
-                                "Database failed to open.\n\n${current.startupError}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+
+                        current == null -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(72.dp),
+                                        color = Color(0xFF1E3A8A),
+                                        strokeWidth = 7.dp
+                                    )
+
+                                    Text(
+                                        text = "Preparing your Bible...",
+                                        modifier = Modifier.padding(top = 24.dp),
+                                        color = Color(0xFF1E3A8A),
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
+
+                        current.startupError != null -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Database failed to open.\n\n${current.startupError}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
                         current.dao != null -> {
                             val dao = current.dao
+
                             val homeFactory = remember(dao) {
-                                HomeViewModelFactory(dao, preferences, aiRepository, current.syncManager)
+                                HomeViewModelFactory(
+                                    dao,
+                                    preferences,
+                                    aiRepository,
+                                    current.syncManager
+                                )
                             }
+
                             val chatFactory = remember(dao, aiRepository) {
-                                ChatViewModelFactory(dao, aiRepository, current.syncManager)
+                                ChatViewModelFactory(
+                                    dao,
+                                    aiRepository,
+                                    current.syncManager
+                                )
                             }
-                            val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
-                            val chatViewModel: ChatViewModel = viewModel(factory = chatFactory)
-                            val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
-                            val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
+
+                            val homeViewModel: HomeViewModel = viewModel(
+                                factory = homeFactory
+                            )
+
+                            val chatViewModel: ChatViewModel = viewModel(
+                                factory = chatFactory
+                            )
+
+                            val bibleViewModel: BibleViewModel =
+                                homeViewModel.bibleViewModel
+
+                            val openEWViewModel: OpenEWViewModel =
+                                homeViewModel.openEWViewModel
 
                             val deepLink = pendingDeepLink
+
                             LaunchedEffect(deepLink) {
                                 if (deepLink != null) {
                                     try {
-                                        bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
-                                        AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
+                                        bibleViewModel.loadChapter(
+                                            deepLink.first,
+                                            deepLink.second,
+                                            null
+                                        )
+
+                                        AppLogger.log(
+                                            "DAILY_VERSE",
+                                            "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}"
+                                        )
                                     } catch (e: Exception) {
-                                        AppLogger.log("DAILY_VERSE", "Deep link failed: ${e.message}")
+                                        AppLogger.log(
+                                            "DAILY_VERSE",
+                                            "Deep link failed: ${e.message}"
+                                        )
                                     }
+
                                     pendingDeepLink = null
                                 }
                             }
 
                             DisposableEffect(homeViewModel) {
-                                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                                homeViewModel.setOnline(isCurrentlyOnline())
-                                val callback = object : ConnectivityManager.NetworkCallback() {
-                                    override fun onAvailable(network: Network) { homeViewModel.setOnline(true) }
-                                    override fun onLost(network: Network) { homeViewModel.setOnline(false) }
-                                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                                        homeViewModel.setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                                val cm = getSystemService(
+                                    Context.CONNECTIVITY_SERVICE
+                                ) as ConnectivityManager
+
+                                homeViewModel.setOnline(
+                                    isCurrentlyOnline()
+                                )
+
+                                val callback =
+                                    object : ConnectivityManager.NetworkCallback() {
+                                        override fun onAvailable(
+                                            network: Network
+                                        ) {
+                                            homeViewModel.setOnline(true)
+                                        }
+
+                                        override fun onLost(
+                                            network: Network
+                                        ) {
+                                            homeViewModel.setOnline(false)
+                                        }
+
+                                        override fun onCapabilitiesChanged(
+                                            network: Network,
+                                            caps: NetworkCapabilities
+                                        ) {
+                                            homeViewModel.setOnline(
+                                                caps.hasCapability(
+                                                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                                                )
+                                            )
+                                        }
+
+                                        override fun onUnavailable() {
+                                            AppLogger.log(
+                                                "NETWORK",
+                                                "Network unavailable"
+                                            )
+                                        }
                                     }
-                                    override fun onUnavailable() { AppLogger.log("NETWORK", "Network unavailable") }
-                                }
+
                                 val request = NetworkRequest.Builder()
-                                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                    .addCapability(
+                                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                                    )
                                     .build()
+
                                 try {
-                                    cm.registerNetworkCallback(request, callback)
+                                    cm.registerNetworkCallback(
+                                        request,
+                                        callback
+                                    )
                                 } catch (e: Throwable) {
-                                    AppLogger.log("NETWORK", "registerNetworkCallback failed: ${e.message}")
+                                    AppLogger.log(
+                                        "NETWORK",
+                                        "registerNetworkCallback failed: ${e.message}"
+                                    )
                                 }
-                                onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
+
+                                onDispose {
+                                    runCatching {
+                                        cm.unregisterNetworkCallback(
+                                            callback
+                                        )
+                                    }
+                                }
                             }
+
                             HomeScreen(
                                 homeViewModel = homeViewModel,
                                 bibleViewModel = bibleViewModel,
@@ -341,36 +641,62 @@ class MainActivity : ComponentActivity() {
                                 dao = dao
                             )
                         }
-                        else -> Box(
-                            Modifier.fillMaxSize().padding(16.dp),
-                            Alignment.Center
-                        ) {
-                            Text(
-                                "Startup failed.\n\nDAO is null and no error was reported.\nCheck Settings > Debug Logs, last STARTUP line.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+
+                        else -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Startup failed.\n\nDAO is null and no error was reported.\nCheck Settings > Debug Logs, last STARTUP line.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
                     }
+
                     if (showCrashDialog) {
                         CrashReportDialog(
                             crashText = crashText,
                             onCopy = {
                                 try {
-                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Crash Report", crashText))
-                                    AppLogger.log("CRASH", "Crash report copied to clipboard")
+                                    val cm = getSystemService(
+                                        Context.CLIPBOARD_SERVICE
+                                    ) as ClipboardManager
+
+                                    cm.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                            "Crash Report",
+                                            crashText
+                                        )
+                                    )
+
+                                    AppLogger.log(
+                                        "CRASH",
+                                        "Crash report copied to clipboard"
+                                    )
                                 } catch (e: Throwable) {
-                                    AppLogger.log("CRASH", "Copy failed: ${e.message}")
+                                    AppLogger.log(
+                                        "CRASH",
+                                        "Copy failed: ${e.message}"
+                                    )
                                 }
                             },
                             onClear = {
                                 lifecycleScope.launch(Dispatchers.IO) {
-                                    CrashReporter.consumeFatalAsync(this@MainActivity)
+                                    CrashReporter.consumeFatalAsync(
+                                        this@MainActivity
+                                    )
                                 }
+
                                 crashText = ""
                                 showCrashDialog = false
                             },
-                            onDismiss = { showCrashDialog = false }
+                            onDismiss = {
+                                showCrashDialog = false
+                            }
                         )
                     }
                 }
