@@ -73,7 +73,7 @@ object DailyVerseNotifier {
                 putExtra("open_chapter", chapter)
             }
             val pendingIntent = PendingIntent.getActivity(
-                context, 0, intent,
+                context, NOTIFICATION_ID, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
