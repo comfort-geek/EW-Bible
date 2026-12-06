@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -151,12 +150,10 @@ class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        window.setBackgroundDrawableResource(android.R.color.white)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = Color.WHITE
-        window.navigationBarColor = Color.WHITE
-        WindowCompat.getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = true
+        // FIX: Removed forced white window colors here.
+        // Before: window.statusBarColor = WHITE, navigationBarColor = WHITE
+        // = app flashed white then jumped to real theme.
+        // Now theme in setContent controls status/nav bar via SideEffect.
 
         pendingDeepLink = parseDeepLink(intent)
 
@@ -274,15 +271,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            // FIX SHAKE 1: No double theme collect here. EWBibleTheme is the ONLY theme source.
-            // Before: collectAsState(initial="light") here + EWBibleTheme reading it again
-            // = first frame light, second frame real theme = flash / shake.
             val current = startup
             val failed = startupFailed
             var showCrashDialog by remember { mutableStateOf(false) }
             var crashText by remember { mutableStateOf("") }
             val googleAuth = remember { GoogleAuth(applicationContext) }
-            // FIX SHAKE 3: remember if deep link was already handled, so it never fires twice
             var deepLinkHandled by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
             LaunchedEffect(current?.savedCrash) {
@@ -316,9 +309,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         current == null -> {
-                            // FIX SHAKE 2: No second loading screen.
-                            // Before: Splash -> 72dp spinner + "Preparing your Bible..." -> HomeScreen = jump.
-                            // Splash already covers startup, so blank themed background only.
                             Box(
                                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                             ) { }
@@ -345,13 +335,11 @@ class MainActivity : ComponentActivity() {
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
                             val deepLink = pendingDeepLink
 
-                            // FIX SHAKE 3: Deep-link guard - complete version
                             LaunchedEffect(deepLink) {
                                 if (deepLink != null && deepLink != deepLinkHandled) {
                                     deepLinkHandled = deepLink
                                     try {
                                         val cur = bibleViewModel.state.value
-                                        // Only load if we're NOT already on that chapter
                                         if (cur.bookId != deepLink.first || cur.chapter != deepLink.second) {
                                             bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
                                             AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
