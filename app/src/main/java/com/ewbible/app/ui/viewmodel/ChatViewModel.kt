@@ -63,6 +63,35 @@ class ChatViewModel(
     private var chatTranslation: String = "NKJV"
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
+    private var hasRestoredLastChat = false
+
+    // FIX: RESTORE LAST CHAT - don't start over
+    init {
+        viewModelScope.launch {
+            loadChats()
+            restoreLastChat()
+        }
+    }
+
+    private suspend fun restoreLastChat() {
+        if (hasRestoredLastChat) return
+        hasRestoredLastChat = true
+        if (_state.value.currentChatId != null) return
+        val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+        if (entities.isEmpty()) return
+        val last = entities.maxByOrNull { it.createdAt } ?: entities.last()
+        val msgs = msgsMap(last.id)
+        bibleRef = last.ref
+        _state.update {
+            it.copy(
+                currentChatId = last.id,
+                messages = msgs,
+                currentBibleRef = last.ref,
+                isLoading = false,
+                streamingText = ""
+            )
+        }
+    }
 
     // CHANGED #2: did user explicitly ask for sources/links?
     private fun userWantsSources(question: String): Boolean {
@@ -173,25 +202,43 @@ class ChatViewModel(
             _state.update { it.copy(chats = entities.map { ChatItem(it.id, it.title, it.ref) }, chatsLoaded = true) }
         }
     }
+
+    // FIX: startNewChat NO LONGER WIPES IF YOU ALREADY HAVE MESSAGES
+    // Call this ONLY from New Chat button, NOT on tab open
     fun startNewChat(ref: String, translation: String = chatTranslation) {
+        val cleanRef = ref.trim().ifBlank { pendingScreenRef }
+        val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
         val currentId = _state.value.currentChatId
         val currentMsgs = _state.value.messages
+
+        // Already have a chat with messages? KEEP IT, just update ref
+        if (currentId != null && currentMsgs.isNotEmpty()) {
+            bibleRef = cleanRef; chatTranslation = cleanTrans
+            _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans) }
+            return
+        }
         if (currentId != null && currentMsgs.isEmpty()) {
-            val cleanRef = ref.trim().ifBlank { pendingScreenRef }
-            val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
             bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
             _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans, messages = emptyList(), streamingText = "", isLoading = false) }
             suppressRefSave = false
             viewModelScope.launch { runCatching { val e = bibleDao.getChatById(currentId) ?: return@launch; bibleDao.updateChat(e.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat")) }; loadChats() }
             return
         }
-        val cleanRef = ref.trim().ifBlank { pendingScreenRef }
-        val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
         bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
         _state.update { it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans) }
         suppressRefSave = false
     }
+
+    // Use this for the REAL New Chat button when you want to force fresh
+    fun startNewChatForced(ref: String, translation: String = chatTranslation) {
+        val cleanRef = ref.trim().ifBlank { pendingScreenRef }
+        val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
+        bibleRef = cleanRef; chatTranslation = cleanTrans
+        _state.update { it.copy(currentChatId = null, messages = emptyList(), streamingText = "", isLoading = false, currentBibleRef = cleanRef, currentTranslation = cleanTrans) }
+    }
+
     fun openChat(chatId: Int) {
+        if (_state.value.currentChatId == chatId && _state.value.messages.isNotEmpty()) return
         viewModelScope.launch {
             suppressRefSave = true
             try {
@@ -209,7 +256,15 @@ class ChatViewModel(
     fun deleteChat(chatId: Int) {
         viewModelScope.launch {
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
-            if (_state.value.currentChatId == chatId) _state.update { it.copy(currentChatId = null, messages = emptyList(), currentBibleRef = pendingScreenRef) }
+            if (_state.value.currentChatId == chatId) {
+                val remaining = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+                val next = remaining.maxByOrNull { it.createdAt }
+                if (next != null) {
+                    _state.update { it.copy(currentChatId = next.id, messages = msgsMap(next.id), currentBibleRef = next.ref) }
+                } else {
+                    _state.update { it.copy(currentChatId = null, messages = emptyList(), currentBibleRef = pendingScreenRef) }
+                }
+            }
             loadChats()
         }
     }
@@ -226,7 +281,8 @@ class ChatViewModel(
             var chatId = _state.value.currentChatId
             if (chatId == null) {
                 chatId = runCatching { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())).toInt() }.getOrDefault(System.currentTimeMillis().toInt())
-                _state.update { it.copy(currentChatId = chatId, messages = emptyList(), currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
+                // FIX: DON'T clear messages here - was wiping restored messages
+                _state.update { it.copy(currentChatId = chatId, currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
                 loadChats()
             }
             val finalChatId = chatId ?: return@launch
