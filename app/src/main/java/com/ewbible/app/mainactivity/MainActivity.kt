@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -466,7 +467,7 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.White),
+                                    .background(ComposeColor.White),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
@@ -474,14 +475,14 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(72.dp),
-                                        color = Color(0xFF1E3A8A),
+                                        color = ComposeColor(0xFF1E3A8A),
                                         strokeWidth = 7.dp
                                     )
 
                                     Text(
                                         text = "Preparing your Bible...",
                                         modifier = Modifier.padding(top = 24.dp),
-                                        color = Color(0xFF1E3A8A),
+                                        color = ComposeColor(0xFF1E3A8A),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
