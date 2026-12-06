@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,6 +63,7 @@ private fun bookIdsFor(filter: SearchFilter): Set<Int> {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchTab(
     onSearch: suspend (String) -> List<BibleEntity>,
@@ -71,6 +74,15 @@ fun SearchTab(
     var filter by remember { mutableStateOf(SearchFilter.ALL) }
     var results by remember { mutableStateOf<List<BibleEntity>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
+
+    val bg = MaterialTheme.colorScheme.background
+    val surface = MaterialTheme.colorScheme.surface
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
 
     val allowedIds = remember(filter) { bookIdsFor(filter) }
 
@@ -94,10 +106,9 @@ fun SearchTab(
         isSearching = false
     }
 
-    Column(modifier = modifier.fillMaxSize().background(Color.White).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        // FIXED: Solid, not transparent
+    Column(modifier = modifier.fillMaxSize().background(bg).padding(horizontal = 20.dp, vertical = 16.dp)) {
         Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF3F4F6)).border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(14.dp))
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(surfaceVariant).border(1.dp, surfaceVariant, RoundedCornerShape(14.dp))
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
@@ -106,7 +117,7 @@ fun SearchTab(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = null,
-                    tint = Color(0xFF6B7280),
+                    tint = onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -114,7 +125,7 @@ fun SearchTab(
                     if (query.isEmpty()) {
                         Text(
                             "Search the Bible...",
-                            color = Color(0xFF6B7280),
+                            color = onSurfaceVariant,
                             fontSize = 15.sp
                         )
                     }
@@ -123,7 +134,7 @@ fun SearchTab(
                         onValueChange = { query = it },
                         singleLine = true,
                         textStyle = LocalTextStyle.current.copy(
-                            color = Color.Black,
+                            color = onBg,
                             fontSize = 15.sp
                         ),
                         modifier = Modifier.fillMaxWidth()
@@ -134,41 +145,32 @@ fun SearchTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // FILTER - KEPT
-        val filters = SearchFilter.entries
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            filters.chunked(3).forEach { rowFilters ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    rowFilters.forEach { f ->
-                        val selected = filter == f
-                        Box(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) Color(0xFFEEF2FB) else Color.White)
-                                .border(0.5.dp, if (selected) Color(0xFFEEF2FB) else Color(0xFFEDEFF2), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    filter = f
-                                    CrashReporter.breadcrumb("SEARCH: filter=$f query='$query'")
-                                }
-                                .padding(vertical = 9.dp, horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                f.label,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                softWrap = false,
-                                color = if (selected) Color(0xFF1E3A8A) else Color(0xFF4B5563)
-                            )
+        // FILTER - FIXED: FlowRow, no cut, no maxLines=1
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SearchFilter.entries.forEach { f ->
+                val selected = filter == f
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) primaryContainer else surface)
+                        .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
+                        .clickable {
+                            filter = f
+                            CrashReporter.breadcrumb("SEARCH: filter=$f query='$query'")
                         }
-                    }
-                    repeat(3 - rowFilters.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+                        .padding(vertical = 9.dp, horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        f.label,
+                        textAlign = TextAlign.Center,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (selected) onPrimaryContainer else onSurfaceVariant
+                    )
                 }
             }
         }
@@ -177,7 +179,7 @@ fun SearchTab(
             Text(
                 if (isSearching) "Searching..." else "${results.size} results",
                 fontSize = 13.sp,
-                color = Color(0xFF6B7280),
+                color = onSurfaceVariant,
                 modifier = Modifier.padding(top = 14.dp, bottom = 8.dp)
             )
             LazyColumn {
@@ -196,16 +198,14 @@ fun SearchTab(
                             "$bookName ${verse.chapter}:${verse.verse}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E3A8A)
+                            color = primary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(verse.text, fontSize = 15.sp, color = Color.Black, lineHeight = 22.sp)
+                        Text(verse.text, fontSize = 15.sp, color = onBg, lineHeight = 22.sp)
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFFEDEFF2)))
+                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(surfaceVariant))
                 }
             }
         }
-        // When query is empty: NOTHING in the middle now.
-        // Removed: "Try searching for a word, like love or faith"
     }
 }
