@@ -24,8 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -46,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
@@ -76,6 +75,7 @@ private fun AppTheme.toPrefString(): String = when (this) {
     AppTheme.Sepia -> "sepia"
     AppTheme.Dark -> "dark"
 }
+
 private fun String.toAppTheme(): AppTheme = when (this.lowercase()) {
     "sepia" -> AppTheme.Sepia
     "dark" -> AppTheme.Dark
@@ -88,21 +88,19 @@ private fun AppTheme.previewColor(): Color = when (this) {
     AppTheme.Dark -> Color(0xFF121212)
 }
 
-private fun cloudColorToInt(color: String): Int {
-    return try {
-        when (color.lowercase().trim()) {
-            "yellow", "gold" -> android.graphics.Color.parseColor("#FFEB3B")
-            "green" -> android.graphics.Color.parseColor("#4CAF50")
-            "blue" -> android.graphics.Color.parseColor("#2196F3")
-            "pink", "red" -> android.graphics.Color.parseColor("#F48FB1")
-            "purple" -> android.graphics.Color.parseColor("#9C27B0")
-            "orange" -> android.graphics.Color.parseColor("#FF9800")
-            "" -> android.graphics.Color.parseColor("#FFEB3B")
-            else -> android.graphics.Color.parseColor(color)
-        }
-    } catch (e: Exception) {
-        android.graphics.Color.parseColor("#FFEB3B")
+private fun cloudColorToInt(color: String): Int = try {
+    when (color.lowercase().trim()) {
+        "yellow", "gold" -> android.graphics.Color.parseColor("#FFEB3B")
+        "green" -> android.graphics.Color.parseColor("#4CAF50")
+        "blue" -> android.graphics.Color.parseColor("#2196F3")
+        "pink", "red" -> android.graphics.Color.parseColor("#F48FB1")
+        "purple" -> android.graphics.Color.parseColor("#9C27B0")
+        "orange" -> android.graphics.Color.parseColor("#FF9800")
+        "" -> android.graphics.Color.parseColor("#FFEB3B")
+        else -> android.graphics.Color.parseColor(color)
     }
+} catch (_: Exception) {
+    android.graphics.Color.parseColor("#FFEB3B")
 }
 
 private suspend fun buildLocalProgress(preferences: AppPreferences?): CloudProgress? {
@@ -111,15 +109,7 @@ private suspend fun buildLocalProgress(preferences: AppPreferences?): CloudProgr
         val last = preferences.getLastReading()
         val mode = preferences.lastMode.first()
         val book = runCatching { BookCatalog.name(last.bookId) }.getOrNull() ?: "Genesis"
-        CloudProgress(
-            mode = mode,
-            book = book,
-            chapter = last.chapter,
-            verse = last.verse,
-            scrollIndex = last.scrollIndex,
-            scrollOffset = last.scrollOffset,
-            updatedAt = System.currentTimeMillis()
-        )
+        CloudProgress(mode, book, last.chapter, last.verse, last.scrollIndex, last.scrollOffset, System.currentTimeMillis())
     }.getOrNull()
 }
 
@@ -128,68 +118,31 @@ private suspend fun buildLocalReadingPlan(preferences: AppPreferences?): CloudRe
     return runCatching {
         val planId = preferences.readingPlanId.first()
         val day = preferences.readingPlanDay.first()
-        CloudReadingPlan(
-            planId = planId,
-            currentDay = day,
-            doneDays = emptyList(),
-            updatedAt = System.currentTimeMillis()
-        )
+        CloudReadingPlan(planId, day, emptyList(), System.currentTimeMillis())
     }.getOrNull()
 }
 
 private suspend fun restoreDownloadedToLocal(
-    dao: BibleDao?,
-    preferences: AppPreferences?,
-    downloaded: SyncDownloadResult
+    dao: BibleDao?, preferences: AppPreferences?, downloaded: SyncDownloadResult
 ) {
-    if (dao != null) {
-        downloaded.notes.forEach { n: CloudNote ->
+    dao?.let { bibleDao ->
+        downloaded.notes.forEach { n ->
             runCatching {
-                dao.upsertNote(
-                    NoteEntity(
-                        bookId = n.bookId,
-                        chapter = n.chapter,
-                        verse = n.verse,
-                        noteText = n.noteText,
-                        timestamp = if (n.timestamp != 0L) n.timestamp else System.currentTimeMillis()
-                    )
-                )
+                bibleDao.upsertNote(NoteEntity(n.bookId, n.chapter, n.verse, n.noteText, if (n.timestamp != 0L) n.timestamp else System.currentTimeMillis()))
             }
         }
-        downloaded.highlights.forEach { h: CloudHighlight ->
+        downloaded.highlights.forEach { h ->
             runCatching {
-                dao.upsertHighlight(
-                    HighlightEntity(
-                        bookId = h.bookId,
-                        chapter = h.chapter,
-                        verse = h.verse,
-                        color = cloudColorToInt(h.color)
-                    )
-                )
+                bibleDao.upsertHighlight(HighlightEntity(h.bookId, h.chapter, h.verse, cloudColorToInt(h.color)))
             }
         }
     }
-    if (preferences != null) {
+    preferences?.let { prefs ->
         downloaded.progress?.let { p ->
-            runCatching {
-                preferences.saveReadingPosition(
-                    book = p.book,
-                    chapter = p.chapter,
-                    verse = p.verse,
-                    mode = p.mode,
-                    scrollIndex = p.scrollIndex,
-                    scrollOffset = p.scrollOffset
-                )
-            }
+            runCatching { prefs.saveReadingPosition(book = p.book, chapter = p.chapter, verse = p.verse, mode = p.mode, scrollIndex = p.scrollIndex, scrollOffset = p.scrollOffset) }
         }
         downloaded.readingPlan?.let { rp ->
-            runCatching {
-                preferences.saveReadingPlan(
-                    planId = rp.planId,
-                    day = rp.currentDay,
-                    done = rp.doneDays.toSet()
-                )
-            }
+            runCatching { prefs.saveReadingPlan(rp.planId, rp.currentDay, rp.doneDays.toSet()) }
         }
     }
 }
@@ -207,52 +160,37 @@ fun SettingsScreen(
     val activity = context as Activity
     val scope = rememberCoroutineScope()
     val googleAuth = remember { GoogleAuth(context) }
-
     val firebaseUser by googleAuth.authState.collectAsState(initial = googleAuth.currentUser())
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
-    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 16f)
-        ?: remember { mutableStateOf(16f) }
-    val savedThemeString by preferences?.appTheme?.collectAsState(initial = "light")
-        ?: remember { mutableStateOf("light") }
-    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false)
-        ?: remember { mutableStateOf(false) }
+    val savedFontSize by preferences?.fontSize?.collectAsState(initial = 16f) ?: remember { mutableStateOf(16f) }
+    val savedThemeString by preferences?.appTheme?.collectAsState(initial = "light") ?: remember { mutableStateOf("light") }
+    val savedKeepScreenOn by preferences?.keepScreenOn?.collectAsState(initial = false) ?: remember { mutableStateOf(false) }
 
     var fontSize by remember { mutableStateOf(savedFontSize) }
-    var appTheme by remember { mutableStateOf(savedThemeString.toAppTheme()) }
+    var appTheme by remember(savedThemeString) { mutableStateOf(savedThemeString.toAppTheme()) }
     var keepScreenOn by remember { mutableStateOf(savedKeepScreenOn) }
-
     var syncStatus by remember { mutableStateOf("Not yet synced") }
     var isSyncing by remember { mutableStateOf(false) }
-
     var showTimePicker by remember { mutableStateOf(false) }
     var showPlans by remember { mutableStateOf(false) }
 
     LaunchedEffect(fontSize) {
         delay(400)
-        if (preferences != null && fontSize != savedFontSize) {
-            preferences.setFontSize(fontSize)
-        }
+        if (preferences != null && fontSize != savedFontSize) preferences.setFontSize(fontSize)
     }
     LaunchedEffect(appTheme) {
-        if (preferences != null && appTheme.toPrefString() != savedThemeString) {
-            preferences.setAppTheme(appTheme.toPrefString())
-        }
+        if (preferences != null && appTheme.toPrefString() != savedThemeString) preferences.setAppTheme(appTheme.toPrefString())
     }
     LaunchedEffect(keepScreenOn) {
-        if (preferences != null && keepScreenOn != savedKeepScreenOn) {
-            preferences.setKeepScreenOn(keepScreenOn)
-        }
+        if (preferences != null && keepScreenOn != savedKeepScreenOn) preferences.setKeepScreenOn(keepScreenOn)
     }
 
     if (showPlans) {
-        ReadingPlanScreen(
-            onBack = { showPlans = false },
-            onOpenChapter = { bookId, chapter ->
-                showPlans = false
-                onOpenChapter(bookId, chapter)
-            }
-        )
+        ReadingPlanScreen(onBack = { showPlans = false }, onOpenChapter = { bookId, chapter ->
+            showPlans = false
+            onOpenChapter(bookId, chapter)
+        })
         return
     }
 
@@ -280,11 +218,11 @@ fun SettingsScreen(
                     downloaded?.let { d ->
                         d.settings?.let { s ->
                             fontSize = s.fontSize
-                            if (preferences != null) preferences.setFontSize(s.fontSize)
                             appTheme = s.theme.toAppTheme()
-                            if (preferences != null) preferences.setAppTheme(s.theme)
                             keepScreenOn = s.keepScreenOn
-                            if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                            preferences?.setFontSize(s.fontSize)
+                            preferences?.setAppTheme(s.theme)
+                            preferences?.setKeepScreenOn(s.keepScreenOn)
                         }
                         restoreDownloadedToLocal(dao, preferences, d)
                     }
@@ -293,28 +231,21 @@ fun SettingsScreen(
                 }
             }
         },
-        onSignOutClick = {
-            scope.launch {
-                googleAuth.signOut()
-                syncStatus = "Not yet synced"
-            }
-        },
+        onSignOutClick = { scope.launch { googleAuth.signOut(); syncStatus = "Not yet synced" } },
         onSyncClick = {
             scope.launch {
                 isSyncing = true
                 syncStatus = "Syncing..."
-                val progress = buildLocalProgress(preferences)
-                val plan = buildLocalReadingPlan(preferences)
-                val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn, progress, plan)
+                val result = SyncManager.syncAllFromSettings(googleAuth, fontSize, appTheme.toPrefString(), keepScreenOn, buildLocalProgress(preferences), buildLocalReadingPlan(preferences))
                 if (result.isSuccess) {
                     result.getOrNull()?.let { d ->
                         d.settings?.let { s ->
                             fontSize = s.fontSize
-                            if (preferences != null) preferences.setFontSize(s.fontSize)
                             appTheme = s.theme.toAppTheme()
-                            if (preferences != null) preferences.setAppTheme(s.theme)
                             keepScreenOn = s.keepScreenOn
-                            if (preferences != null) preferences.setKeepScreenOn(s.keepScreenOn)
+                            preferences?.setFontSize(s.fontSize)
+                            preferences?.setAppTheme(s.theme)
+                            preferences?.setKeepScreenOn(s.keepScreenOn)
                         }
                         restoreDownloadedToLocal(dao, preferences, d)
                     }
@@ -332,14 +263,11 @@ fun SettingsScreen(
     )
 
     if (showTimePicker) {
-        DirectReminderPicker(
-            onDismiss = { showTimePicker = false },
-            onTimePicked = { hour, minute ->
-                ReminderManager.setReminder(context, hour, minute)
-                ReminderManager.requestExactAlarmPermission(context)
-                showTimePicker = false
-            }
-        )
+        DirectReminderPicker(onDismiss = { showTimePicker = false }, onTimePicked = { hour, minute ->
+            ReminderManager.setReminder(context, hour, minute)
+            ReminderManager.requestExactAlarmPermission(context)
+            showTimePicker = false
+        })
     }
 }
 
@@ -370,64 +298,34 @@ fun SettingsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    Column(
-        modifier = modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)
-    ) {
-        // Account - no Card, just clean row
+    Column(modifier = modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         if (!isSignedIn) {
             Text("Guest", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black)
             Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = onSignInClick,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            Button(onClick = onSignInClick, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)), shape = RoundedCornerShape(10.dp)) {
                 Text("Sign in with Google", color = Color.White)
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape)
-                        .background(Color(0xFF1E3A8A)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = (userName?.firstOrNull() ?: "C").toString(),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
-                    )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF1E3A8A)), contentAlignment = Alignment.Center) {
+                    Text(text = (userName?.trim()?.firstOrNull()?.uppercaseChar() ?: 'C').toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    userName ?: "Comfort Chatuwa",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = Color.Black,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onSignOutClick) { Text("Sign out", color = Color(0xFF6B7280)) }
+                Text(text = userName?.trim().takeUnless { it.isNullOrBlank() } ?: "Comfort Chatuwa", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = onSignOutClick, modifier = Modifier.padding(start = 4.dp)) { Text("Sign out", color = Color(0xFF6B7280), maxLines = 1, softWrap = false) }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = if (!isSignedIn) "Sign in to sync"
-            else if (isSyncing) "Syncing..."
-            else syncStatus,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (syncStatus == "Synced") Color(0xFF2E7D32)
-            else Color(0xFF1E3A8A),
-            modifier = Modifier.clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }
-                .padding(vertical = 4.dp)
-        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(text = "Sync", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (!isSignedIn) Color(0xFF6B7280) else if (isSyncing) Color(0xFF1E3A8A) else if (syncStatus == "Synced") Color(0xFF2E7D32) else Color(0xFF1E3A8A), modifier = Modifier.weight(1f).clickable(enabled = isSignedIn && !isSyncing) { onSyncClick() }.padding(vertical = 4.dp))
+            if (isSignedIn) {
+                Text(text = if (isSyncing) "Syncing..." else syncStatus, fontSize = 12.sp, color = Color(0xFF6B7280), maxLines = 1, softWrap = false)
+            }
+        }
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Ask AI - light soft blue, no heavy primaryContainer
-        Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEEF2FB)).clickable { onAskAiClick() }.padding(14.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEEF2FB)).clickable { onAskAiClick() }.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.Black)
@@ -437,10 +335,7 @@ fun SettingsTab(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
-        Hairline()
-        Spacer(modifier = Modifier.height(16.dp))
-
+        Spacer(modifier = Modifier.height(20.dp)); Hairline(); Spacer(modifier = Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Font size", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
             Text("${fontSize.toInt()}sp", fontSize = 12.sp, color = Color(0xFF6B7280))
@@ -453,31 +348,21 @@ fun SettingsTab(
             Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black)
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        Hairline()
-        Spacer(modifier = Modifier.height(16.dp))
-
+        Spacer(modifier = Modifier.height(16.dp)); Hairline(); Spacer(modifier = Modifier.height(16.dp))
         Text("App theme", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
         Spacer(modifier = Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             AppTheme.entries.forEach { theme ->
                 val selected = theme == appTheme
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onThemeChange(theme) }) {
-                    Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape)
-                            .background(theme.previewColor())
-                            .border(width = if (selected) 1.5.dp else 1.dp, color = if (selected) Color(0xFF1E3A8A) else Color(0xFFD1D5DB), shape = CircleShape)
-                    )
+                    Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(theme.previewColor()).border(width = if (selected) 1.5.dp else 1.dp, color = if (selected) Color(0xFF1E3A8A) else Color(0xFFD1D5DB), shape = CircleShape))
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(theme.name, fontSize = 12.sp, color = if (selected) Color.Black else Color(0xFF6B7280), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        Hairline()
-        Spacer(modifier = Modifier.height(8.dp))
-
+        Spacer(modifier = Modifier.height(16.dp)); Hairline(); Spacer(modifier = Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             Text("Keep the screen on", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
             Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
@@ -485,56 +370,38 @@ fun SettingsTab(
 
         Hairline()
         Row(modifier = Modifier.fillMaxWidth().clickable { onReminderClick() }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
-            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+            Text("Reminder", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f)); Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
         }
         Hairline()
         Row(modifier = Modifier.fillMaxWidth().clickable { onReadingPlanClick() }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
-            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+            Text("Reading Plan", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f)); Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
         }
         Hairline()
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable {
-                val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
-                val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
-                context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
-            }.padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Share", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f))
-            Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
+        Row(modifier = Modifier.fillMaxWidth().clickable {
+            val shareText = "Check out EW-Bible - Read, Study & Grow in the Word.\nhttps://play.google.com/store/apps/details?id=com.ewbible.app"
+            val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
+            context.startActivity(Intent.createChooser(intent, "Share EW-Bible"))
+        }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Share", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black, modifier = Modifier.weight(1f)); Text("›", fontSize = 18.sp, color = Color(0xFF9CA3AF))
         }
         Hairline()
     }
 }
 
 @Composable
-fun DirectReminderPicker(
-    onDismiss: () -> Unit,
-    onTimePicked: (hour: Int, minute: Int) -> Unit
-) {
+fun DirectReminderPicker(onDismiss: () -> Unit, onTimePicked: (hour: Int, minute: Int) -> Unit) {
     val context = LocalContext.current
     val current by ReminderManager.reminderFlow.collectAsState()
     val now = Calendar.getInstance()
     LaunchedEffect(Unit) {
-        val dialog = android.app.TimePickerDialog(
-            context,
-            { _, hour: Int, minute: Int -> onTimePicked(hour, minute) },
-            current?.first ?: now.get(Calendar.HOUR_OF_DAY),
-            current?.second ?: now.get(Calendar.MINUTE),
-            false
-        )
+        val dialog = android.app.TimePickerDialog(context, { _, hour, minute -> onTimePicked(hour, minute) }, current?.first ?: now.get(Calendar.HOUR_OF_DAY), current?.second ?: now.get(Calendar.MINUTE), false)
         dialog.setOnDismissListener { onDismiss() }
         dialog.show()
     }
 }
 
 @Composable
-fun ReadingPlanScreen(
-    onBack: () -> Unit,
-    onOpenChapter: (bookId: Int, chapter: Int) -> Unit
-) {
+fun ReadingPlanScreen(onBack: () -> Unit, onOpenChapter: (bookId: Int, chapter: Int) -> Unit) {
     val context = LocalContext.current
     val done by PlanProgress.doneFlow.collectAsState()
     var selectedPlanId by remember { mutableStateOf<String?>(null) }
@@ -547,33 +414,22 @@ fun ReadingPlanScreen(
             Spacer(modifier = Modifier.height(12.dp))
             plans.forEach { p ->
                 val completed = p.days.count { done.contains("${p.id}_${it.day}") }
-                // LIGHT: No Card shadow, just soft bg
                 Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF9FAFB)).clickable { selectedPlanId = p.id }.padding(16.dp)) {
-                    Column {
-                        Text(p.title, style = MaterialTheme.typography.titleMedium, color = Color.Black)
-                        Text(p.subtitle, color = Color(0xFF6B7280))
-                        Text("$completed / ${p.totalDays} days done", color = Color(0xFF6B7280))
-                    }
+                    Column { Text(p.title, style = MaterialTheme.typography.titleMedium, color = Color.Black); Text(p.subtitle, color = Color(0xFF6B7280)); Text("$completed / ${p.totalDays} days done", color = Color(0xFF6B7280)) }
                 }
             }
         } else {
             Text(plan.title, style = MaterialTheme.typography.headlineSmall, color = Color.Black)
-            Text(plan.subtitle, color = Color(0xFF6B7280))
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyColumn {
-                items(plan.days, key = { it.day }) { day ->
-                    val isDone = done.contains("${plan.id}_${day.day}")
-                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF9FAFB)).padding(12.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) {
-                                Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF6B7280))
-                                Text(day.title, color = Color.Black)
-                            }
-                            Checkbox(checked = isDone, onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) })
-                        }
+            Text(plan.subtitle, color = Color(0xFF6B7280)); Spacer(modifier = Modifier.height(12.dp))
+            LazyColumn { items(plan.days, key = { it.day }) { day ->
+                val isDone = done.contains("${plan.id}_${day.day}")
+                Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF9FAFB)).padding(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).clickable { onOpenChapter(day.bookId, day.chapter) }) { Text("Day ${day.day}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF6B7280)); Text(day.title, color = Color.Black) }
+                        Checkbox(checked = isDone, onCheckedChange = { PlanProgress.toggle(context, plan.id, day.day) })
                     }
                 }
-            }
+            } }
         }
     }
 }
