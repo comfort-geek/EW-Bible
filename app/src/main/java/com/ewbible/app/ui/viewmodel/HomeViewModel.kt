@@ -6,6 +6,7 @@ import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.openew.OpenEWViewModel
@@ -33,10 +34,17 @@ data class HomeState(
 class HomeViewModel(
     private val dao: BibleDao,
     private val aiRepository: AiRepository,
-    private val syncManager: SyncManager?
+    private val syncManager: SyncManager?,
+    private val preferences: AppPreferences? = null
 ) : ViewModel() {
 
-    val bibleViewModel = BibleViewModel(dao)
+    // Wait for saved reading preferences before starting Bible loading. This
+    // avoids briefly loading Genesis 1 on every launch for returning users.
+    val bibleViewModel = BibleViewModel(
+        dao = dao,
+        preferences = preferences,
+        loadInitialChapter = false
+    )
     val openEWViewModel = OpenEWViewModel(dao)
 
     private val _state = MutableStateFlow(HomeState())
@@ -44,6 +52,21 @@ class HomeViewModel(
 
     init {
         _state.value = _state.value.copy(selectedTab = HomeTab.BIBLE)
+        viewModelScope.launch {
+            val lastReading = preferences
+                ?.let { runCatching { it.getLastReading() }.getOrNull() }
+            val bookId = lastReading?.bookId ?: 1
+            val chapter = lastReading?.chapter ?: 1
+
+            _state.value = _state.value.copy(
+                currentBookId = bookId,
+                currentBook = BookCatalog.name(bookId),
+                currentChapter = chapter,
+                currentVerse = lastReading?.verse ?: 1
+            )
+            bibleViewModel.loadChapter(bookId, chapter)
+            openEWViewModel.loadChapter(bookId, chapter)
+        }
     }
 
     suspend fun searchVerses(query: String): List<BibleEntity> = withContext(Dispatchers.IO) {
