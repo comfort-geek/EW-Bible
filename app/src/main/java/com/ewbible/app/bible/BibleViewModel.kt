@@ -48,16 +48,11 @@ class BibleViewModel(
 
     private var collectJob: Job? = null
 
-    // FIX SHAKE / SPEED: cache chapters in memory. Going back to a chapter you
-    // already visited is instant - no DB, no reload, no jump.
     private val chapterCache = mutableMapOf<Pair<Int, Int>, BibleChapterState>()
-    // FIX SHAKE: guard against double-load of same chapter (init + MainActivity)
     private var loadingKey: String? = null
 
     init {
         if (loadInitialChapter) {
-            // FIX SHAKE: don't hard-load Genesis 1 then jump to saved chapter.
-            // Load saved position ONCE, directly.
             viewModelScope.launch {
                 var bookId = 1
                 var chapter = 1
@@ -67,12 +62,12 @@ class BibleViewModel(
                         val savedBookName = preferences.lastBook.first()
                         val savedChapter = preferences.lastChapter.first()
                         val savedVerse = preferences.lastVerse.first()
-                        // Map saved book name -> id, fallback to Genesis 1
                         val found = BookCatalog.books.firstOrNull { it.name == savedBookName }
                         if (found != null && BookCatalog.isValid(found.id, savedChapter)) {
                             bookId = found.id
                             chapter = savedChapter
-                            verse = savedVerse
+                            // FIX: 1 = top of chapter, not a jump. Only jump if > 1
+                            verse = if (savedVerse > 1) savedVerse else null
                         }
                     }
                 } catch (e: Exception) {
@@ -84,6 +79,9 @@ class BibleViewModel(
     }
 
     fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
+        // FIX: normalize 1 -> null, so 1 never counts as a jump
+        val target = if (targetVerse != null && targetVerse <= 1) null else targetVerse
+
         if (!BookCatalog.isValid(bookId, chapter)) {
             val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
             CrashReporter.bibleLog("BIBLE LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
@@ -92,24 +90,18 @@ class BibleViewModel(
             return
         }
 
-        // FIX SHAKE: if we're already loading / showing this exact chapter, do nothing.
-        // This stops the double-load when init + MainActivity both call loadChapter.
-        val key = "$bookId-$chapter-$targetVerse"
+        val key = "$bookId-$chapter-$target"
         if (loadingKey == key) return
-        // If already showing this chapter with verses and no new target, don't reload
         val current = _state.value
-        if (current.bookId == bookId && current.chapter == chapter && current.targetVerse == targetVerse && current.verses.isNotEmpty() && !current.isLoading) {
+        if (current.bookId == bookId && current.chapter == chapter && current.targetVerse == target && current.verses.isNotEmpty() && !current.isLoading) {
             return
         }
 
-        // FIX SPEED: instant from cache - one emission, no DB, no shake
         val cached = chapterCache[bookId to chapter]
         if (cached != null && cached.verses.isNotEmpty()) {
-            _state.value = cached.copy(targetVerse = targetVerse, isLoading = false, error = null)
-            // Still refresh highlights/notes silently in background (no state jump)
+            _state.value = cached.copy(targetVerse = target, isLoading = false, error = null)
             refreshHighlightsNotes(bookId, chapter)
-            // Save position without blocking
-            savePosition(bookId, chapter, targetVerse)
+            savePosition(bookId, chapter, target)
             return
         }
 
@@ -119,25 +111,16 @@ class BibleViewModel(
         val bookName = BookCatalog.name(bookId)
         val totalChapters = BookCatalog.chapters(bookId)
 
-        savePosition(bookId, chapter, targetVerse)
+        savePosition(bookId, chapter, target)
 
-        CrashReporter.setState(bookName, chapter, "Bible", targetVerse ?: -1)
+        CrashReporter.setState(bookName, chapter, "Bible", target ?: -1)
         CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
 
-        // FIX SHAKE: KEEP old verses visible while new chapter loads.
-        // Before: you set isLoading=true + kept old verses, but UI treated isLoading
-        // + empty check differently, and then 3 Flows each swapped state.
-        // Now: if we have old verses, keep them. If first open, verses are empty + loading.
         _state.value = _state.value.copy(
             bookId = bookId, bookName = bookName, chapter = chapter,
-            totalChapters = totalChapters, isLoading = true, error = null, targetVerse = targetVerse
-            // DO NOT clear verses here - clearing = blank flash = shake
+            totalChapters = totalChapters, isLoading = true, error = null, targetVerse = target
         )
 
-        // FIX SHAKE / SPEED: ONE job, ONE state update.
-        // Before: 3 separate collectLatest jobs (verses / highlights / notes)
-        // each updated state at different times = 3 jumps.
-        // Now: fetch all 3 once with .first(), then update UI ONCE.
         collectJob = viewModelScope.launch {
             try {
                 val rows = dao.getVerses(bookId, chapter).first()
@@ -152,7 +135,6 @@ class BibleViewModel(
                 val highlightRows = try { dao.getHighlightsForChapter(bookId, chapter).first() } catch (e: Exception) { emptyList() }
                 val noteRows = try { dao.getNotesForChapter(bookId, chapter).first() } catch (e: Exception) { emptyList() }
 
-                // Update highlights/notes BEFORE state, so UI gets them together
                 _highlights.value = highlightRows.associate { it.verse to Color(it.color) }
                 _notes.value = noteRows.associate { it.verse to it.noteText }
 
@@ -167,7 +149,7 @@ class BibleViewModel(
                     whatHappened = first.whatHappened ?: "",
                     application = first.application ?: "",
                     verses = rows.sortedBy { it.verse },
-                    targetVerse = targetVerse,
+                    targetVerse = target,
                     isLoading = false,
                     error = null
                 )
@@ -212,7 +194,6 @@ class BibleViewModel(
 
     fun saveHighlight(verse: Int, color: Color) {
         val s = _state.value
-        // Instant UI - don't wait for DB, no jump
         _highlights.value = _highlights.value + (verse to color)
         viewModelScope.launch {
             try {
