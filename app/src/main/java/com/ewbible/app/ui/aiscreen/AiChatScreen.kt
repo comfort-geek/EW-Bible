@@ -669,19 +669,19 @@ private fun AiChatTriangleLogo(isActive: Boolean) {
 
     val infinite = rememberInfiniteTransition(label = "logoGlow")
     val pulse by infinite.animateFloat(
-        initialValue = 0.6f,
+        initialValue = 0.7f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(700, easing = FastOutSlowInEasing),
+            animation = tween(280, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
     val scale by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = 1.25f,
+        targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
-            animation = tween(700, easing = FastOutSlowInEasing),
+            animation = tween(280, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "scale"
@@ -693,7 +693,7 @@ private fun AiChatTriangleLogo(isActive: Boolean) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }
-                .blur(8.dp)
+                .blur(4.dp)
         ) {
             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
             Spacer(modifier = Modifier.size(2.dp))
@@ -705,7 +705,7 @@ private fun AiChatTriangleLogo(isActive: Boolean) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.7f + (pulse * 0.3f) }
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }
         ) {
             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
             Spacer(modifier = Modifier.size(2.dp))
