@@ -27,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,7 +51,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val VerseDarkBlueCompose = Color(0xFF1E3A8A)
 private val VerseLinkGold = android.graphics.Color.parseColor("#C9A227")
 
 private val VERSE_REGEX: Regex by lazy {
@@ -84,6 +85,14 @@ fun OpenEWTab(
     val scope = rememberCoroutineScope()
     var totalDrag by remember { mutableStateOf(0f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val bg = MaterialTheme.colorScheme.background
+    val surface = MaterialTheme.colorScheme.surface
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
 
     val onVerseClick: (String) -> Unit = { ref ->
         selectedVerse = ref
@@ -141,15 +150,14 @@ fun OpenEWTab(
         }
     }
 
-    // Verse popup - KEPT, important: X + Read Bible stay here
     if (selectedVerse != null) {
         val ref = selectedVerse!!
         val displayName = viewModel.parseVerseRef(normalizeRef(ref))?.displayName ?: normalizeRef(ref)
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
-            containerColor = Color.White,
-            contentColor = Color.Black,
+            containerColor = surface,
+            contentColor = onBg,
             scrimColor = Color.Transparent,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
@@ -161,9 +169,9 @@ fun OpenEWTab(
                     .padding(bottom = 24.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = VerseDarkBlueCompose, modifier = Modifier.weight(1f))
+                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = primary, modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = VerseDarkBlueCompose)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = primary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -173,22 +181,21 @@ fun OpenEWTab(
                         .verticalScroll(rememberScrollState())
                 ) {
                     when {
-                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = Color.Gray)
-                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Black, fontWeight = FontWeight.Normal)
-                        else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = Color.Gray)
+                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = onSurfaceVariant)
+                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = onBg, fontWeight = FontWeight.Normal)
+                        else -> Text(text = "Verse not found. Tap Read Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { val toOpen = displayName; selectedVerse = null; onReadBible(toOpen) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = VerseDarkBlueCompose)
-                ) { Text("Read Bible", color = Color.White, fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = primary)
+                ) { Text("Read Bible", color = onPrimary, fontWeight = FontWeight.Bold) }
             }
         }
     }
 
-    // STEP 2: Chapter picker - FIXED like BibleTab: 320dp centered Dialog, all 4 rounded, transparent, NO X
     if (chapterPickerBook != null) {
         val book = chapterPickerBook!!
         Dialog(
@@ -207,12 +214,12 @@ fun OpenEWTab(
                         .width(320.dp)
                         .heightIn(max = 520.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
+                        .background(surface)
                         .clickable(enabled = false) { }
                         .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(text = book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        Text(text = book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg)
                         Spacer(Modifier.height(12.dp))
                         val columns = 5
                         val chapters = (1..book.chapters).toList()
@@ -231,8 +238,8 @@ fun OpenEWTab(
                                                 .weight(1f)
                                                 .height(48.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0xFFF3F4F6))
-                                                .border(0.5.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
+                                                .background(surfaceVariant)
+                                                .border(0.5.dp, surfaceVariant, RoundedCornerShape(12.dp))
                                                 .clickable {
                                                     chapterPickerBook = null
                                                     viewModel.loadChapter(book.id, chap)
@@ -243,7 +250,7 @@ fun OpenEWTab(
                                                 text = chap.toString(),
                                                 fontSize = 16.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color.Black,
+                                                color = onBg,
                                                 textAlign = TextAlign.Center
                                             )
                                         }
@@ -260,7 +267,6 @@ fun OpenEWTab(
         }
     }
 
-    // STEP 1: Book picker - FIXED like BibleTab: 160dp, touches top + bottom, all 4 rounded, transparent, NO arrows
     if (showPicker) {
         Dialog(
             onDismissRequest = { showPicker = false },
@@ -275,7 +281,7 @@ fun OpenEWTab(
                         .align(Alignment.TopStart)
                         .padding(start = 16.dp, top = 0.dp, bottom = 0.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
+                        .background(surface)
                         .clickable(enabled = false) { }
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
@@ -313,12 +319,13 @@ fun OpenEWTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(bg)) {
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
                 text = "${state.bookName} ${state.chapter} ▼",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
+                color = onBg,
                 modifier = Modifier.clickable { showPicker = true }
             )
         }
@@ -327,9 +334,9 @@ fun OpenEWTab(
         } else if (state.error != null && state.html.isBlank()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Couldn't load commentary", fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text("Couldn't load commentary", fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = onBg)
                     Spacer(Modifier.height(8.dp))
-                    Text(state.error!!, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Text(state.error!!, fontSize = 14.sp, textAlign = TextAlign.Center, color = onSurfaceVariant)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter) }) { Text("Retry") }
                 }
@@ -365,7 +372,7 @@ fun OpenEWTab(
                                         }
                                         movementMethod = LinkMovementMethod.getInstance()
                                         highlightColor = android.graphics.Color.TRANSPARENT
-                                        setTextColor(android.graphics.Color.BLACK)
+                                        setTextColor(onBg.toArgb())
                                         setLinkTextColor(VerseLinkGold)
                                         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                                     }
@@ -374,6 +381,7 @@ fun OpenEWTab(
                                     if (tv.textSize / tv.resources.displayMetrics.scaledDensity != fontSizeSp) {
                                         tv.textSize = fontSizeSp
                                     }
+                                    tv.setTextColor(onBg.toArgb())
                                     if (tv.text !== cachedSpanned) {
                                         tv.text = cachedSpanned
                                     }
@@ -381,7 +389,7 @@ fun OpenEWTab(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         } else if (!state.isLoading) {
-                            Text("No commentary for this chapter.", fontSize = fontSizeSp.sp)
+                            Text("No commentary for this chapter.", fontSize = fontSizeSp.sp, color = onBg)
                         }
                         Spacer(Modifier.height(32.dp))
                     }
@@ -419,26 +427,27 @@ private fun buildSpanned(html: String, onVerseClick: (String) -> Unit): Spanned 
 
 @Composable
 private fun SectionHeader(title: String) {
+    val onBg = MaterialTheme.colorScheme.onBackground
     Text(
         text = title,
         fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
-        color = Color.Black,
+        color = onBg,
         modifier = Modifier.padding(vertical = 10.dp)
     )
 }
 
-// FIXED: Book only, NO arrow
 @Composable
 private fun BookRow(
     book: BookInfo,
     onClick: () -> Unit
 ) {
+    val onBg = MaterialTheme.colorScheme.onBackground
     Text(
         text = book.name,
         fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
-        color = Color.Black,
+        color = onBg,
         maxLines = 1,
         softWrap = false,
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 9.dp)
