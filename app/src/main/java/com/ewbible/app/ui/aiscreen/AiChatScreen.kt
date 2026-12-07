@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,8 +26,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,7 +72,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -97,7 +95,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.ui.theme.Gold
 import com.ewbible.app.ui.viewmodel.ChatViewModel
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private val LightGray = Color(0xFFF0F0F0)
@@ -108,35 +105,8 @@ private val Purple = Color(0xFF9C27B0)
 
 private val Translations = listOf("NKJV", "KJV", "NIV", "ESV", "CSB")
 private const val READ_MORE_LIMIT = 1200
-private const val MAX_INPUT_LENGTH = 4000
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
-
-private fun cleanInput(raw: String): String {
-    if (raw.isEmpty()) return ""
-    val capped = raw.take(MAX_INPUT_LENGTH)
-    val sb = StringBuilder(capped.length)
-    for (ch in capped) {
-        when {
-            ch == '\n' -> sb.append('\n')
-            ch == '\t' -> sb.append(' ')
-            ch == '\r' -> {}
-            ch.code < 32 -> {}
-            ch.code == 0x200B || ch.code == 0x200C || ch.code == 0x200D ||
-            ch.code == 0xFEFF || ch.code == 0x00AD -> {}
-            else -> sb.append(ch)
-        }
-    }
-    var out = sb.toString()
-    while (out.contains("\n\n\n\n")) out = out.replace("\n\n\n\n", "\n\n\n")
-    return out
-}
-
-private fun cleanForSend(raw: String): String {
-    val cleaned = cleanInput(raw).trim()
-    if (cleaned.isEmpty()) return ""
-    return cleaned.replace(Regex("\n{4,}"), "\n\n\n")
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -160,76 +130,66 @@ fun AiChatScreen(
     val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
-    // STABLE: Track if user scrolled up. If true, do NOT auto-scroll.
-    var userScrolledUp by remember { mutableStateOf(false) }
+    val selectedTranslation = if (state.currentTranslation.isNotBlank()) {
+        state.currentTranslation
+    } else {
+        translation
+    }
 
-    val selectedTranslation = if (state.currentTranslation.isNotBlank()) state.currentTranslation else translation
-    val effectiveRef = if (state.currentBibleRef.isNotBlank()) state.currentBibleRef else currentRef
+    val effectiveRef = if (state.currentBibleRef.isNotBlank()) {
+        state.currentBibleRef
+    } else {
+        currentRef
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> selectedImageUri = uri }
+    ) { uri: Uri? ->
+        selectedImageUri = uri
+    }
 
     fun uriToBitmap(uri: Uri) = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+            ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource(context.contentResolver, uri)
+            )
         } else {
             @Suppress("DEPRECATION")
             MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
         }
-    } catch (_: Exception) { null }
-
-    fun copyText(text: String) {
-        clipboard.setText(AnnotatedString(text.take(10000)))
-        scope.launch { snackbarHostState.showSnackbar("Copied!") }
+    } catch (_: Exception) {
+        null
     }
 
-    fun doSend() {
-        val question = cleanForSend(input)
-        val hasImage = selectedImageUri != null
-        if (state.isLoading) return
-        if (question.isEmpty() && !hasImage) return
-        userScrolledUp = false
-        viewModel.send(
-            question = question,
-            ref = state.currentBibleRef,
-            image = selectedImageUri?.let { uriToBitmap(it) },
-            translation = state.currentTranslation,
-            model = state.selectedModel
-        )
-        input = ""
-        selectedImageUri = null
-        keyboardController?.hide()
+    fun copyText(text: String) {
+        clipboard.setText(AnnotatedString(text))
+        scope.launch {
+            snackbarHostState.showSnackbar("Copied!")
+        }
     }
 
     LaunchedEffect(currentRef, translation) {
         val cleanRef = currentRef.trim()
-        if (cleanRef.isNotBlank()) viewModel.setScreenContext(cleanRef, translation)
+        if (cleanRef.isNotBlank()) {
+            viewModel.setScreenContext(cleanRef, translation)
+        }
     }
 
-    // STABLE: Watch real scroll position, not layoutInfo in a LaunchedEffect that fires on every recomposition.
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-            .distinctUntilChanged()
-            .collect { (isScrolling, lastVisible) ->
-                if (!isScrolling) return@collect
-                val total = listState.layoutInfo.totalItemsCount
-                if (total == 0 || lastVisible == null) return@collect
-                // If user is more than 2 items away from bottom, they scrolled up - stop auto-scroll
-                userScrolledUp = (total - 1 - lastVisible) > 2
-            }
-    }
+    val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
-    // STABLE: Only scroll when message count / streaming changes, and only if user is at bottom.
-    // Uses scrollToItem (instant, no animation jump), never animateScrollToItem.
-    val scrollTrigger = state.messages.size to (state.streamingText.isNotBlank())
-    LaunchedEffect(scrollTrigger) {
-        if (userScrolledUp) return@LaunchedEffect
-        val total = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
-        if (total == 0) return@LaunchedEffect
-        // Wait one frame so LazyColumn has laid out the new item, then jump once - no animation
-        kotlinx.coroutines.delay(16)
-        runCatching { listState.scrollToItem(total - 1) }
+    LaunchedEffect(totalItems) {
+        if (totalItems == 0) return@LaunchedEffect
+        val layout = listState.layoutInfo
+        val total = layout.totalItemsCount
+        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val isNearBottom = total == 0 ||
+                (total - 1 - lastVisible) <= 2 ||
+                lastVisible == -1
+        if (totalItems <= 1) {
+            listState.scrollToItem(totalItems - 1)
+        } else if (isNearBottom) {
+            listState.animateScrollToItem(totalItems - 1)
+        }
     }
 
     val logoState = when {
@@ -244,6 +204,7 @@ fun AiChatScreen(
         topBar = {
             TopAppBar(
                 title = {
+                    // CHANGED: Logo now sits right after "Bible Assistant", not far right.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -257,10 +218,7 @@ fun AiChatScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        // STABLE: Fixed box so logo pulse never pushes title
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                            AiChatTriangleLogo(state = logoState)
-                        }
+                        AiChatTriangleLogo(state = logoState)
                     }
                 },
                 navigationIcon = {
@@ -272,7 +230,10 @@ fun AiChatScreen(
                         IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Filled.ArrowBack, "Back", tint = Color.Black, modifier = Modifier.size(22.dp))
                         }
-                        IconButton(onClick = { viewModel.startNewChatForced(ref = effectiveRef) }, modifier = Modifier.size(36.dp)) {
+                        IconButton(
+                            onClick = { viewModel.startNewChatForced(ref = effectiveRef) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(Icons.Filled.Add, "New chat", tint = Color.Black, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = { showRecent = true }, modifier = Modifier.size(36.dp)) {
@@ -280,6 +241,7 @@ fun AiChatScreen(
                         }
                     }
                 },
+                // CHANGED: No more actions{} — logo moved into title, so far-right is empty.
                 actions = {},
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LightGray,
@@ -295,8 +257,6 @@ fun AiChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
-                // STABLE: Keyboard pushes content smoothly instead of jumping the whole list
-                .imePadding()
         ) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth().background(LightGray),
@@ -308,7 +268,9 @@ fun AiChatScreen(
                     val isSelected = translationName == selectedTranslation
                     FilterChip(
                         selected = isSelected,
-                        onClick = { if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName) },
+                        onClick = {
+                            if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName)
+                        },
                         label = {
                             Text(
                                 text = translationName,
@@ -335,12 +297,14 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // STABLE: key + contentType prevents items being recreated / jumping on streaming
-                items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { message ->
+                items(state.messages) { message ->
                     val isExpanded = expanded[message.id] == true
-                    val safeText = message.text.take(20000)
-                    val isLong = !message.isUser && safeText.length > READ_MORE_LIMIT
-                    val displayText = if (isLong && !isExpanded) safeText.take(READ_MORE_LIMIT) + "…" else safeText
+                    val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
+                    val displayText = if (isLong && !isExpanded) {
+                        message.text.take(READ_MORE_LIMIT) + "…"
+                    } else {
+                        message.text
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
@@ -395,9 +359,8 @@ fun AiChatScreen(
                     }
                 }
 
-                // STABLE: Streaming is always ONE item with key "streaming" - never added/removed per chunk
                 if (state.streamingText.isNotBlank()) {
-                    item(key = "streaming", contentType = "streaming") {
+                    item {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             Card(
                                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
@@ -406,7 +369,7 @@ fun AiChatScreen(
                                 modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
                             ) {
                                 Text(
-                                    text = remember(state.streamingText) { markdownToAnnotatedString(state.streamingText.take(20000)) },
+                                    text = remember(state.streamingText) { markdownToAnnotatedString(state.streamingText) },
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     color = Color.DarkGray,
                                     lineHeight = 22.sp
@@ -447,13 +410,9 @@ fun AiChatScreen(
                 }
                 TextField(
                     value = input,
-                    onValueChange = { newValue ->
-                        val cleaned = cleanInput(newValue)
-                        input = cleaned
-                    },
+                    onValueChange = { input = it },
                     placeholder = { Text(text = "Type a message...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    // STABLE: Fixed height range - typing new lines won't push list up/down violently
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 120.dp).focusRequester(focusRequester),
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = White,
                         unfocusedContainerColor = White,
@@ -467,14 +426,29 @@ fun AiChatScreen(
                     enabled = !state.isLoading
                 )
                 IconButton(
-                    onClick = { doSend() },
+                    onClick = {
+                        val question = input.trim()
+                        val hasImage = selectedImageUri != null
+                        if (question.isNotBlank() || hasImage) {
+                            viewModel.send(
+                                question = question,
+                                ref = state.currentBibleRef,
+                                image = selectedImageUri?.let { uriToBitmap(it) },
+                                translation = state.currentTranslation,
+                                model = state.selectedModel
+                            )
+                            input = ""
+                            selectedImageUri = null
+                            keyboardController?.hide()
+                        }
+                    },
                     modifier = Modifier.size(40.dp),
-                    enabled = (cleanForSend(input).isNotBlank() || selectedImageUri != null) && !state.isLoading
+                    enabled = (input.isNotBlank() || selectedImageUri != null) && !state.isLoading
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if ((cleanForSend(input).isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
+                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
                     )
                 }
             }
@@ -488,7 +462,10 @@ fun AiChatScreen(
             containerColor = White
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Recent chats",
                         fontSize = 18.sp,
@@ -499,9 +476,12 @@ fun AiChatScreen(
                     TextButton(onClick = {
                         viewModel.startNewChatForced(ref = effectiveRef)
                         showRecent = false
-                    }) { Text("+ New chat", fontWeight = FontWeight.Bold, color = Color.Black) }
+                    }) {
+                        Text("+ New chat", fontWeight = FontWeight.Bold, color = Color.Black)
+                    }
                 }
                 Spacer(modifier = Modifier.size(8.dp))
+
                 if (state.chats.isEmpty()) {
                     Text(text = "No recent chats yet.", fontSize = 14.sp, color = Color.Gray)
                 } else {
@@ -509,10 +489,14 @@ fun AiChatScreen(
                         items(state.chats, key = { it.id }) { chat ->
                             val isCurrent = chat.id == state.currentChatId
                             Row(
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (isCurrent) Color(0xFFFFF3CD) else LightGray)
-                                    .clickable { viewModel.openChat(chat.id); showRecent = false }
+                                    .clickable {
+                                        viewModel.openChat(chat.id)
+                                        showRecent = false
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -532,7 +516,10 @@ fun AiChatScreen(
                                         Text(text = "Current", fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                IconButton(onClick = { viewModel.deleteChat(chat.id) }, modifier = Modifier.size(36.dp)) {
+                                IconButton(
+                                    onClick = { viewModel.deleteChat(chat.id) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
                                     Icon(Icons.Filled.Delete, "Delete chat", tint = Red, modifier = Modifier.size(20.dp))
                                 }
                             }
@@ -560,46 +547,80 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
+    // CHANGED: Now rotates clockwise in ALL states.
+    // IDLE = slow spin (6s per turn), THINKING = fast (1.2s), STREAMING = medium (2s)
+    val rotationDuration = when (state) {
+        AiLogoState.THINKING -> 1200
+        AiLogoState.STREAMING -> 2000
+        AiLogoState.IDLE -> 6000
+    }
+
+    val infinite = rememberInfiniteTransition(label = "logoRotate")
+    val rotation by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f, // 0 -> 360 = clockwise
+        animationSpec = infiniteRepeatable(
+            animation = tween(rotationDuration, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rotation"
+    )
+
     if (state == AiLogoState.IDLE) {
-        Box(modifier = Modifier.alpha(0.55f)) { TriangleDots() }
+        // IDLE: just slow clockwise rotation, dimmed
+        Box(
+            modifier = Modifier
+                .graphicsLayer { rotationZ = rotation }
+                .alpha(0.55f)
+        ) { TriangleDots() }
         return
     }
+
+    // THINKING / STREAMING: rotation + pulse + blur glow
     val isThinking = state == AiLogoState.THINKING
-    val duration = if (isThinking) 180 else 550
+    val pulseDuration = if (isThinking) 180 else 550
     val blurAmount = if (isThinking) 8.dp else 4.dp
     val maxScale = if (isThinking) 1.18f else 1.08f
-    val infinite = rememberInfiniteTransition(label = "logoGlow")
+
     val pulse by infinite.animateFloat(
-        initialValue = 0.7f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(duration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        initialValue = 0.7f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(pulseDuration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "pulse"
     )
     val scale by infinite.animateFloat(
-        initialValue = 1f, targetValue = maxScale,
-        animationSpec = infiniteRepeatable(animation = tween(duration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        initialValue = 1f,
+        targetValue = maxScale,
+        animationSpec = infiniteRepeatable(animation = tween(pulseDuration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "scale"
     )
+
     Box(contentAlignment = Alignment.Center) {
-        Box(modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }.blur(blurAmount)) { TriangleDots() }
-        Box(modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }) { TriangleDots() }
+        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = pulse }.blur(blurAmount)) {
+            TriangleDots()
+        }
+        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }) {
+            TriangleDots()
+        }
     }
 }
 
-private fun markdownToAnnotatedString(markdown: String): AnnotatedString {
-    if (markdown.isEmpty()) return AnnotatedString("")
-    val safe = markdown.take(20000)
-    return buildAnnotatedString {
+private fun markdownToAnnotatedString(markdown: String): AnnotatedString =
+    buildAnnotatedString {
         var position = 0
-        var guard = 0
-        while (position < safe.length && guard < 5000) {
-            guard++
+        while (position < markdown.length) {
             val candidates = listOf("**", "__", "*", "_")
-                .mapNotNull { marker -> safe.indexOf(marker, position).takeIf { it >= 0 }?.let { it to marker } }
-            val found = candidates.minWithOrNull(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
-            if (found == null) { append(safe.substring(position)); break }
-            val (start, marker) = found
-            append(safe.substring(position, start))
-            val end = safe.indexOf(marker, start + marker.length)
+                .mapNotNull { marker ->
+                    markdown.indexOf(marker, position).takeIf { it >= 0 }?.let { it to marker }
+                }
+            val (start, marker) = candidates.minWithOrNull(
+                compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length }
+            ) ?: run {
+                append(markdown.substring(position))
+                break
+            }
+            append(markdown.substring(position, start))
+            val end = markdown.indexOf(marker, start + marker.length)
             if (end < 0 || end == start + marker.length) {
                 append(marker)
                 position = start + marker.length
@@ -607,10 +628,8 @@ private fun markdownToAnnotatedString(markdown: String): AnnotatedString {
             }
             val style = if (marker.length == 2) SpanStyle(fontWeight = FontWeight.Bold) else SpanStyle(fontWeight = FontWeight.Medium)
             pushStyle(style)
-            append(safe.substring(start + marker.length, end))
+            append(markdown.substring(start + marker.length, end))
             pop()
             position = end + marker.length
         }
-        if (position < safe.length && guard >= 5000) append(safe.substring(position))
     }
-}
