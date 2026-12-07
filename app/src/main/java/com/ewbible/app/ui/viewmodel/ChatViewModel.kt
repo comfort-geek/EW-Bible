@@ -30,29 +30,15 @@ private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
 
-// NEW: FORMAT + LENGTH - this fixes short answers + wall of text
+// FREE FORMAT - AI decides how to explain, not a locked template
+// Only 2 soft rules: full answer + readable + bold
 private const val FORMAT_RULE = """
-FORMAT AND LENGTH - YOU MUST FOLLOW THIS, IT IS MORE IMPORTANT THAN BREVITY:
-1. LENGTH: Give a full, detailed answer. Never answer in 1-2 sentences unless user says "short" / "in one sentence".
-   Aim for 350-600 words for normal Bible questions. If the question is deep, go up to 800 words.
-2. SMALL PARAGRAPHS: Write ONLY in short paragraphs.
-   - Each paragraph = 2 to 3 sentences MAX. Never more.
-   - Put a blank line between every paragraph.
-   - Never write a long wall of text.
-3. STRUCTURE - use this exact order:
-   **Direct Answer**
-   1 short paragraph with the direct answer.
+Be natural, not a template. Do NOT always use the same structure, same headings, or same order.
+Choose the best way to explain THIS question. Vary your style. Sometimes tell a story, sometimes go verse-by-verse, sometimes just answer straight.
 
-   **What the Bible Says**
-   Quote the verse, then 2-3 short paragraphs explaining it.
-
-   **What It Means**
-   2-3 short paragraphs.
-
-   **How to Apply It**
-   2-3 short paragraphs, practical and encouraging.
-4. Use **bold** for headings only. Do not use *italics* for whole paragraphs.
-5. Tone: Simple, clear, warm, encouraging. No academic jargon.
+Only 2 soft rules:
+1. LENGTH: Don't give a 1-2 sentence answer unless user says "short". Give a full answer, usually 300-600 words, unless user says short.
+2. READABLE: Keep paragraphs short - 2 to 3 sentences max, blank line between them. Never dump a huge wall of text. Use **bold** for key points, key verses, and important words - so it's easy to understand.
 """
 
 data class ChatMessage(
@@ -373,7 +359,6 @@ class ChatViewModel(
                 qLower.contains("kjv")
 
         if (!isBibleTopic && !isCompare) {
-            // FIX: even non-Bible questions get FORMAT_RULE now
             return "$FORMAT_RULE\n\n$sourcesRule"
         }
 
@@ -401,7 +386,9 @@ class ChatViewModel(
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(9000)
+            // 9000 -> 10000, enough for almost every full chapter, not too much
+            // This is INPUT context, NOT limited by max_tokens (which is output only)
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}" else ""
