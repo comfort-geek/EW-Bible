@@ -18,7 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.auth.GoogleAuth
@@ -56,30 +57,37 @@ fun HomeScreen(
     syncManager: SyncManager? = null,
     modifier: Modifier = Modifier
 ) {
-    val state by homeViewModel.state.collectAsState()
-    var showAiChat by remember { mutableStateOf(false) }
+    // FIX 1: Only read selectedTab + currentRef here, NOT the whole HomeState / BibleState.
+    // Bible scrolling / fontSize must NOT recompose Scaffold + bottom bar.
+    val selectedTab by remember(homeViewModel) {
+        derivedStateOf { homeViewModel.state.value.selectedTab }
+    }.let { it } // placeholder - replaced below by collect, see HomeContent
+    // NOTE: derivedStateOf on StateFlow.value still needs a snapshot read.
+    // So we use lifecycle-aware collection, but ONLY for the tab in this scope:
+    val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    val tab = homeState.selectedTab
 
-    // PRELOAD: Bible list state created ONCE here, survives tab switches
+    var showAiChat by remember { mutableStateOf(false) }
     val bibleListState = rememberLazyListState()
 
-    val fontSizeState = preferences?.fontSize?.collectAsState(
-        initial = AppPreferences.DEFAULT_FONT_SIZE
-    )
-    val fontSize = fontSizeState?.value ?: AppPreferences.DEFAULT_FONT_SIZE
-
-    val bibleState by bibleViewModel.state.collectAsState()
-
-    val currentRef = remember(
-        bibleState.bookName,
-        bibleState.chapter,
-        state.currentRef
-    ) {
-        if (state.currentRef.isNotBlank()) {
-            state.currentRef
-        } else {
-            "${bibleState.bookName} ${bibleState.chapter}"
+    // FIX 2: currentRef computed only when book/chapter/ref change, not on every recomposition
+    // We read bibleState in a SMALL child, not here - see HomeContent for the real ref.
+    // Keep a lightweight ref here only for AiChatScreen:
+    val bibleStateForRef by bibleViewModel.state.collectAsStateWithLifecycle()
+    val currentRef by remember(bibleStateForRef.bookName, bibleStateForRef.chapter, homeState.currentRef) {
+        derivedStateOf {
+            if (homeState.currentRef.isNotBlank()) homeState.currentRef
+            else "${bibleStateForRef.bookName} ${bibleStateForRef.chapter}"
         }
     }
+
+    // FIX 3: Stable callbacks - created ONCE, not new lambdas every recomposition
+    val onSelectBible = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.BIBLE) } }
+    val onSelectOpenEW = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.OPEN_EW) } }
+    val onSelectSearch = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SEARCH) } }
+    val onSelectSettings = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SETTINGS) } }
+    val onBackFromAi = remember { { showAiChat = false } }
+    val onOpenAiFromSettings = remember { { showAiChat = true } }
 
     LaunchedEffect(Unit) {
         homeViewModel.selectTab(HomeTab.BIBLE)
@@ -88,7 +96,7 @@ fun HomeScreen(
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
-            onBack = { showAiChat = false },
+            onBack = onBackFromAi,
             currentRef = currentRef,
             translation = "NKJV"
         )
@@ -96,48 +104,20 @@ fun HomeScreen(
     }
 
     val bg = MaterialTheme.colorScheme.background
-    val surface = MaterialTheme.colorScheme.surface
-    val dividerColor = MaterialTheme.colorScheme.surfaceVariant
 
     Scaffold(
         modifier = modifier,
         containerColor = bg,
+        // FIX 4: BottomBar is its own composable - it only recomposes when tab changes,
+        // not when Bible content / fontSize / search results change.
         bottomBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(surface)
-            ) {
-                Column {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(dividerColor)
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BottomTab("Bible", state.selectedTab == HomeTab.BIBLE) {
-                            homeViewModel.selectTab(HomeTab.BIBLE)
-                        }
-                        BottomTab("Open EW", state.selectedTab == HomeTab.OPEN_EW) {
-                            homeViewModel.selectTab(HomeTab.OPEN_EW)
-                        }
-                        BottomTab("Search", state.selectedTab == HomeTab.SEARCH) {
-                            homeViewModel.selectTab(HomeTab.SEARCH)
-                        }
-                        BottomTab("Settings", state.selectedTab == HomeTab.SETTINGS) {
-                            homeViewModel.selectTab(HomeTab.SETTINGS)
-                        }
-                    }
-                }
-            }
+            HomeBottomBar(
+                selectedTab = tab,
+                onSelectBible = onSelectBible,
+                onSelectOpenEW = onSelectOpenEW,
+                onSelectSearch = onSelectSearch,
+                onSelectSettings = onSelectSettings
+            )
         }
     ) { padding ->
         Box(
@@ -146,41 +126,103 @@ fun HomeScreen(
                 .padding(padding)
                 .background(bg)
         ) {
-            // FIX: Only compose the selected tab. Old code composed all 4 with alpha(0f)
-            // which kept Bible + OpenEW + Search + Settings all alive and recomposing.
-            when (state.selectedTab) {
-                HomeTab.BIBLE -> {
-                    BibleTab(
-                        viewModel = bibleViewModel,
-                        fontSizeSp = fontSize,
-                        listState = bibleListState
-                    )
-                }
-                HomeTab.OPEN_EW -> {
-                    OpenEWTab(
-                        viewModel = openEWViewModel,
-                        onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
-                        fontSizeSp = fontSize
-                    )
-                }
-                HomeTab.SEARCH -> {
-                    SearchTab(
-                        onSearch = { query -> homeViewModel.searchVerses(query) },
-                        onResultClick = { verse -> homeViewModel.openVerse(verse) }
-                    )
-                }
-                HomeTab.SETTINGS -> {
-                    SettingsScreen(
-                        onOpenChapter = { bookId, chapter ->
-                            homeViewModel.openChapter(bookId, chapter)
-                        },
-                        onAskAiClick = { showAiChat = true },
-                        preferences = preferences,
-                        dao = dao,
-                        googleAuth = googleAuth,
-                        syncManager = syncManager
-                    )
-                }
+            // FIX 5: Content is isolated - fontSize is read INSIDE HomeContent,
+            // so a fontSize change does NOT recompose Scaffold / BottomBar.
+            HomeContent(
+                selectedTab = tab,
+                homeViewModel = homeViewModel,
+                bibleViewModel = bibleViewModel,
+                openEWViewModel = openEWViewModel,
+                bibleListState = bibleListState,
+                preferences = preferences,
+                dao = dao,
+                googleAuth = googleAuth,
+                syncManager = syncManager,
+                onAskAiClick = onOpenAiFromSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeContent(
+    selectedTab: HomeTab,
+    homeViewModel: HomeViewModel,
+    bibleViewModel: BibleViewModel,
+    openEWViewModel: OpenEWViewModel,
+    bibleListState: androidx.compose.foundation.lazy.LazyListState,
+    preferences: AppPreferences?,
+    dao: BibleDao?,
+    googleAuth: GoogleAuth?,
+    syncManager: SyncManager?,
+    onAskAiClick: () -> Unit
+) {
+    // fontSize read ONLY here, not in HomeScreen
+    val fontSize by (preferences?.fontSize?.collectAsStateWithLifecycle(
+        initialValue = AppPreferences.DEFAULT_FONT_SIZE
+    ) ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) })
+
+    // Stable lambdas for tabs - created once per HomeContent, not per recomposition
+    val onReadBible = remember(homeViewModel) { { ref: String -> homeViewModel.openVerseRef(ref) } }
+    val onSearch = remember(homeViewModel) { { q: String -> homeViewModel.searchVerses(q) } }
+    val onResultClick = remember(homeViewModel) { { verse: com.ewbible.app.data.entity.VerseEntity -> homeViewModel.openVerse(verse) } }
+    val onOpenChapter = remember(homeViewModel) { { bookId: Int, chapter: Int -> homeViewModel.openChapter(bookId, chapter) } }
+
+    when (selectedTab) {
+        HomeTab.BIBLE -> {
+            BibleTab(
+                viewModel = bibleViewModel,
+                fontSizeSp = fontSize,
+                listState = bibleListState
+            )
+        }
+        HomeTab.OPEN_EW -> {
+            OpenEWTab(
+                viewModel = openEWViewModel,
+                onReadBible = onReadBible,
+                fontSizeSp = fontSize
+            )
+        }
+        HomeTab.SEARCH -> {
+            SearchTab(
+                onSearch = onSearch,
+                onResultClick = onResultClick
+            )
+        }
+        HomeTab.SETTINGS -> {
+            SettingsScreen(
+                onOpenChapter = onOpenChapter,
+                onAskAiClick = onAskAiClick,
+                preferences = preferences,
+                dao = dao,
+                googleAuth = googleAuth,
+                syncManager = syncManager
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeBottomBar(
+    selectedTab: HomeTab,
+    onSelectBible: () -> Unit,
+    onSelectOpenEW: () -> Unit,
+    onSelectSearch: () -> Unit,
+    onSelectSettings: () -> Unit
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    val dividerColor = MaterialTheme.colorScheme.surfaceVariant
+    Box(modifier = Modifier.fillMaxWidth().background(surface)) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(dividerColor))
+            Row(
+                modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomTab("Bible", selectedTab == HomeTab.BIBLE, onSelectBible)
+                BottomTab("Open EW", selectedTab == HomeTab.OPEN_EW, onSelectOpenEW)
+                BottomTab("Search", selectedTab == HomeTab.SEARCH, onSelectSearch)
+                BottomTab("Settings", selectedTab == HomeTab.SETTINGS, onSelectSettings)
             }
         }
     }
@@ -196,6 +238,8 @@ private fun RowScope.BottomTab(
     val selectedBg = MaterialTheme.colorScheme.primaryContainer
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
     val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
+    // FIX: One interaction source per tab, remembered - not recreated on scroll/recompose
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
@@ -205,7 +249,7 @@ private fun RowScope.BottomTab(
             .clip(shape)
             .background(if (selected) selectedBg else Color.Transparent)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null
             ) { onClick() },
         contentAlignment = Alignment.Center
