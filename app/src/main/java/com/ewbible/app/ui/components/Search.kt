@@ -143,7 +143,7 @@ fun SearchTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // FILTER - FIXED: 2 rows, 3 per row, all visible at once, no scroll, no wrap
+        // FIXED: All pills equal weight 1f, smaller text, tighter padding - nothing cuts
         // Row 1: All | Old Testament | Gospel
         // Row 2: New Testament | Prophecy | Historical
         Column(
@@ -152,12 +152,12 @@ fun SearchTab(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChipBox(
                     filter = SearchFilter.ALL,
                     selected = filter == SearchFilter.ALL,
-                    modifier = Modifier.weight(0.7f),
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -171,7 +171,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.OT,
                     selected = filter == SearchFilter.OT,
-                    modifier = Modifier.weight(1.5f),
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -199,12 +199,12 @@ fun SearchTab(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChipBox(
                     filter = SearchFilter.NT,
                     selected = filter == SearchFilter.NT,
-                    modifier = Modifier.weight(1.5f),
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -232,7 +232,7 @@ fun SearchTab(
                 FilterChipBox(
                     filter = SearchFilter.HISTORICAL,
                     selected = filter == SearchFilter.HISTORICAL,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(1f),
                     surface = surface,
                     surfaceVariant = surfaceVariant,
                     primaryContainer = primaryContainer,
@@ -299,13 +299,15 @@ private fun FilterChipBox(
             .background(if (selected) primaryContainer else surface)
             .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
             .clickable { onClick() }
-            .padding(vertical = 9.dp, horizontal = 8.dp),
+            // FIX: was 9.dp vertical / 8.dp horizontal - too much padding, squeezed text
+            .padding(vertical = 8.dp, horizontal = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             filter.label,
             textAlign = TextAlign.Center,
-            fontSize = 13.sp,
+            // FIX: was 13.sp - "Historical" + "Old Testament" cut on narrow phones
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = if (selected) onPrimaryContainer else onSurfaceVariant,
             maxLines = 1,
