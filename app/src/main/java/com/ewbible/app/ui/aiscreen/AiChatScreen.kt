@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -105,7 +105,6 @@ private val Purple = Color(0xFF9C27B0)
 private val Translations = listOf("NKJV", "KJV", "NIV", "ESV", "CSB")
 private const val READ_MORE_LIMIT = 1200
 
-// 3-STATE LOGO
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -179,14 +178,12 @@ fun AiChatScreen(
 
     LaunchedEffect(totalItems) {
         if (totalItems == 0) return@LaunchedEffect
-
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
         val isNearBottom = total == 0 ||
                 (total - 1 - lastVisible) <= 2 ||
                 lastVisible == -1
-
         if (totalItems <= 1) {
             listState.scrollToItem(totalItems - 1)
         } else if (isNearBottom) {
@@ -194,15 +191,11 @@ fun AiChatScreen(
         }
     }
 
-    // 3-STATE: Thinking takes priority over Streaming
     val logoState = when {
         state.isLoading -> AiLogoState.THINKING
         state.streamingText.isNotBlank() -> AiLogoState.STREAMING
         else -> AiLogoState.IDLE
     }
-
-    val recentTitle = state.messages.firstOrNull { it.isUser }?.text?.take(60)
-        ?: if (effectiveRef.isNotBlank()) effectiveRef else "New chat"
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -226,42 +219,18 @@ fun AiChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                         modifier = Modifier.padding(start = 2.dp)
                     ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color.Black,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.ArrowBack, "Back", tint = Color.Black, modifier = Modifier.size(22.dp))
                         }
-
+                        // FIXED: Forced new chat - actually clears
                         IconButton(
-                            onClick = {
-                                viewModel.startNewChat(ref = effectiveRef)
-                            },
+                            onClick = { viewModel.startNewChatForced(ref = effectiveRef) },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "New chat",
-                                tint = Color.Black,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Icon(Icons.Filled.Add, "New chat", tint = Color.Black, modifier = Modifier.size(22.dp))
                         }
-
-                        IconButton(
-                            onClick = { showRecent = true },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = "Recent chats",
-                                tint = Color.Black,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        IconButton(onClick = { showRecent = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.History, "Recent chats", tint = Color.Black, modifier = Modifier.size(22.dp))
                         }
                     }
                 },
@@ -286,25 +255,17 @@ fun AiChatScreen(
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
             LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LightGray),
+                modifier = Modifier.fillMaxWidth().background(LightGray),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items(Translations) { translationName ->
                     val isSelected = translationName == selectedTranslation
-
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            if (!isSelected) {
-                                viewModel.setScreenContext(
-                                    effectiveRef,
-                                    translationName
-                                )
-                            }
+                            if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName)
                         },
                         label = {
                             Text(
@@ -312,20 +273,12 @@ fun AiChatScreen(
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                fontWeight = if (isSelected) {
-                                    FontWeight.Bold
-                                } else {
-                                    FontWeight.SemiBold
-                                }
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = if (isSelected) Gold else White,
-                            labelColor = if (isSelected) {
-                                Color.Black
-                            } else {
-                                Color.DarkGray
-                            },
+                            labelColor = if (isSelected) Color.Black else Color.DarkGray,
                             selectedContainerColor = Gold,
                             selectedLabelColor = Color.Black
                         ),
@@ -335,109 +288,52 @@ fun AiChatScreen(
             }
 
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(state.messages) { message ->
                     val isExpanded = expanded[message.id] == true
-                    val isLong = !message.isUser &&
-                            message.text.length > READ_MORE_LIMIT
-
+                    val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
                     val displayText = if (isLong && !isExpanded) {
                         message.text.take(READ_MORE_LIMIT) + "…"
                     } else {
                         message.text
                     }
-
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (message.isUser) {
-                            Alignment.End
-                        } else {
-                            Alignment.Start
-                        }
+                        horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
                     ) {
                         Box(
                             modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = if (message.isUser) {
-                                Alignment.CenterEnd
-                            } else {
-                                Alignment.CenterStart
-                            }
+                            contentAlignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
                         ) {
                             Card(
                                 shape = if (message.isUser) {
-                                    RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = 16.dp,
-                                        bottomEnd = 4.dp
-                                    )
+                                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
                                 } else {
-                                    RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = 4.dp,
-                                        bottomEnd = 16.dp
-                                    )
+                                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
                                 },
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (message.isUser) {
-                                        Gold
-                                    } else {
-                                        White
-                                    }
-                                ),
-                                elevation = CardDefaults.cardElevation(
-                                    defaultElevation = 1.dp
-                                ),
-                                modifier = Modifier
-                                    .widthIn(max = 300.dp)
-                                    .padding(horizontal = 4.dp)
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            copyText(message.text)
-                                        }
-                                    )
+                                colors = CardDefaults.cardColors(containerColor = if (message.isUser) Gold else White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
+                                    .combinedClickable(onClick = {}, onLongClick = { copyText(message.text) })
                             ) {
                                 Column {
                                     Text(
-                                        text = remember(displayText) {
-                                            markdownToAnnotatedString(displayText)
-                                        },
-                                        modifier = Modifier.padding(
-                                            horizontal = 12.dp,
-                                            vertical = 10.dp
-                                        ),
-                                        color = if (message.isUser) {
-                                            Color.Black
-                                        } else {
-                                            Color.DarkGray
-                                        },
+                                        text = remember(displayText) { markdownToAnnotatedString(displayText) },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        color = if (message.isUser) Color.Black else Color.DarkGray,
                                         lineHeight = 22.sp
                                     )
-
                                     if (isLong) {
                                         TextButton(
-                                            onClick = {
-                                                expanded[message.id] = !isExpanded
-                                            },
-                                            modifier = Modifier.padding(
-                                                start = 4.dp,
-                                                bottom = 2.dp
-                                            )
+                                            onClick = { expanded[message.id] = !isExpanded },
+                                            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
                                         ) {
                                             Text(
-                                                text = if (isExpanded) {
-                                                    "Show less"
-                                                } else {
-                                                    "Read more"
-                                                },
+                                                text = if (isExpanded) "Show less" else "Read more",
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.Black
                                             )
@@ -446,32 +342,13 @@ fun AiChatScreen(
                                 }
                             }
                         }
-
                         if (!message.isUser) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    start = 8.dp,
-                                    top = 2.dp
-                                ),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = { copyText(message.text) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = "Copy",
-                                        tint = Color.Gray,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                            Row(modifier = Modifier.padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { copyText(message.text) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Filled.ContentCopy, "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
                                 }
-
                                 if (message.provider.isNotBlank()) {
-                                    Text(
-                                        text = message.provider,
-                                        color = Color.Gray
-                                    )
+                                    Text(text = message.provider, color = Color.Gray)
                                 }
                             }
                         }
@@ -480,35 +357,16 @@ fun AiChatScreen(
 
                 if (state.streamingText.isNotBlank()) {
                     item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             Card(
-                                shape = RoundedCornerShape(
-                                    topStart = 16.dp,
-                                    topEnd = 16.dp,
-                                    bottomStart = 4.dp,
-                                    bottomEnd = 16.dp
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = White
-                                ),
-                                elevation = CardDefaults.cardElevation(
-                                    defaultElevation = 1.dp
-                                ),
-                                modifier = Modifier
-                                    .widthIn(max = 300.dp)
-                                    .padding(horizontal = 4.dp)
+                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
+                                colors = CardDefaults.cardColors(containerColor = White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
                             ) {
                                 Text(
-                                    text = remember(state.streamingText) {
-                                        markdownToAnnotatedString(state.streamingText)
-                                    },
-                                    modifier = Modifier.padding(
-                                        horizontal = 12.dp,
-                                        vertical = 10.dp
-                                    ),
+                                    text = remember(state.streamingText) { markdownToAnnotatedString(state.streamingText) },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     color = Color.DarkGray,
                                     lineHeight = 22.sp
                                 )
@@ -519,76 +377,38 @@ fun AiChatScreen(
             }
 
             if (selectedImageUri != null) {
-                Box(
-                    modifier = Modifier.padding(
-                        start = 12.dp,
-                        bottom = 4.dp
-                    )
-                ) {
-                    val bitmap = remember(selectedImageUri) {
-                        selectedImageUri?.let { uriToBitmap(it) }
-                    }
-
+                Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
+                    val bitmap = remember(selectedImageUri) { selectedImageUri?.let { uriToBitmap(it) } }
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = "Selected image",
-                            modifier = Modifier
-                                .size(80.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                            modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
-
                     IconButton(
                         onClick = { selectedImageUri = null },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(24.dp)
-                            .background(Color.Black, CircleShape)
+                        modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(Color.Black, CircleShape)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Remove image",
-                            tint = White,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Icon(Icons.Filled.Close, "Remove image", tint = White, modifier = Modifier.size(14.dp))
                     }
                 }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LightGray)
-                    .navigationBarsPadding()
+                modifier = Modifier.fillMaxWidth().background(LightGray).navigationBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = { imagePicker.launch("image/*") },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AttachFile,
-                        contentDescription = "Attach image",
-                        tint = Color.DarkGray
-                    )
+                IconButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.AttachFile, "Attach image", tint = Color.DarkGray)
                 }
-
                 TextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = {
-                        Text(
-                            text = "Type a message...",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester),
+                    placeholder = { Text(text = "Type a message...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = White,
                         unfocusedContainerColor = White,
@@ -601,113 +421,106 @@ fun AiChatScreen(
                     shape = RoundedCornerShape(24.dp),
                     enabled = !state.isLoading
                 )
-
                 IconButton(
                     onClick = {
                         val question = input.trim()
                         val hasImage = selectedImageUri != null
-
                         if (question.isNotBlank() || hasImage) {
                             viewModel.send(
                                 question = question,
                                 ref = state.currentBibleRef,
-                                image = selectedImageUri?.let {
-                                    uriToBitmap(it)
-                                },
+                                image = selectedImageUri?.let { uriToBitmap(it) },
                                 translation = state.currentTranslation,
                                 model = state.selectedModel
                             )
-
                             input = ""
                             selectedImageUri = null
                             keyboardController?.hide()
                         }
                     },
                     modifier = Modifier.size(40.dp),
-                    enabled = (input.isNotBlank() || selectedImageUri != null) &&
-                            !state.isLoading
+                    enabled = (input.isNotBlank() || selectedImageUri != null) && !state.isLoading
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if ((input.isNotBlank() || selectedImageUri != null) &&
-                            !state.isLoading
-                        ) {
-                            Gold
-                        } else {
-                            Color.Gray
-                        }
+                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
                     )
                 }
             }
         }
     }
 
+    // REAL RECENT CHATS
     if (showRecent) {
         ModalBottomSheet(
             onDismissRequest = { showRecent = false },
             sheetState = recentSheetState,
             containerColor = White
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "Recent chats",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Black
-                )
-                Spacer(modifier = Modifier.size(12.dp))
-
-                if (state.messages.isEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "No recent chats yet.",
-                        fontSize = 14.sp,
-                        color = Color.Gray
+                        text = "Recent chats",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Black,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(onClick = {
+                        viewModel.startNewChatForced(ref = effectiveRef)
+                        showRecent = false
+                    }) {
+                        Text("+ New chat", fontWeight = FontWeight.Bold, color = Color.Black)
+                    }
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+
+                if (state.chats.isEmpty()) {
+                    Text(text = "No recent chats yet.", fontSize = 14.sp, color = Color.Gray)
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LightGray)
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = recentTitle,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.Black,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${state.messages.size} messages",
-                                fontSize = 12.sp,
-                                color = Color.Gray
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.startNewChat(ref = effectiveRef)
-                                showRecent = false
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Chat deleted")
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        items(state.chats, key = { it.id }) { chat ->
+                            val isCurrent = chat.id == state.currentChatId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isCurrent) Color(0xFFFFF3CD) else LightGray)
+                                    .clickable {
+                                        viewModel.openChat(chat.id)
+                                        showRecent = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = chat.title.ifBlank { "New Chat" },
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (chat.ref.isNotBlank()) {
+                                        Text(text = chat.ref, fontSize = 12.sp, color = Color.Gray, maxLines = 1)
+                                    }
+                                    if (isCurrent) {
+                                        Text(text = "Current", fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold)
+                                    }
                                 }
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "Delete chat",
-                                tint = Red,
-                                modifier = Modifier.size(20.dp)
-                            )
+                                IconButton(
+                                    onClick = { viewModel.deleteChat(chat.id) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Filled.Delete, "Delete chat", tint = Red, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Spacer(modifier = Modifier.size(8.dp))
                         }
                     }
                 }
@@ -719,10 +532,7 @@ fun AiChatScreen(
 
 @Composable
 private fun TriangleDots() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
         Spacer(modifier = Modifier.size(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -734,15 +544,10 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
-    // IDLE: dim, no glow, no animation
     if (state == AiLogoState.IDLE) {
-        Box(modifier = Modifier.alpha(0.55f)) {
-            TriangleDots()
-        }
+        Box(modifier = Modifier.alpha(0.55f)) { TriangleDots() }
         return
     }
-
-    // THINKING: fast + strong | STREAMING: slow + soft
     val isThinking = state == AiLogoState.THINKING
     val duration = if (isThinking) 180 else 550
     val blurAmount = if (isThinking) 8.dp else 4.dp
@@ -752,86 +557,51 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     val pulse by infinite.animateFloat(
         initialValue = 0.7f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(duration, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = infiniteRepeatable(animation = tween(duration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "pulse"
     )
     val scale by infinite.animateFloat(
         initialValue = 1f,
         targetValue = maxScale,
-        animationSpec = infiniteRepeatable(
-            animation = tween(duration, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = infiniteRepeatable(animation = tween(duration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "scale"
     )
 
     Box(contentAlignment = Alignment.Center) {
-        // Glow layer
-        Box(
-            modifier = Modifier
-                .graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }
-                .blur(blurAmount)
-        ) {
+        Box(modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }.blur(blurAmount)) {
             TriangleDots()
         }
-        // Core dots
-        Box(
-            modifier = Modifier.graphicsLayer {
-                scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f)
-            }
-        ) {
+        Box(modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }) {
             TriangleDots()
         }
     }
 }
 
-/** Renders common Markdown emphasis so model output such as **bold** isn't shown with asterisks. */
 private fun markdownToAnnotatedString(markdown: String): AnnotatedString =
     buildAnnotatedString {
         var position = 0
-
         while (position < markdown.length) {
             val candidates = listOf("**", "__", "*", "_")
                 .mapNotNull { marker ->
-                    markdown.indexOf(marker, position)
-                        .takeIf { it >= 0 }
-                        ?.let { it to marker }
+                    markdown.indexOf(marker, position).takeIf { it >= 0 }?.let { it to marker }
                 }
-
             val (start, marker) = candidates.minWithOrNull(
-                compareBy<Pair<Int, String>> { it.first }
-                    .thenByDescending { it.second.length }
+                compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length }
             ) ?: run {
                 append(markdown.substring(position))
                 break
             }
-
             append(markdown.substring(position, start))
-
-            val end = markdown.indexOf(
-                marker,
-                start + marker.length
-            )
-
+            val end = markdown.indexOf(marker, start + marker.length)
             if (end < 0 || end == start + marker.length) {
                 append(marker)
                 position = start + marker.length
                 continue
             }
-
-            val style = if (marker.length == 2) {
-                SpanStyle(fontWeight = FontWeight.Bold)
-            } else {
-                SpanStyle(fontWeight = FontWeight.Medium)
-            }
-
+            val style = if (marker.length == 2) SpanStyle(fontWeight = FontWeight.Bold) else SpanStyle(fontWeight = FontWeight.Medium)
             pushStyle(style)
             append(markdown.substring(start + marker.length, end))
             pop()
-
             position = end + marker.length
         }
     }
