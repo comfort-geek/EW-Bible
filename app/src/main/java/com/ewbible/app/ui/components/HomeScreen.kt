@@ -25,13 +25,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.ewbible.app.bible.BibleTab
 import com.ewbible.app.bible.BibleViewModel
 import com.ewbible.app.data.auth.GoogleAuth
@@ -60,8 +58,6 @@ fun HomeScreen(
 ) {
     val state by homeViewModel.state.collectAsState()
     var showAiChat by remember { mutableStateOf(false) }
-
-    val tabsReady = remember { true }
 
     // PRELOAD: Bible list state created ONCE here, survives tab switches
     val bibleListState = rememberLazyListState()
@@ -150,48 +146,30 @@ fun HomeScreen(
                 .padding(padding)
                 .background(bg)
         ) {
-            if (tabsReady) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
-                        .zIndex(if (state.selectedTab == HomeTab.BIBLE) 1f else 0f)
-                ) {
+            // FIX: Only compose the selected tab. Old code composed all 4 with alpha(0f)
+            // which kept Bible + OpenEW + Search + Settings all alive and recomposing.
+            when (state.selectedTab) {
+                HomeTab.BIBLE -> {
                     BibleTab(
                         viewModel = bibleViewModel,
                         fontSizeSp = fontSize,
                         listState = bibleListState
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (state.selectedTab == HomeTab.OPEN_EW) 1f else 0f)
-                        .zIndex(if (state.selectedTab == HomeTab.OPEN_EW) 1f else 0f)
-                ) {
+                HomeTab.OPEN_EW -> {
                     OpenEWTab(
                         viewModel = openEWViewModel,
                         onReadBible = { ref -> homeViewModel.openVerseRef(ref) },
                         fontSizeSp = fontSize
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (state.selectedTab == HomeTab.SEARCH) 1f else 0f)
-                        .zIndex(if (state.selectedTab == HomeTab.SEARCH) 1f else 0f)
-                ) {
+                HomeTab.SEARCH -> {
                     SearchTab(
                         onSearch = { query -> homeViewModel.searchVerses(query) },
                         onResultClick = { verse -> homeViewModel.openVerse(verse) }
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (state.selectedTab == HomeTab.SETTINGS) 1f else 0f)
-                        .zIndex(if (state.selectedTab == HomeTab.SETTINGS) 1f else 0f)
-                ) {
+                HomeTab.SETTINGS -> {
                     SettingsScreen(
                         onOpenChapter = { bookId, chapter ->
                             homeViewModel.openChapter(bookId, chapter)
