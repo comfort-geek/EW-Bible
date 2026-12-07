@@ -73,6 +73,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -103,6 +104,9 @@ private val Purple = Color(0xFF9C27B0)
 
 private val Translations = listOf("NKJV", "KJV", "NIV", "ESV", "CSB")
 private const val READ_MORE_LIMIT = 1200
+
+// 3-STATE LOGO
+private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -190,7 +194,12 @@ fun AiChatScreen(
         }
     }
 
-    val isAiActive = state.isLoading || state.streamingText.isNotBlank()
+    // 3-STATE: Thinking takes priority over Streaming
+    val logoState = when {
+        state.isLoading -> AiLogoState.THINKING
+        state.streamingText.isNotBlank() -> AiLogoState.STREAMING
+        else -> AiLogoState.IDLE
+    }
 
     val recentTitle = state.messages.firstOrNull { it.isUser }?.text?.take(60)
         ?: if (effectiveRef.isNotBlank()) effectiveRef else "New chat"
@@ -257,9 +266,8 @@ fun AiChatScreen(
                     }
                 },
                 actions = {
-                    // TRIANGLE LOGO - far right only
                     Box(modifier = Modifier.padding(end = 12.dp)) {
-                        AiChatTriangleLogo(isActive = isAiActive)
+                        AiChatTriangleLogo(state = logoState)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -410,7 +418,8 @@ fun AiChatScreen(
                                             Color.Black
                                         } else {
                                             Color.DarkGray
-                                        }
+                                        },
+                                        lineHeight = 22.sp
                                     )
 
                                     if (isLong) {
@@ -500,7 +509,8 @@ fun AiChatScreen(
                                         horizontal = 12.dp,
                                         vertical = 10.dp
                                     ),
-                                    color = Color.DarkGray
+                                    color = Color.DarkGray,
+                                    lineHeight = 22.sp
                                 )
                             }
                         }
@@ -708,88 +718,72 @@ fun AiChatScreen(
 }
 
 @Composable
-private fun AiChatTriangleLogo(isActive: Boolean) {
-    if (!isActive) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Green)
-            )
+private fun TriangleDots() {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
+        Spacer(modifier = Modifier.size(2.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Red))
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Purple))
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.size(2.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Red)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Purple)
-                )
-            }
+@Composable
+private fun AiChatTriangleLogo(state: AiLogoState) {
+    // IDLE: dim, no glow, no animation
+    if (state == AiLogoState.IDLE) {
+        Box(modifier = Modifier.alpha(0.55f)) {
+            TriangleDots()
         }
         return
     }
+
+    // THINKING: fast + strong | STREAMING: slow + soft
+    val isThinking = state == AiLogoState.THINKING
+    val duration = if (isThinking) 180 else 550
+    val blurAmount = if (isThinking) 8.dp else 4.dp
+    val maxScale = if (isThinking) 1.18f else 1.08f
 
     val infinite = rememberInfiniteTransition(label = "logoGlow")
     val pulse by infinite.animateFloat(
         initialValue = 0.7f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(280, easing = FastOutSlowInEasing),
+            animation = tween(duration, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
     val scale by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = 1.12f,
+        targetValue = maxScale,
         animationSpec = infiniteRepeatable(
-            animation = tween(280, easing = FastOutSlowInEasing),
+            animation = tween(duration, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "scale"
     )
 
     Box(contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        // Glow layer
+        Box(
             modifier = Modifier
                 .graphicsLayer { scaleX = scale; scaleY = scale; alpha = pulse }
-                .blur(4.dp)
+                .blur(blurAmount)
         ) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
-            Spacer(modifier = Modifier.size(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Red))
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Purple))
-            }
+            TriangleDots()
         }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }
-        ) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Green))
-            Spacer(modifier = Modifier.size(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Red))
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Purple))
+        // Core dots
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f)
             }
+        ) {
+            TriangleDots()
         }
     }
 }
