@@ -75,6 +75,23 @@ class ChatViewModel(
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
 
+    // SYNCED WITH WORKER v20 - label -> exact Worker model ID
+    // Worker has 7 models, no ernie, no gemini-3.8-flash
+    private var modelIdByLabel: Map<String, String> = emptyMap()
+
+    // FIX: AiRepository may return "groq/openai/gpt-oss-120b" or "openai/gpt-oss-120b"
+    // Worker wants bare model ID + separate provider
+    private fun normalizeModelId(id: String): String {
+        val t = id.trim()
+        return when {
+            t.startsWith("gemini/", ignoreCase = true) -> t.substring(7)
+            t.startsWith("groq/", ignoreCase = true) -> t.substring(5)
+            // "openrouter/nvidia/..." -> "nvidia/...", but keep "openrouter/free" as-is
+            t.startsWith("openrouter/", ignoreCase = true) && t.lowercase() != "openrouter/free" && t.count { it == '/' } > 1 -> t.substring(11)
+            else -> t
+        }
+    }
+
     init {
         viewModelScope.launch {
             loadChats()
@@ -157,8 +174,21 @@ class ChatViewModel(
             runCatching { aiRepository.refreshModels(context) }
             val real = aiRepository.availableModels
             if (real.isNotEmpty()) {
-                val labels = listOf("Auto") + real.map { prettyLabel(it) }
-                _state.update { it.copy(availableModels = labels) }
+                val labels = mutableListOf<String>()
+                val map = mutableMapOf<String, String>()
+                for (id in real) {
+                    var label = prettyLabel(id)
+                    var unique = label
+                    var n = 2
+                    while (unique in map) {
+                        unique = "$label ($n)"
+                        n++
+                    }
+                    labels.add(unique)
+                    map[unique] = normalizeModelId(id)
+                }
+                modelIdByLabel = map
+                _state.update { it.copy(availableModels = listOf("Auto") + labels) }
                 val current = _state.value.selectedModel
                 if (current != "Auto" && current !in labels) {
                     _state.update { it.copy(selectedModel = "Auto") }
@@ -168,15 +198,23 @@ class ChatViewModel(
         }
     }
 
+    // SYNCED: Worker v20 - 7 exact models, each gets a unique label
     private fun prettyLabel(id: String): String {
         val lower = id.lowercase()
         return when {
-            "groq" in lower -> "Groq"
-            "gemini" in lower -> "Gemini"
-            "openrouter" in lower -> "OpenRouter"
+            "gemini-4-hydrogen" in lower -> "Gemini 4 Hydrogen"
+            "gemini-3.5-flash-lite" in lower -> "Gemini 3.5 Flash Lite"
+            "gpt-oss-120b" in lower -> "GPT OSS 120B (Groq)"
+            "qwen3.8-27b" in lower || "qwen/qwen3.8" in lower -> "Qwen 3.8 27B (Groq)"
+            "gpt-oss-20b" in lower -> "GPT OSS 20B (Groq)"
+            "nemotron-3-ultra" in lower -> "Nemotron 3 Ultra (OpenRouter)"
+            lower == "openrouter/free" || lower.endsWith("openrouter/free") -> "OpenRouter Free"
             "claude" in lower -> "Claude"
             "gpt" in lower || "openai" in lower -> "GPT"
             "llama" in lower -> "Llama"
+            "groq" in lower -> "Groq"
+            "gemini" in lower -> "Gemini"
+            "openrouter" in lower -> "OpenRouter"
             else -> id
         }
     }
@@ -190,12 +228,41 @@ class ChatViewModel(
         aiRepository.setSelectedModel(workerId)
     }
 
-    private fun toWorkerModel(label: String): String = when (label.trim().lowercase()) {
-        "auto", "" -> ""
-        "groq" -> "groq"
-        "gemini" -> "gemini"
-        "openrouter", "open-router" -> "openrouter"
-        else -> label.trim().lowercase()
+    // SYNCED: Label -> exact Worker v20 model ID. Never returns just "groq"/"gemini"/"openrouter"
+    private fun toWorkerModel(label: String): String {
+        val clean = label.trim()
+        if (clean.equals("auto", ignoreCase = true) || clean.isEmpty()) return ""
+        modelIdByLabel[clean]?.let { return normalizeModelId(it) }
+        return when (clean.lowercase()) {
+            "gemini 4 hydrogen" -> "gemini-4-hydrogen"
+            "gemini 3.5 flash lite" -> "gemini-3.5-flash-lite"
+            "gpt oss 120b (groq)" -> "openai/gpt-oss-120b"
+            "qwen 3.8 27b (groq)" -> "qwen/qwen3.8-27b"
+            "gpt oss 20b (groq)" -> "openai/gpt-oss-20b"
+            "nemotron 3 ultra (openrouter)" -> "nvidia/nemotron-3-ultra-550b-a55b:free"
+            "openrouter free" -> "openrouter/free"
+            // Old generic labels - map to live defaults, NOT dead ernie / 3.8-flash
+            "groq" -> "openai/gpt-oss-120b"
+            "gemini" -> "gemini-4-hydrogen"
+            "openrouter" -> "nvidia/nemotron-3-ultra-550b-a55b:free"
+            else -> normalizeModelId(clean.lowercase())
+        }
+    }
+
+    // SYNCED: Worker needs provider + model together, like Python tests
+    private fun providerForModel(workerModel: String): String {
+        val lower = normalizeModelId(workerModel).lowercase()
+        val raw = workerModel.lowercase()
+        return when {
+            workerModel.isBlank() -> ""
+            raw.startsWith("groq/") -> "groq"
+            raw.startsWith("openrouter/") -> "openrouter"
+            raw.startsWith("gemini/") -> "gemini"
+            lower.startsWith("gemini") -> "gemini"
+            lower.startsWith("openai/") || lower.startsWith("qwen/") -> "groq"
+            lower.startsWith("nvidia/") || lower.startsWith("openrouter/") -> "openrouter"
+            else -> ""
+        }
     }
 
     fun loadChats() {
@@ -272,6 +339,7 @@ class ChatViewModel(
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
         val useModelLabel = model?.takeIf { it.isNotBlank() } ?: _state.value.selectedModel.ifBlank { "Auto" }
         val workerModel = toWorkerModel(useModelLabel)
+        val workerProvider = providerForModel(workerModel)
         bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
         _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation, selectedModel = useModelLabel) }
         viewModelScope.launch {
@@ -293,7 +361,7 @@ class ChatViewModel(
             val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation, wantsSources) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel).collect { chunk ->
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel, provider = workerProvider).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
                         val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
@@ -386,8 +454,6 @@ class ChatViewModel(
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            // 9000 -> 10000, enough for almost every full chapter, not too much
-            // This is INPUT context, NOT limited by max_tokens (which is output only)
             val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
