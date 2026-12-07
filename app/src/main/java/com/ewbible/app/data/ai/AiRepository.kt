@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.ewbible.app.data.entity.MessageEntity
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +43,23 @@ class AiRepository {
         setRequestProperty("User-Agent", USER_AGENT)
         setRequestProperty("Accept", "application/json, */*")
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+    }
+
+    // GOOGLE LINKED: Every search linked to Google account
+    // Only uid + name, NO email - matches GoogleAuth.kt rule
+    // If signed out, returns null -> Worker falls back to anonymous
+    private fun googleUserJson(): JSONObject? {
+        return try {
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            val uid = user.uid.ifBlank { return null }
+            val name = user.displayName?.trim() ?: ""
+            JSONObject()
+                .put("uid", uid)
+                .put("name", name)
+            // NOTE: Deliberately NO email, NO photoUrl
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // v16: Load real models from Worker GET /models
@@ -133,6 +151,9 @@ class AiRepository {
                 .put("appId", PROXY_VALUE)
                 .put("message", message)
                 .put("history", historyJson)
+            // GOOGLE LINKED: Send Google user with EVERY search
+            // Worker uses it for personalisation + per-user cache
+            googleUserJson()?.let { body.put("user", it) }
             // v16: Only send model if user actually picked one.
             // Empty = Auto, Worker uses priority. Never force "Gemini".
             val useModel = model.ifBlank { selectedModel }.trim()
