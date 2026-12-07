@@ -108,6 +108,23 @@ private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
+// SYNCED: Friendly name for provider/model shown under AI messages
+private fun prettyProviderName(provider: String): String {
+    val lower = provider.lowercase()
+    return when {
+        "hydrogen" in lower -> "Gemini 4 Hydrogen"
+        "flash-lite" in lower -> "Gemini 3.5 Flash Lite"
+        "120b" in lower -> "GPT OSS 120B"
+        "qwen" in lower -> "Qwen 3.8"
+        "20b" in lower -> "GPT OSS 20B"
+        "nemotron" in lower -> "Nemotron 3 Ultra"
+        "openrouter" in lower -> "OpenRouter"
+        "gemini" in lower -> "Gemini"
+        "groq" in lower -> "Groq"
+        else -> provider
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AiChatScreen(
@@ -175,6 +192,11 @@ fun AiChatScreen(
         }
     }
 
+    // SYNCED: Load real models from Worker /models - otherwise picker stays ["Auto"]
+    LaunchedEffect(Unit) {
+        viewModel.refreshModels(context)
+    }
+
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
     LaunchedEffect(totalItems) {
@@ -204,7 +226,6 @@ fun AiChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    // CHANGED: Logo now sits right after "Bible Assistant", not far right.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -241,7 +262,6 @@ fun AiChatScreen(
                         }
                     }
                 },
-                // CHANGED: No more actions{} — logo moved into title, so far-right is empty.
                 actions = {},
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LightGray,
@@ -258,6 +278,40 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
+            // SYNCED: MODEL PICKER - Worker v20, 7 models + Auto
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().background(LightGray),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(state.availableModels) { modelLabel ->
+                    val isSelected = modelLabel == state.selectedModel
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            if (!isSelected) viewModel.setSelectedModel(modelLabel)
+                        },
+                        label = {
+                            Text(
+                                text = modelLabel,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = if (isSelected) Gold else White,
+                            labelColor = if (isSelected) Color.Black else Color.DarkGray,
+                            selectedContainerColor = Gold,
+                            selectedLabelColor = Color.Black
+                        ),
+                        border = null
+                    )
+                }
+            }
+
             LazyRow(
                 modifier = Modifier.fillMaxWidth().background(LightGray),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -352,7 +406,11 @@ fun AiChatScreen(
                                     Icon(Icons.Filled.ContentCopy, "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
                                 }
                                 if (message.provider.isNotBlank()) {
-                                    Text(text = message.provider, color = Color.Gray)
+                                    Text(
+                                        text = prettyProviderName(message.provider),
+                                        color = Color.Gray,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }
@@ -547,8 +605,6 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
-    // CHANGED: Now rotates clockwise in ALL states.
-    // IDLE = slow spin (6s per turn), THINKING = fast (1.2s), STREAMING = medium (2s)
     val rotationDuration = when (state) {
         AiLogoState.THINKING -> 1200
         AiLogoState.STREAMING -> 2000
@@ -558,7 +614,7 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     val infinite = rememberInfiniteTransition(label = "logoRotate")
     val rotation by infinite.animateFloat(
         initialValue = 0f,
-        targetValue = 360f, // 0 -> 360 = clockwise
+        targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(rotationDuration, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
@@ -567,7 +623,6 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     )
 
     if (state == AiLogoState.IDLE) {
-        // IDLE: just slow clockwise rotation, dimmed
         Box(
             modifier = Modifier
                 .graphicsLayer { rotationZ = rotation }
@@ -576,7 +631,6 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
         return
     }
 
-    // THINKING / STREAMING: rotation + pulse + blur glow
     val isThinking = state == AiLogoState.THINKING
     val pulseDuration = if (isThinking) 180 else 550
     val blurAmount = if (isThinking) 8.dp else 4.dp
