@@ -58,16 +58,13 @@ fun HomeScreen(
     syncManager: SyncManager? = null,
     modifier: Modifier = Modifier
 ) {
-    // ONLY selectedTab + currentRef are read here.
-    // Bible scrolling / search / fontSize must NOT recompose Scaffold + BottomBar.
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val selectedTab = homeState.selectedTab
-    val currentRef = homeState.currentRef // HomeState.currentRef = "$currentBook $currentChapter"
+    val currentRef = homeState.currentRef
 
     var showAiChat by remember { mutableStateOf(false) }
     val bibleListState = rememberLazyListState()
 
-    // Stable callbacks - created once, not new lambdas every recomposition
     val onSelectBible = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.BIBLE) } }
     val onSelectOpenEW = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.OPEN_EW) } }
     val onSelectSearch = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SEARCH) } }
@@ -139,18 +136,17 @@ private fun HomeContent(
     syncManager: SyncManager?,
     onAskAiClick: () -> Unit
 ) {
-    // fontSize read ONLY here, not in HomeScreen
     val fontSize by (preferences?.fontSize?.collectAsStateWithLifecycle(
         initialValue = AppPreferences.DEFAULT_FONT_SIZE
     ) ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) })
 
-    // Correct types from YOUR HomeViewModel:
-    // searchVerses: suspend (String) -> List<BibleEntity>
-    // openVerse: (BibleEntity) -> Unit
-    // openVerseRef: (String) -> Unit
-    // openChapter: (Int, Int) -> Unit
     val onReadBible = remember(homeViewModel) { { ref: String -> homeViewModel.openVerseRef(ref) } }
-    val onSearch = remember(homeViewModel) { { q: String -> homeViewModel.searchVerses(q) } }
+
+    // FIXED: explicitly typed as suspend, so it can call searchVerses()
+    val onSearch: suspend (String) -> List<BibleEntity> = remember(homeViewModel) {
+        { q: String -> homeViewModel.searchVerses(q) }
+    }
+
     val onResultClick = remember(homeViewModel) { { verse: BibleEntity -> homeViewModel.openVerse(verse) } }
     val onOpenChapter = remember(homeViewModel) { { bookId: Int, chapter: Int -> homeViewModel.openChapter(bookId, chapter) } }
 
