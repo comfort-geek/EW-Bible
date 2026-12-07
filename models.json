@@ -20,5 +20,5 @@
     "openrouter": "baidu/ernie-5.5-flash-preview:free"
   },
   "priority": ["groq", "gemini", "openrouter"],
-  "version": 16
+  "version": 17
 }
