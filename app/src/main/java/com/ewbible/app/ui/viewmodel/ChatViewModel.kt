@@ -31,7 +31,6 @@ private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
 
 // FREE FORMAT - AI decides how to explain, not a locked template
-// Only 2 soft rules: full answer + readable + bold
 private const val FORMAT_RULE = """
 Be natural, not a template. Do NOT always use the same structure, same headings, or same order.
 Choose the best way to explain THIS question. Vary your style. Sometimes tell a story, sometimes go verse-by-verse, sometimes just answer straight.
@@ -370,14 +369,25 @@ class ChatViewModel(
             else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
         }
 
+        // FIX 1: ONE passage only. Question wins. Never send both.
+        // If user asks John 3:16 while on Romans 8, send ONLY John 3:16.
+        // If user asks "explain this" with no ref, send ONLY screen passage.
+        val singleRef = when {
+            !questionRef.isNullOrBlank() -> questionRef.trim()
+            screenRef.isNotBlank() -> screenRef.trim()
+            else -> ""
+        }
+        if (singleRef.isBlank()) return "$FORMAT_RULE\n\n$sourcesRule\n\n$quoteInstruction"
+
         return runCatching {
             val sb = StringBuilder()
             sb.append("User selected translation: $trans\n")
             sb.append("$FORMAT_RULE\n\n")
             sb.append("$sourcesRule\n\n")
             sb.append("$quoteInstruction\n\n")
-            if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
-            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            sb.append("VERSE REFERENCE RULE - STRICT: When you refer to any verse, ALWAYS write FULL book name + chapter + verse, e.g. Romans 8:1. NEVER write (v. 1), v. 1, verse 1 alone. NEVER abbreviate - Romans, not Rom.\n\n")
+            val b = runCatching { buildOnePassage(singleRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault("")
+            if (b.isNotBlank()) sb.append(b).append("\n\n")
             sb.toString().trim()
         }.getOrDefault("$FORMAT_RULE\n\n$sourcesRule")
     }
@@ -386,9 +396,9 @@ class ChatViewModel(
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            // 9000 -> 10000, enough for almost every full chapter, not too much
-            // This is INPUT context, NOT limited by max_tokens (which is output only)
-            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
+            // FIX 2: Every verse line carries FULL ref - "Romans 8:1 text", not "1: text".
+            // This is what stops the model writing (v. 1).
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "$bookName $chapter:${it.verse} ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}" else ""
@@ -415,8 +425,11 @@ ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$c
             if (nameRaw.lowercase() in BAD_BOOK_NAMES) continue
             val chapter = m.groups[3]?.value ?: continue; val verse = m.groups[4]?.value; val verseTo = m.groups[5]?.value
             val bookPart = if (!prefix.isNullOrBlank()) "$prefix $nameRaw" else nameRaw
-            if (!runCatching { BookCatalog.id(bookPart); true }.getOrDefault(false)) continue
-            return if (verse != null) { if (verseTo != null && verseTo != verse) "$bookPart $chapter:$verse-$verseTo" else "$bookPart $chapter:$verse" } else "$bookPart $chapter"
+            // FIX 3: Resolve via BookCatalog and return FULL canonical name, not user typing.
+            // "Rom 8:1" -> "Romans 8:1", "1 Cor 13:4" -> "1 Corinthians 13:4"
+            val bookId = runCatching { BookCatalog.id(bookPart) }.getOrNull() ?: continue
+            val fullBook = BookCatalog.name(bookId)
+            return if (verse != null) { if (verseTo != null && verseTo != verse) "$fullBook $chapter:$verse-$verseTo" else "$fullBook $chapter:$verse" } else "$fullBook $chapter"
         }
         return null
     }
