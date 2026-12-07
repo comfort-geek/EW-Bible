@@ -59,54 +59,124 @@ abstract class AppDatabase : RoomDatabase() {
 
                 try {
                     val db = database.openHelper.writableDatabase
-                    val verseCount = countRows(db, "bible")
-                    if (verseCount == 0L) seedBibleData(appContext, db)
-
-                    val seededCount = countRows(db, "bible")
-                    check(seededCount > 0L) {
-                        "Bible database contains no verses after initialization. Check the $SEED_ASSET asset and its schema."
+                    val verseCount = countRowsSafe(db, "bible")
+                    Log.i(TAG, "DB opened, bible count=$verseCount")
+                    if (verseCount == 0L) {
+                        seedBibleData(appContext, db)
                     }
-                    Log.i(TAG, "Database ready: $seededCount Bible verses")
+
+                    val seededCount = countRowsSafe(db, "bible")
+                    val booksCount = countRowsSafe(db, "books")
+                    Log.i(TAG, "Database ready: $seededCount verses, $booksCount books")
+                    check(seededCount > 0L) {
+                        "Bible database contains no verses after initialization. Check $SEED_ASSET asset and its schema."
+                    }
                     INSTANCE = database
                     database
                 } catch (e: Throwable) {
                     database.close()
-                    Log.e(TAG, "Database initialization failed", e)
+                    INSTANCE = null
+                    Log.e(TAG, "Database initialization failed: ${e.message}", e)
                     throw IllegalStateException("Could not initialize the Bible database: ${e.message}", e)
                 }
             }
         }
 
-        private fun countRows(db: SupportSQLiteDatabase, table: String): Long =
-            db.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
-                check(cursor.moveToFirst()) { "Could not count rows in $table" }
-                cursor.getLong(0)
+        // FIX: Old countRows() threw if table didn't exist -> init crashed before seeding.
+        // Now returns 0 so seeding can run.
+        private fun countRowsSafe(db: SupportSQLiteDatabase, table: String): Long {
+            return try {
+                db.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "countRows failed for $table: ${e.message}")
+                0L
             }
+        }
+
+        private fun seedTableExists(db: SupportSQLiteDatabase, table: String): Boolean {
+            return try {
+                db.query(
+                    "SELECT name FROM bible_seed.sqlite_master WHERE type='table' AND name=?",
+                    arrayOf(table)
+                ).use { it.moveToFirst() }
+            } catch (e: Exception) {
+                Log.w(TAG, "seedTableExists check failed for $table: ${e.message}")
+                false
+            }
+        }
+
+        private fun logSeedSchema(db: SupportSQLiteDatabase) {
+            // FIX: This is the debug you need - shows real seed schema in Logcat
+            try {
+                db.query(
+                    "SELECT name, sql FROM bible_seed.sqlite_master WHERE type='table'",
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        Log.i(TAG, "SEED TABLE: ${c.getString(0)} -> ${c.getString(1)}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not log seed schema: ${e.message}")
+            }
+        }
 
         private fun seedBibleData(context: Context, db: SupportSQLiteDatabase) {
             val seedFile = File(context.cacheDir, "ewbible_seed.db")
             var attached = false
             try {
+                // FIX: Check asset exists first - gives clear error instead of cryptic ATTACH failure
+                val assetList = try { context.assets.list("")?.toList() ?: emptyList() } catch (_: Exception) { emptyList() }
+                Log.i(TAG, "Assets in root: $assetList")
+                if (!assetList.contains(SEED_ASSET)) {
+                    throw IllegalStateException("Seed asset NOT FOUND: $SEED_ASSET. Assets found: $assetList. Put file in app/src/main/assets/ewbible_seed.db")
+                }
+
                 seedFile.delete()
                 context.assets.open(SEED_ASSET).use { input ->
                     FileOutputStream(seedFile).use { output -> input.copyTo(output) }
                 }
-                check(seedFile.length() > 0L) { "Seed asset was empty" }
+                check(seedFile.length() > 0L) { "Seed asset was empty (0 bytes). Git LFS file not downloaded?" }
+                Log.i(TAG, "Seed file copied: ${seedFile.length()} bytes")
 
                 val escapedPath = seedFile.absolutePath.replace("'", "''")
                 db.execSQL("ATTACH DATABASE '$escapedPath' AS bible_seed")
                 attached = true
 
-                // Import required content as one transaction so a failed seed cannot
-                // leave a partially initialized database that appears healthy.
+                logSeedSchema(db)
+
+                // FIX: Don't assume seed has all 3 tables. Seed books + bible first, commentary is optional.
+                val hasBooks = seedTableExists(db, "books")
+                val hasBible = seedTableExists(db, "bible")
+                val hasCommentary = seedTableExists(db, "commentary")
+                Log.i(TAG, "Seed has books=$hasBooks bible=$hasBible commentary=$hasCommentary")
+                check(hasBible) { "Seed DB has no 'bible' table. Check seed schema in Logcat above." }
+                check(hasBooks) { "Seed DB has no 'books' table. Check seed schema in Logcat above." }
+
                 db.beginTransaction()
                 try {
+                    // Books + Bible are REQUIRED - if these fail, throw
                     db.execSQL("INSERT OR REPLACE INTO books (id, `key`, name, testament) SELECT id, `key`, name, testament FROM bible_seed.books")
+                    Log.i(TAG, "Seeded books: ${countRowsSafe(db, "books")} rows")
                     db.execSQL("INSERT OR REPLACE INTO bible (book_id, chapter, verse, text, summary, what_happened, application) SELECT book_id, chapter, verse, text, summary, what_happened, application FROM bible_seed.bible")
-                    db.execSQL("INSERT OR REPLACE INTO commentary (book_id, chapter, html_compressed) SELECT book_id, chapter, html_compressed FROM bible_seed.commentary")
+                    Log.i(TAG, "Seeded bible: ${countRowsSafe(db, "bible")} rows")
 
-                    val versesAfterImport = countRows(db, "bible")
-                    val booksAfterImport = countRows(db, "books")
+                    // Commentary is OPTIONAL - if seed schema differs, don't kill the whole Bible
+                    if (hasCommentary) {
+                        try {
+                            db.execSQL("INSERT OR REPLACE INTO commentary (book_id, chapter, html_compressed) SELECT book_id, chapter, html_compressed FROM bible_seed.commentary")
+                            Log.i(TAG, "Seeded commentary: ${countRowsSafe(db, "commentary")} rows")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Commentary seed failed, continuing without it: ${e.message}")
+                        }
+                    } else {
+                        Log.w(TAG, "Seed has no commentary table, skipping commentary seed")
+                    }
+
+                    val versesAfterImport = countRowsSafe(db, "bible")
+                    val booksAfterImport = countRowsSafe(db, "books")
                     check(versesAfterImport > 0L) { "Seed import produced no Bible verses" }
                     check(booksAfterImport >= 66L) { "Seed import produced only $booksAfterImport books" }
                     db.setTransactionSuccessful()
@@ -114,7 +184,7 @@ abstract class AppDatabase : RoomDatabase() {
                     db.endTransaction()
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "Bible seed import failed", e)
+                Log.e(TAG, "Bible seed import failed: ${e.message}", e)
                 throw IllegalStateException("Failed to seed Bible data: ${e.message}", e)
             } finally {
                 if (attached) {
