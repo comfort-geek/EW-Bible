@@ -2,7 +2,6 @@ package com.ewbible.app.ui.viewmodel
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
@@ -30,6 +29,17 @@ private val URL_REGEX = Regex("""https?://[^\s)>\]]+""")
 private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
+
+// FREE FORMAT - AI decides how to explain, not a locked template
+// Only 2 soft rules: full answer + readable + bold
+private const val FORMAT_RULE = """
+Be natural, not a template. Do NOT always use the same structure, same headings, or same order.
+Choose the best way to explain THIS question. Vary your style. Sometimes tell a story, sometimes go verse-by-verse, sometimes just answer straight.
+
+Only 2 soft rules:
+1. LENGTH: Don't give a 1-2 sentence answer unless user says "short". Give a full answer, usually 300-600 words, unless user says short.
+2. READABLE: Keep paragraphs short - 2 to 3 sentences max, blank line between them. Never dump a huge wall of text. Use **bold** for key points, key verses, and important words - so it's easy to understand.
+"""
 
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
@@ -290,10 +300,7 @@ class ChatViewModel(
                         _state.update { it.copy(streamingText = cleanStreaming) }
                     }
                 }
-            } catch (e: Exception) {
-                Log.e("EW_CHAT", "send failed: ${e.message}", e)
-                if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again. [${e.message}]")
-            }
+            } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = aiRepository.lastProvider.ifBlank { useModelLabel })
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
@@ -303,13 +310,24 @@ class ChatViewModel(
         }
     }
 
-    // FIXED: Returns ONLY the passage. AiRepository.buildMessage() already adds
-    // "User is currently reading...", "Attached Passage...", "copy EXACTLY", etc.
-    // Previously this function ALSO added FORMAT_RULE + SOURCES + QUOTE rules,
-    // so the Worker got duplicated / conflicting instructions on every question.
     private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String, wantsSources: Boolean = false): String {
+        val trans = translation.uppercase()
         val qLower = question.lowercase().trim()
+
+        val sourcesRule = if (wantsSources) {
+            "SOURCES ALLOWED: User explicitly asked for sources/links in this message, so you MAY include sources/links."
+        } else {
+            "STRICT - NO SOURCES / NO LINKS: Do NOT include sources, citations, references, URLs, https links, www links, biblegateway.com / youversion.com links, or a Sources / References / Learn more section. Do NOT mention where you got the quote from. Just give the answer / quote itself. Only if the user explicitly asks for sources/links in a later message may you include them."
+        }
+
+        val isCompare = qLower.contains("compare") ||
+                qLower.contains("difference between") ||
+                qLower.contains("differences between") ||
+                qLower.contains("vs ") ||
+                qLower.contains("versus")
+
         val hasVerseRef = questionRef != null
+
         val isAboutThisPassage = qLower.contains("this passage") ||
                 qLower.contains("this verse") ||
                 qLower.contains("this chapter") ||
@@ -340,29 +358,37 @@ class ChatViewModel(
                 qLower.contains("csb") ||
                 qLower.contains("kjv")
 
-        // Non-Bible: return "" so AiRepository sends a clean "answer normally" message.
-        // Previously this returned FORMAT_RULE + SOURCES even for non-Bible questions.
-        if (!isBibleTopic) return ""
-
-        val singleRef = when {
-            !questionRef.isNullOrBlank() -> questionRef.trim()
-            screenRef.isNotBlank() -> screenRef.trim()
-            else -> ""
+        if (!isBibleTopic && !isCompare) {
+            return "$FORMAT_RULE\n\n$sourcesRule"
         }
-        if (singleRef.isBlank()) return ""
+
+        val dbTranslation = "NKJV"
+
+        val quoteInstruction = when {
+            isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found. Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
+            trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found. Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
+            else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
+        }
 
         return runCatching {
-            buildOnePassage(singleRef, "ON-SCREEN PASSAGE", "NKJV", false)
-        }.getOrDefault("")
+            val sb = StringBuilder()
+            sb.append("User selected translation: $trans\n")
+            sb.append("$FORMAT_RULE\n\n")
+            sb.append("$sourcesRule\n\n")
+            sb.append("$quoteInstruction\n\n")
+            if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
+            sb.toString().trim()
+        }.getOrDefault("$FORMAT_RULE\n\n$sourcesRule")
     }
 
     private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val from = verseFrom ?: 1
-            val to = verseTo ?: verseFrom ?: 200
-            val versesRaw = bibleDao.getVerseRange(bookId, chapter, from, to).joinToString("\n") { "$bookName $chapter:${it.verse} ${it.text}" }.take(10000)
+            // 9000 -> 10000, enough for almost every full chapter, not too much
+            // This is INPUT context, NOT limited by max_tokens (which is output only)
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}" else ""
@@ -389,9 +415,8 @@ ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$c
             if (nameRaw.lowercase() in BAD_BOOK_NAMES) continue
             val chapter = m.groups[3]?.value ?: continue; val verse = m.groups[4]?.value; val verseTo = m.groups[5]?.value
             val bookPart = if (!prefix.isNullOrBlank()) "$prefix $nameRaw" else nameRaw
-            val bookId = runCatching { BookCatalog.id(bookPart) }.getOrNull() ?: continue
-            val fullBook = BookCatalog.name(bookId)
-            return if (verse != null) { if (verseTo != null && verseTo != verse) "$fullBook $chapter:$verse-$verseTo" else "$fullBook $chapter:$verse" } else "$fullBook $chapter"
+            if (!runCatching { BookCatalog.id(bookPart); true }.getOrDefault(false)) continue
+            return if (verse != null) { if (verseTo != null && verseTo != verse) "$bookPart $chapter:$verse-$verseTo" else "$bookPart $chapter:$verse" } else "$bookPart $chapter"
         }
         return null
     }
