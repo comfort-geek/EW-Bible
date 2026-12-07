@@ -25,11 +25,35 @@ private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter
 private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
 private val BAD_BOOK_NAMES = setOf("chapter", "verse", "verses", "book", "the", "about", "what", "explain")
 
-// CHANGED #2: stripping regexes
 private val URL_REGEX = Regex("""https?://[^\s)>\]]+""")
 private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
+
+// NEW: FORMAT + LENGTH - this fixes short answers + wall of text
+private const val FORMAT_RULE = """
+FORMAT AND LENGTH - YOU MUST FOLLOW THIS, IT IS MORE IMPORTANT THAN BREVITY:
+1. LENGTH: Give a full, detailed answer. Never answer in 1-2 sentences unless user says "short" / "in one sentence".
+   Aim for 350-600 words for normal Bible questions. If the question is deep, go up to 800 words.
+2. SMALL PARAGRAPHS: Write ONLY in short paragraphs.
+   - Each paragraph = 2 to 3 sentences MAX. Never more.
+   - Put a blank line between every paragraph.
+   - Never write a long wall of text.
+3. STRUCTURE - use this exact order:
+   **Direct Answer**
+   1 short paragraph with the direct answer.
+
+   **What the Bible Says**
+   Quote the verse, then 2-3 short paragraphs explaining it.
+
+   **What It Means**
+   2-3 short paragraphs.
+
+   **How to Apply It**
+   2-3 short paragraphs, practical and encouraging.
+4. Use **bold** for headings only. Do not use *italics* for whole paragraphs.
+5. Tone: Simple, clear, warm, encouraging. No academic jargon.
+"""
 
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
@@ -65,7 +89,6 @@ class ChatViewModel(
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
 
-    // FIX: RESTORE LAST CHAT - don't start over
     init {
         viewModelScope.launch {
             loadChats()
@@ -93,7 +116,6 @@ class ChatViewModel(
         }
     }
 
-    // CHANGED #2: did user explicitly ask for sources/links?
     private fun userWantsSources(question: String): Boolean {
         val q = question.lowercase()
         return q.contains("source") ||
@@ -107,25 +129,19 @@ class ChatViewModel(
                 q.contains("include sources")
     }
 
-    // CHANGED #2: safety net - remove links/sources if user didn't ask
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
         var out = text
-        // [text](https://...) -> text
         out = MARKDOWN_LINK_REGEX.replace(out, "$1")
-        // bare https://... and www....
         out = URL_REGEX.replace(out, "")
         out = WWW_REGEX.replace(out, "")
-        // "Sources:" / "References:" section -> cut everything from there
         val lines = out.lines()
         val cutAt = lines.indexOfFirst { SOURCE_LINE_REGEX.matches(it.trim()) }
         if (cutAt >= 0) {
             out = lines.subList(0, cutAt).joinToString("\n")
         }
-        // leftover "Source: ..." / "(Source: ...)" fragments
         out = out.replace(Regex("""(?i)\s*\(?\s*sources?\s*:\s*[^)\n]*\)?"""), "")
-        // clean up empty parens / double spaces left behind
         out = out.replace(Regex("""\(\s*\)"""), "")
         out = out.replace(Regex("""[ \t]+"""), " ")
         out = out.replace(Regex("""\n{3,}"""), "\n\n")
@@ -203,15 +219,11 @@ class ChatViewModel(
         }
     }
 
-    // FIX: startNewChat NO LONGER WIPES IF YOU ALREADY HAVE MESSAGES
-    // Call this ONLY from New Chat button, NOT on tab open
     fun startNewChat(ref: String, translation: String = chatTranslation) {
         val cleanRef = ref.trim().ifBlank { pendingScreenRef }
         val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
         val currentId = _state.value.currentChatId
         val currentMsgs = _state.value.messages
-
-        // Already have a chat with messages? KEEP IT, just update ref
         if (currentId != null && currentMsgs.isNotEmpty()) {
             bibleRef = cleanRef; chatTranslation = cleanTrans
             _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans) }
@@ -229,7 +241,6 @@ class ChatViewModel(
         suppressRefSave = false
     }
 
-    // Use this for the REAL New Chat button when you want to force fresh
     fun startNewChatForced(ref: String, translation: String = chatTranslation) {
         val cleanRef = ref.trim().ifBlank { pendingScreenRef }
         val cleanTrans = translation.ifBlank { "NKJV" }.uppercase()
@@ -281,7 +292,6 @@ class ChatViewModel(
             var chatId = _state.value.currentChatId
             if (chatId == null) {
                 chatId = runCatching { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis())).toInt() }.getOrDefault(System.currentTimeMillis().toInt())
-                // FIX: DON'T clear messages here - was wiping restored messages
                 _state.update { it.copy(currentChatId = chatId, currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
                 loadChats()
             }
@@ -293,7 +303,6 @@ class ChatViewModel(
             val history = allHistory.dropLast(1).takeLast(12)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val activeRef = questionRef ?: useRef.ifBlank { "" }
-            // CHANGED #2: pass wantsSources
             val wantsSources = userWantsSources(q)
             val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation, wantsSources) }.getOrDefault("")
             val aiBuilder = StringBuilder()
@@ -301,13 +310,11 @@ class ChatViewModel(
                 aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
-                        // CHANGED #2: strip links live while streaming
                         val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
                         _state.update { it.copy(streamingText = cleanStreaming) }
                     }
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
-            // CHANGED #2: strip before saving / showing final message
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = aiRepository.lastProvider.ifBlank { useModelLabel })
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
@@ -317,16 +324,10 @@ class ChatViewModel(
         }
     }
 
-    // FINAL RULE - MATCHES WORKER WITH LIVE SEARCH:
-    // 1. ALWAYS hit DB for Bible context - NKJV is base DB, for ANY translation
-    // 2. Quotes ONLY: NKJV = DB exact. NIV/KJV/ESV/CSB or Compare = Worker MUST search internet (Tavily/LangSearch/TinyFish/Wikipedia), NEVER memory
-    // 3. Other topic / Internet -> NO DB
-    // CHANGED #2: added wantsSources param + NO SOURCES / NO LINKS rule
     private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String, wantsSources: Boolean = false): String {
         val trans = translation.uppercase()
         val qLower = question.lowercase().trim()
 
-        // CHANGED #2: strict no-sources rule - sent to Worker every time
         val sourcesRule = if (wantsSources) {
             "SOURCES ALLOWED: User explicitly asked for sources/links in this message, so you MAY include sources/links."
         } else {
@@ -372,14 +373,12 @@ class ChatViewModel(
                 qLower.contains("kjv")
 
         if (!isBibleTopic && !isCompare) {
-            // CHANGED #2: even for non-Bible topics, still send the no-sources rule
-            return sourcesRule
+            // FIX: even non-Bible questions get FORMAT_RULE now
+            return "$FORMAT_RULE\n\n$sourcesRule"
         }
 
         val dbTranslation = "NKJV"
 
-        // This string is read by the Worker - it must trigger live search, not memory
-        // CHANGED #2: removed "e.g. biblegateway.com / youversion.com" as a link to show - now says quote exactly, no link
         val quoteInstruction = when {
             isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found. Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
             trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found. Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
@@ -389,12 +388,13 @@ class ChatViewModel(
         return runCatching {
             val sb = StringBuilder()
             sb.append("User selected translation: $trans\n")
+            sb.append("$FORMAT_RULE\n\n")
             sb.append("$sourcesRule\n\n")
             sb.append("$quoteInstruction\n\n")
             if (screenRef.isNotBlank()) { val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             if (!questionRef.isNullOrBlank() && questionRef.trim() != screenRef.trim()) { val b = runCatching { buildOnePassage(questionRef, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault(""); if (b.isNotBlank()) sb.append(b).append("\n\n") }
             sb.toString().trim()
-        }.getOrDefault(sourcesRule)
+        }.getOrDefault("$FORMAT_RULE\n\n$sourcesRule")
     }
 
     private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
