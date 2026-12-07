@@ -369,9 +369,7 @@ class ChatViewModel(
             else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
         }
 
-        // FIX 1: ONE passage only. Question wins. Never send both.
-        // If user asks John 3:16 while on Romans 8, send ONLY John 3:16.
-        // If user asks "explain this" with no ref, send ONLY screen passage.
+        // FIX: ONE passage only. Question wins. Never send both.
         val singleRef = when {
             !questionRef.isNullOrBlank() -> questionRef.trim()
             screenRef.isNotBlank() -> screenRef.trim()
@@ -396,9 +394,12 @@ class ChatViewModel(
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return "Current passage: $ref ($requestedTranslation)"
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            // FIX 2: Every verse line carries FULL ref - "Romans 8:1 text", not "1: text".
-            // This is what stops the model writing (v. 1).
-            val versesRaw = bibleDao.getVerseRange(bookId, chapter, 1, 200).joinToString("\n") { "$bookName $chapter:${it.verse} ${it.text}" }.take(10000)
+            // FIX: If user asked Romans 8:1, send only Romans 8:1, not whole chapter.
+            // If user asked Romans 8 (no verse), send full chapter.
+            val from = verseFrom ?: 1
+            val to = verseTo ?: verseFrom ?: 200
+            // FIX: Every verse line carries FULL ref - "Romans 8:1 text", not "1: text".
+            val versesRaw = bibleDao.getVerseRange(bookId, chapter, from, to).joinToString("\n") { "$bookName $chapter:${it.verse} ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching "Current passage: $ref ($requestedTranslation)"
             val firstVerse = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summaryText = if (firstVerse?.summary != null) "Summary: ${firstVerse.summary}\nWhat happened: ${firstVerse.whatHappened}\nApplication: ${firstVerse.application}" else ""
@@ -425,7 +426,7 @@ ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$c
             if (nameRaw.lowercase() in BAD_BOOK_NAMES) continue
             val chapter = m.groups[3]?.value ?: continue; val verse = m.groups[4]?.value; val verseTo = m.groups[5]?.value
             val bookPart = if (!prefix.isNullOrBlank()) "$prefix $nameRaw" else nameRaw
-            // FIX 3: Resolve via BookCatalog and return FULL canonical name, not user typing.
+            // FIX: Resolve via BookCatalog and return FULL canonical name, not user typing.
             // "Rom 8:1" -> "Romans 8:1", "1 Cor 13:4" -> "1 Corinthians 13:4"
             val bookId = runCatching { BookCatalog.id(bookPart) }.getOrNull() ?: continue
             val fullBook = BookCatalog.name(bookId)
