@@ -82,44 +82,49 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        // FIX: Old countRows() threw if table didn't exist -> init crashed before seeding.
-        // Now returns 0 so seeding can run.
         private fun countRowsSafe(db: SupportSQLiteDatabase, table: String): Long {
+            var cursor: android.database.Cursor? = null
             return try {
-                db.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getLong(0) else 0L
-                }
+                cursor = db.query("SELECT COUNT(*) FROM `$table`", emptyArray())
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
             } catch (e: Exception) {
                 Log.w(TAG, "countRows failed for $table: ${e.message}")
                 0L
+            } finally {
+                try { cursor?.close() } catch (_: Exception) {}
             }
         }
 
         private fun seedTableExists(db: SupportSQLiteDatabase, table: String): Boolean {
+            var cursor: android.database.Cursor? = null
             return try {
-                db.query(
+                cursor = db.query(
                     "SELECT name FROM bible_seed.sqlite_master WHERE type='table' AND name=?",
                     arrayOf(table)
-                ).use { it.moveToFirst() }
+                )
+                cursor.moveToFirst()
             } catch (e: Exception) {
                 Log.w(TAG, "seedTableExists check failed for $table: ${e.message}")
                 false
+            } finally {
+                try { cursor?.close() } catch (_: Exception) {}
             }
         }
 
         private fun logSeedSchema(db: SupportSQLiteDatabase) {
-            // FIX: This is the debug you need - shows real seed schema in Logcat
+            var cursor: android.database.Cursor? = null
             try {
-                db.query(
+                cursor = db.query(
                     "SELECT name, sql FROM bible_seed.sqlite_master WHERE type='table'",
-                    null
-                ).use { c ->
-                    while (c.moveToNext()) {
-                        Log.i(TAG, "SEED TABLE: ${c.getString(0)} -> ${c.getString(1)}")
-                    }
+                    emptyArray()
+                )
+                while (cursor.moveToNext()) {
+                    Log.i(TAG, "SEED TABLE: ${cursor.getString(0)} -> ${cursor.getString(1)}")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not log seed schema: ${e.message}")
+            } finally {
+                try { cursor?.close() } catch (_: Exception) {}
             }
         }
 
@@ -127,7 +132,6 @@ abstract class AppDatabase : RoomDatabase() {
             val seedFile = File(context.cacheDir, "ewbible_seed.db")
             var attached = false
             try {
-                // FIX: Check asset exists first - gives clear error instead of cryptic ATTACH failure
                 val assetList = try { context.assets.list("")?.toList() ?: emptyList() } catch (_: Exception) { emptyList() }
                 Log.i(TAG, "Assets in root: $assetList")
                 if (!assetList.contains(SEED_ASSET)) {
@@ -147,7 +151,6 @@ abstract class AppDatabase : RoomDatabase() {
 
                 logSeedSchema(db)
 
-                // FIX: Don't assume seed has all 3 tables. Seed books + bible first, commentary is optional.
                 val hasBooks = seedTableExists(db, "books")
                 val hasBible = seedTableExists(db, "bible")
                 val hasCommentary = seedTableExists(db, "commentary")
@@ -157,13 +160,11 @@ abstract class AppDatabase : RoomDatabase() {
 
                 db.beginTransaction()
                 try {
-                    // Books + Bible are REQUIRED - if these fail, throw
                     db.execSQL("INSERT OR REPLACE INTO books (id, `key`, name, testament) SELECT id, `key`, name, testament FROM bible_seed.books")
                     Log.i(TAG, "Seeded books: ${countRowsSafe(db, "books")} rows")
                     db.execSQL("INSERT OR REPLACE INTO bible (book_id, chapter, verse, text, summary, what_happened, application) SELECT book_id, chapter, verse, text, summary, what_happened, application FROM bible_seed.bible")
                     Log.i(TAG, "Seeded bible: ${countRowsSafe(db, "bible")} rows")
 
-                    // Commentary is OPTIONAL - if seed schema differs, don't kill the whole Bible
                     if (hasCommentary) {
                         try {
                             db.execSQL("INSERT OR REPLACE INTO commentary (book_id, chapter, html_compressed) SELECT book_id, chapter, html_compressed FROM bible_seed.commentary")
