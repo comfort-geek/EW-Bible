@@ -30,10 +30,6 @@ private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
 
-// FORMAT RULE REMOVED - Worker is the ONLY format rule.
-// ViewModel sends only facts: DB passage + question + translation + sources rule.
-// Do NOT add length / bold / paragraph rules here - they fight Worker's prompt.
-
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
@@ -69,8 +65,6 @@ class ChatViewModel(
     private var hasRestoredLastChat = false
     private var modelIdByLabel: Map<String, String> = emptyMap()
 
-    // DB = NKJV ONLY. DAO has FULL Bible access - getVerseRange() for any passage + searchVerses() for any topic.
-    // Screen ref is NOT always passed. Only used when user says "this".
     private fun normalizeModelId(id: String): String {
         val t = id.trim()
         return when {
@@ -82,10 +76,7 @@ class ChatViewModel(
     }
 
     init {
-        viewModelScope.launch {
-            loadChats()
-            restoreLastChat()
-        }
+        viewModelScope.launch { loadChats(); restoreLastChat() }
     }
 
     private suspend fun restoreLastChat() {
@@ -97,30 +88,18 @@ class ChatViewModel(
         val last = entities.maxByOrNull { it.createdAt } ?: entities.last()
         val msgs = msgsMap(last.id)
         bibleRef = last.ref
-        _state.update {
-            it.copy(
-                currentChatId = last.id,
-                messages = msgs,
-                currentBibleRef = last.ref,
-                isLoading = false,
-                streamingText = ""
-            )
-        }
+        _state.update { it.copy(currentChatId = last.id, messages = msgs, currentBibleRef = last.ref, isLoading = false, streamingText = "") }
     }
 
     private fun userWantsSources(question: String): Boolean {
         val q = question.lowercase()
-        return q.contains("source") ||
-                q.contains("link") ||
-                q.contains("reference") ||
-                q.contains("citation") ||
-                q.contains("where did you get") ||
-                q.contains("give me the link") ||
-                q.contains("show me the link") ||
-                q.contains("provide sources") ||
-                q.contains("include sources")
+        return q.contains("source") || q.contains("link") || q.contains("reference") || q.contains("citation") ||
+            q.contains("where did you get") || q.contains("give me the link") || q.contains("show me the link") ||
+            q.contains("provide sources") || q.contains("include sources")
     }
 
+    // Display only: strip sources from shown text if user did NOT ask for them.
+    // Worker already handles this too, this is just UI safety.
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
@@ -130,9 +109,7 @@ class ChatViewModel(
         out = WWW_REGEX.replace(out, "")
         val lines = out.lines()
         val cutAt = lines.indexOfFirst { SOURCE_LINE_REGEX.matches(it.trim()) }
-        if (cutAt >= 0) {
-            out = lines.subList(0, cutAt).joinToString("\n")
-        }
+        if (cutAt >= 0) out = lines.subList(0, cutAt).joinToString("\n")
         out = out.replace(Regex("""(?i)\s*\(?\s*sources?\s*:\s*[^)\n]*\)?"""), "")
         out = out.replace(Regex("""\(\s*\)"""), "")
         out = out.replace(Regex("""[ \t]+"""), " ")
@@ -169,10 +146,7 @@ class ChatViewModel(
                     var label = prettyLabel(id)
                     var unique = label
                     var n = 2
-                    while (unique in map) {
-                        unique = "$label ($n)"
-                        n++
-                    }
+                    while (unique in map) { unique = "$label ($n)"; n++ }
                     labels.add(unique)
                     map[unique] = normalizeModelId(id)
                 }
@@ -339,14 +313,17 @@ class ChatViewModel(
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis())) }
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
-            val history = allHistory.dropLast(1).takeLast(12)
+            val history = allHistory.dropLast(1).takeLast(8)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
-            val activeRef = questionRef ?: ""
+            val qLower2 = q.lowercase()
+            val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
+            val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
-            val bibleContext = runCatching { buildFullDbContext(q, useRef, questionRef, useTranslation, wantsSources) }.getOrDefault("")
+            // CLEAN: biblePassage = pure verse text only, no instructions, no sources rule
+            val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, useTranslation) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, bibleContext = bibleContext, translation = useTranslation, model = workerModel, provider = workerProvider).collect { chunk ->
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation, model = workerModel, provider = workerProvider).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
                         val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
@@ -363,141 +340,67 @@ class ChatViewModel(
         }
     }
 
-    // No FORMAT_RULE here. Worker owns format. This sends only facts.
-    private suspend fun buildFullDbContext(question: String, screenRef: String, questionRef: String?, translation: String, wantsSources: Boolean = false): String {
-        val trans = translation.uppercase()
+    // CLEAN: Returns ONLY pure verse text from DB, or "" if not Bible.
+    // No sources rule, no quote instructions, no "use live search" - Worker owns all that.
+    private suspend fun buildBiblePassage(question: String, screenRef: String, questionRef: String?, translation: String): String {
         val qLower = question.lowercase().trim()
-
-        val sourcesRule = if (wantsSources) {
-            "SOURCES ALLOWED: User explicitly asked for sources/links in this message, so you MAY include sources/links."
-        } else {
-            "STRICT - NO SOURCES / NO LINKS: Do NOT include sources, citations, references, URLs, https links, www links, biblegateway.com / youversion.com links, or a Sources / References / Learn more section. Do NOT mention where you got the quote from. Just give the answer / quote itself. Only if the user explicitly asks for sources/links in a later message may you include them."
-        }
-
-        val isCompare = qLower.contains("compare") ||
-                qLower.contains("difference between") ||
-                qLower.contains("differences between") ||
-                qLower.contains("vs ") ||
-                qLower.contains("versus")
-
-        val isAboutThisPassage = qLower.contains("this passage") ||
-                qLower.contains("this verse") ||
-                qLower.contains("this chapter") ||
-                qLower.contains("what does this") ||
-                qLower.contains("explain this") ||
-                qLower.contains("summarize this") ||
-                qLower.contains("summary of this") ||
-                qLower.contains("it mean") ||
-                qLower == "explain" ||
-                qLower == "explain this" ||
-                qLower == "what does it mean"
-
-        val isBibleTopic = isAboutThisPassage ||
-                questionRef != null ||
-                qLower.contains("bible") ||
-                qLower.contains("scripture") ||
-                qLower.contains("verse") ||
-                qLower.contains("chapter") ||
-                qLower.contains("god") ||
-                qLower.contains("jesus") ||
-                qLower.contains("christ") ||
-                qLower.contains("lord") ||
-                qLower.contains("prayer") ||
-                qLower.contains("psalm") ||
-                qLower.contains("gospel") ||
-                qLower.contains("nkjv") ||
-                qLower.contains("niv") ||
-                qLower.contains("esv") ||
-                qLower.contains("csb") ||
-                qLower.contains("kjv")
-
-        if (!isBibleTopic && !isCompare) {
-            return sourcesRule
-        }
-
-        val dbTranslation = "NKJV"
-        val quoteInstruction = when {
-            isCompare -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. For COMPARISON, use the Internet Search Results given by the Worker for EACH requested translation. Quote each verse in EACH translation separately, exactly as found. Do NOT use memory. Do NOT present NKJV text as NIV/KJV/ESV/CSB. If no search result was given for a translation, say so, do not invent it."
-            trans != "NKJV" -> "IMPORTANT - QUOTES / INTERNET SEARCH REQUIRED: DB context below is NKJV for understanding only. User selected translation is $trans. Use the Internet Search Results given by the Worker for the exact quote in $trans. Quote it exactly as found. Do NOT use memory. Do NOT present NKJV text as $trans text. If no search result was given, say so, do not invent the quote."
-            else -> "Quotes must be in NKJV, exactly from the DB context below. Do NOT paraphrase."
-        }
+        val isCompare = qLower.contains("compare") || qLower.contains("difference between") || qLower.contains("differences between") || qLower.contains("vs ") || qLower.contains("versus")
+        val isAboutThisPassage = qLower.contains("this passage") || qLower.contains("this verse") || qLower.contains("this chapter") ||
+            qLower.contains("what does this") || qLower.contains("explain this") || qLower.contains("summarize this") ||
+            qLower.contains("summary of this") || qLower.contains("it mean") || qLower == "explain" || qLower == "explain this" || qLower == "what does it mean"
+        val isBibleTopic = isAboutThisPassage || questionRef != null ||
+            qLower.contains("bible") || qLower.contains("scripture") || qLower.contains("verse") || qLower.contains("chapter") ||
+            qLower.contains("god") || qLower.contains("jesus") || qLower.contains("christ") || qLower.contains("lord") ||
+            qLower.contains("prayer") || qLower.contains("psalm") || qLower.contains("gospel") ||
+            qLower.contains("nkjv") || qLower.contains("niv") || qLower.contains("esv") || qLower.contains("csb") || qLower.contains("kjv")
+        if (!isBibleTopic && !isCompare) return ""
 
         return runCatching {
             val sb = StringBuilder()
-            sb.append("User selected translation: $trans\n")
-            sb.append("DB translation for Attached Passage: NKJV (local DB has ONLY NKJV)\n")
-            sb.append("$sourcesRule\n\n")
-            sb.append("$quoteInstruction\n\n")
-
             val allRefs = extractAllVerseRefs(question)
-
             if (isAboutThisPassage && screenRef.isNotBlank()) {
-                val b = runCatching { buildOnePassage(screenRef, "ON-SCREEN PASSAGE - USER SAID 'THIS'", dbTranslation, false) }.getOrDefault("")
+                val b = runCatching { buildOnePassage(screenRef, "NKJV") }.getOrDefault("")
                 if (b.isNotBlank()) sb.append(b).append("\n\n")
             } else if (allRefs.isNotEmpty()) {
                 for (ref in allRefs.take(3)) {
-                    val b = runCatching { buildOnePassage(ref, "MENTIONED IN QUESTION", dbTranslation, false) }.getOrDefault("")
+                    val b = runCatching { buildOnePassage(ref, "NKJV") }.getOrDefault("")
                     if (b.isNotBlank()) sb.append(b).append("\n\n")
                 }
             } else if (isBibleTopic) {
                 val searched = runCatching { searchBibleByKeywords(question) }.getOrDefault("")
                 if (searched.isNotBlank()) sb.append(searched).append("\n\n")
             }
-
             sb.toString().trim()
-        }.getOrDefault(sourcesRule)
+        }.getOrDefault("")
     }
 
-    private suspend fun buildOnePassage(ref: String, label: String, requestedTranslation: String, includeCommentary: Boolean = false): String {
+    private suspend fun buildOnePassage(ref: String, requestedTranslation: String): String {
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return ""
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            val rows = bibleDao.getVerseRange(bookId, chapter, 1, 200)
+            // Only requested verses, not full chapter
+            val vFrom = verseFrom ?: 1
+            val vTo = verseTo ?: verseFrom ?: 200
+            val rows = bibleDao.getVerseRange(bookId, chapter, vFrom, vTo)
             if (rows.isEmpty()) return@runCatching ""
-            val versesRaw = rows.sortedBy { it.verse }
-                .joinToString("\n") { "${it.verse}: ${it.text}" }
-                .take(10000)
+            val versesRaw = rows.sortedBy { it.verse }.joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
             if (versesRaw.isBlank()) return@runCatching ""
-
-            val summaryRow = rows.firstOrNull { it.verse == 1 }?.takeIf { !it.summary.isNullOrBlank() }
-                ?: rows.firstOrNull { !it.summary.isNullOrBlank() }
+            val summaryRow = rows.firstOrNull { it.verse == 1 }?.takeIf { !it.summary.isNullOrBlank() } ?: rows.firstOrNull { !it.summary.isNullOrBlank() }
             val direct = runCatching { bibleDao.getVerse(bookId, chapter, 1) }.getOrNull()
             val summarySource = if (!direct?.summary.isNullOrBlank()) direct else summaryRow
             val summaryText = if (summarySource?.summary != null) {
                 "Summary: ${summarySource.summary}\nWhat happened: ${summarySource.whatHappened ?: ""}\nApplication: ${summarySource.application ?: ""}"
             } else ""
-            val summaryCapped = summaryText.take(1500)
-
-            var commentaryPlain = ""
-            if (includeCommentary) {
-                val compressed: ByteArray? = runCatching { bibleDao.getCommentaryCompressed(bookId, chapter) }.getOrNull()
-                if (compressed != null && compressed.isNotEmpty()) {
-                    commentaryPlain = runCatching {
-                        stripHtml(CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)).take(1500)
-                    }.getOrDefault("")
-                }
-            }
-
-            val rangeLabel = if (verseFrom != null) {
-                ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}"
-            } else ""
-            """$label: $bookName $chapter$rangeLabel ($requestedTranslation)
-Verses (from local BIBLE DB - FULL CHAPTER, NKJV ONLY):
+            val rangeLabel = if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""
+            """$bookName $chapter$rangeLabel ($requestedTranslation)
 $versesRaw
-Summary (from local BIBLE DB):
-$summaryCapped
-${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$commentaryPlain" else ""}""".trimIndent()
+$summaryText""".trimIndent()
         }.getOrDefault("")
     }
 
     private suspend fun searchBibleByKeywords(question: String): String {
         val stop = setOf("what","does","the","bible","say","about","explain","mean","means","how","why","who","is","are","was","were","in","on","of","to","for","and","a","an","this","that","please","tell","me")
-        val keywords = question.lowercase()
-            .replace(Regex("[^a-z0-9 ]"), " ")
-            .split(" ")
-            .filter { it.length > 3 && it !in stop }
-            .distinct()
-            .take(2)
+        val keywords = question.lowercase().replace(Regex("[^a-z0-9 ]"), " ").split(" ").filter { it.length > 3 && it !in stop }.distinct().take(2)
         if (keywords.isEmpty()) return ""
         val keyword = keywords[0]
         val rows = runCatching { bibleDao.searchVerses(keyword) }.getOrDefault(emptyList())
@@ -509,7 +412,6 @@ ${if (commentaryPlain.isNotBlank()) "Commentary (from local DB - secondary):\n$c
             val bookName = runCatching { BookCatalog.name(row.bookId) }.getOrDefault("Book ${row.bookId}")
             sb.append("$bookName ${row.chapter}:${row.verse}: ${row.text}\n")
         }
-        sb.append("Use ONLY these verses if you quote. Do NOT invent other verses.\n")
         return sb.toString()
     }
 
