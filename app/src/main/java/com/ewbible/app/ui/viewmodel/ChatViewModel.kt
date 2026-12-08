@@ -1,13 +1,11 @@
 package com.ewbible.app.ui.viewmodel
 
-import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.util.BookCatalog
-import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.MessageEntity
 import com.ewbible.app.data.sync.SyncManager
@@ -46,9 +44,8 @@ data class ChatState(
     val isLoading: Boolean = false,
     val streamingText: String = "",
     val currentBibleRef: String = "",
-    val currentTranslation: String = "NKJV",
-    val availableModels: List<String> = listOf("Auto"),
-    val selectedModel: String = "Auto"
+    val currentTranslation: String = "NKJV"
+    // REMOVED: availableModels / selectedModel - no picker, always Auto
 )
 
 class ChatViewModel(
@@ -63,15 +60,19 @@ class ChatViewModel(
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
-    private var modelIdByLabel: Map<String, String> = emptyMap()
 
-    private fun normalizeModelId(id: String): String {
-        val t = id.trim()
+    // Provider only: Groq / Gemini / OpenRouter
+    private fun prettyProviderName(provider: String): String {
+        val lower = provider.lowercase()
         return when {
-            t.startsWith("gemini/", ignoreCase = true) -> t.substring(7)
-            t.startsWith("groq/", ignoreCase = true) -> t.substring(5)
-            t.startsWith("openrouter/", ignoreCase = true) && t.lowercase() != "openrouter/free" && t.count { it == '/' } > 1 -> t.substring(11)
-            else -> t
+            "gemini" in lower -> "Gemini"
+            "groq" in lower -> "Groq"
+            "openai/gpt-oss" in lower -> "Groq"
+            "qwen" in lower -> "Groq"
+            "gpt-oss" in lower -> "Groq"
+            "openrouter" in lower -> "OpenRouter"
+            "nvidia" in lower -> "OpenRouter"
+            else -> provider
         }
     }
 
@@ -98,8 +99,6 @@ class ChatViewModel(
             q.contains("provide sources") || q.contains("include sources")
     }
 
-    // Display only: strip sources from shown text if user did NOT ask for them.
-    // Worker already handles this too, this is just UI safety.
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
@@ -135,94 +134,8 @@ class ChatViewModel(
         if (translation.isNotBlank()) setChatTranslation(translation)
     }
 
-    fun refreshModels(context: Context) {
-        viewModelScope.launch {
-            runCatching { aiRepository.refreshModels(context) }
-            val real = aiRepository.availableModels
-            if (real.isNotEmpty()) {
-                val labels = mutableListOf<String>()
-                val map = mutableMapOf<String, String>()
-                for (id in real) {
-                    var label = prettyLabel(id)
-                    var unique = label
-                    var n = 2
-                    while (unique in map) { unique = "$label ($n)"; n++ }
-                    labels.add(unique)
-                    map[unique] = normalizeModelId(id)
-                }
-                modelIdByLabel = map
-                _state.update { it.copy(availableModels = listOf("Auto") + labels) }
-                val current = _state.value.selectedModel
-                if (current != "Auto" && current !in labels) {
-                    _state.update { it.copy(selectedModel = "Auto") }
-                    aiRepository.setSelectedModel("")
-                }
-            }
-        }
-    }
-
-    private fun prettyLabel(id: String): String {
-        val lower = id.lowercase()
-        return when {
-            "gemini-4-hydrogen" in lower -> "Gemini 4 Hydrogen"
-            "gemini-3.5-flash-lite" in lower -> "Gemini 3.5 Flash Lite"
-            "gpt-oss-120b" in lower -> "GPT OSS 120B (Groq)"
-            "qwen3.8-27b" in lower || "qwen/qwen3.8" in lower -> "Qwen 3.8 27B (Groq)"
-            "gpt-oss-20b" in lower -> "GPT OSS 20B (Groq)"
-            "nemotron-3-ultra" in lower -> "Nemotron 3 Ultra (OpenRouter)"
-            lower == "openrouter/free" || lower.endsWith("openrouter/free") -> "OpenRouter Free"
-            "claude" in lower -> "Claude"
-            "gpt" in lower || "openai" in lower -> "GPT"
-            "llama" in lower -> "Llama"
-            "groq" in lower -> "Groq"
-            "gemini" in lower -> "Gemini"
-            "openrouter" in lower -> "OpenRouter"
-            else -> id
-        }
-    }
-
-    fun setModel(model: String) = setSelectedModel(model)
-    fun setSelectedModel(model: String) {
-        if (model.isBlank()) return
-        val label = model.trim()
-        val workerId = toWorkerModel(label)
-        _state.update { it.copy(selectedModel = label) }
-        aiRepository.setSelectedModel(workerId)
-    }
-
-    private fun toWorkerModel(label: String): String {
-        val clean = label.trim()
-        if (clean.equals("auto", ignoreCase = true) || clean.isEmpty()) return ""
-        modelIdByLabel[clean]?.let { return normalizeModelId(it) }
-        return when (clean.lowercase()) {
-            "gemini 4 hydrogen" -> "gemini-4-hydrogen"
-            "gemini 3.5 flash lite" -> "gemini-3.5-flash-lite"
-            "gpt oss 120b (groq)" -> "openai/gpt-oss-120b"
-            "qwen 3.8 27b (groq)" -> "qwen/qwen3.8-27b"
-            "gpt oss 20b (groq)" -> "openai/gpt-oss-20b"
-            "nemotron 3 ultra (openrouter)" -> "nvidia/nemotron-3-ultra-550b-a55b:free"
-            "openrouter free" -> "openrouter/free"
-            "groq" -> "openai/gpt-oss-120b"
-            "gemini" -> "gemini-4-hydrogen"
-            "openrouter" -> "nvidia/nemotron-3-ultra-550b-a55b:free"
-            else -> normalizeModelId(clean.lowercase())
-        }
-    }
-
-    private fun providerForModel(workerModel: String): String {
-        val lower = normalizeModelId(workerModel).lowercase()
-        val raw = workerModel.lowercase()
-        return when {
-            workerModel.isBlank() -> ""
-            raw.startsWith("groq/") -> "groq"
-            raw.startsWith("openrouter/") -> "openrouter"
-            raw.startsWith("gemini/") -> "gemini"
-            lower.startsWith("gemini") -> "gemini"
-            lower.startsWith("openai/") || lower.startsWith("qwen/") -> "groq"
-            lower.startsWith("nvidia/") || lower.startsWith("openrouter/") -> "openrouter"
-            else -> ""
-        }
-    }
+    // REMOVED: refreshModels(), prettyLabel(), toWorkerModel(), providerForModel(), setSelectedModel()
+    // No picker - App is always Auto, Worker uses priority Groq -> Gemini -> OpenRouter
 
     fun loadChats() {
         viewModelScope.launch {
@@ -292,15 +205,12 @@ class ChatViewModel(
         }
     }
 
-    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String? = null) {
+    fun send(question: String, ref: String, image: Bitmap?, translation: String) {
         val q = question.trim(); if (q.isBlank()) return; if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        val useModelLabel = model?.takeIf { it.isNotBlank() } ?: _state.value.selectedModel.ifBlank { "Auto" }
-        val workerModel = toWorkerModel(useModelLabel)
-        val workerProvider = providerForModel(workerModel)
         bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
-        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation, selectedModel = useModelLabel) }
+        _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
         viewModelScope.launch {
             var chatId = _state.value.currentChatId
             if (chatId == null) {
@@ -319,11 +229,11 @@ class ChatViewModel(
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
-            // CLEAN: biblePassage = pure verse text only, no instructions, no sources rule
             val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, useTranslation) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation, model = workerModel, provider = workerProvider).collect { chunk ->
+                // Always Auto - no model / provider sent, Worker uses priority
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
                         val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
@@ -332,7 +242,8 @@ class ChatViewModel(
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = aiRepository.lastProvider.ifBlank { useModelLabel })
+            // Provider only: Groq / Gemini / OpenRouter
+            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
             runCatching { val e = bibleDao.getChatById(finalChatId) ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) bibleDao.updateChat(e.copy(title = q.take(50))) }
@@ -340,8 +251,6 @@ class ChatViewModel(
         }
     }
 
-    // CLEAN: Returns ONLY pure verse text from DB, or "" if not Bible.
-    // No sources rule, no quote instructions, no "use live search" - Worker owns all that.
     private suspend fun buildBiblePassage(question: String, screenRef: String, questionRef: String?, translation: String): String {
         val qLower = question.lowercase().trim()
         val isCompare = qLower.contains("compare") || qLower.contains("difference between") || qLower.contains("differences between") || qLower.contains("vs ") || qLower.contains("versus")
@@ -378,7 +287,6 @@ class ChatViewModel(
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return ""
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         return runCatching {
-            // Only requested verses, not full chapter
             val vFrom = verseFrom ?: 1
             val vTo = verseTo ?: verseFrom ?: 200
             val rows = bibleDao.getVerseRange(bookId, chapter, vFrom, vTo)
