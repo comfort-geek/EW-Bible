@@ -107,8 +107,7 @@ class AiRepository {
     private suspend fun fetchModelsFromWorker(): List<String>? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = PROXY_BASE + "api/models"
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            conn = (URL(PROXY_BASE + "api/models").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 applyWorkerHeaders()
                 connectTimeout = 5000
@@ -144,15 +143,15 @@ class AiRepository {
         } finally { runCatching { conn?.disconnect() } }
     }
 
-    // ONLY place that builds Worker JSON. ViewModel sends only facts.
+    // ONLY job: build Worker JSON from facts, POST, parse answer.
+    // No prompt building, no "User is reading...", no format rules.
     private suspend fun callWorker(
         message: String,
         history: List<MessageEntity>,
         imageBase64: String?,
-        translation: String = "NKJV",
-        bibleContext: String = "",
-        currentRef: String = "",
-        wantsSources: Boolean = false,
+        translation: String,
+        biblePassage: String,
+        currentRef: String,
         model: String = "",
         provider: String = ""
     ): Pair<String, String> {
@@ -173,26 +172,21 @@ class AiRepository {
                     .put("role", if (it.isUser) "user" else "assistant")
                     .put("content", it.text.take(2000)))
             }
-            // Worker decides sources rule from message itself.
-            // We only tell it the user asked, via the message suffix below.
-            val finalMessage = if (wantsSources) message else message
             val body = JSONObject()
                 .put("appId", PROXY_VALUE)
-                .put("message", finalMessage)
-                .put("prompt", finalMessage)
+                .put("message", message)
+                .put("prompt", message)
                 .put("translation", translation.ifBlank { "NKJV" }.uppercase())
                 .put("allowWeb", true)
                 .put("history", historyJson)
-            // SYNCED: Worker expects body.bible = {nkjvText, references}
-            // Only send if there IS a passage. Empty = no Bible.
-            if (bibleContext.isNotBlank()) {
-                val refs = JSONArray()
-                if (currentRef.isNotBlank()) refs.put(currentRef)
+            // Worker expects body.bible = {nkjvText, references} - pure facts only
+            if (biblePassage.isNotBlank()) {
                 body.put("bible", JSONObject()
-                    .put("nkjvText", bibleContext.trim())
-                    .put("references", refs))
+                    .put("nkjvText", biblePassage.trim())
+                    .put("references", JSONArray().put(currentRef)))
             }
             googleUserJson()?.let { body.put("user", it) }
+
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }.trim()
             if (useModel.isNotBlank()) body.put("model", useModel)
@@ -202,6 +196,7 @@ class AiRepository {
                 body.put("imageMime", "image/jpeg")
             }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
             val code = conn.responseCode
             val text = if (code in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -222,40 +217,26 @@ class AiRepository {
         } finally { runCatching { conn?.disconnect() } }
     }
 
-    // ViewModel passes: question (raw), bibleContext (verses only), translation, wantsSources (bool)
-    // Repository builds the full message for Worker. No prompt instructions in ViewModel.
+    // ViewModel passes: question (raw), biblePassage (pure verses), translation, wantsSources NOT needed here -
+    // Worker detects wantsSources from message itself. No prompt building here.
     fun askStreaming(
         question: String,
         currentRef: String,
         history: List<MessageEntity>,
         image: Bitmap?,
-        bibleContext: String,
+        biblePassage: String,
         translation: String = "NKJV",
-        wantsSources: Boolean = false,
         model: String = "",
         provider: String = ""
     ): Flow<String> = flow {
         try {
-            // Build Worker message here, not in ViewModel.
-            // Facts only: current reading ref + attached passage + question.
-            // Worker owns format, sources, quotes rules.
-            val sb = StringBuilder()
-            if (bibleContext.isNotBlank()) {
-                if (currentRef.isNotBlank()) sb.append("User is currently reading $currentRef.\n\n")
-                sb.append("Attached Passage (NKJV from local Bible DB):\n")
-                sb.append(bibleContext.trim()).append("\n\n")
-            } else if (currentRef.isNotBlank()) {
-                sb.append("User is currently reading $currentRef.\n\n")
-            }
-            sb.append("User: $question")
-            val message = sb.toString()
             val imageBase64 = bitmapToBase64(image)
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }
             selectedModel = useModel
             selectedProvider = useProvider
             val (answer, returnedProvider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(message, history, imageBase64, translation = translation, bibleContext = bibleContext, currentRef = currentRef, wantsSources = wantsSources, model = useModel, provider = useProvider)
+                callWorker(question, history, imageBase64, translation, biblePassage, currentRef, model = useModel, provider = useProvider)
             } ?: throw Exception("Timeout")
             lastProvider = returnedProvider.ifBlank { useModel }
             val cleaned = answer.trim()
@@ -275,10 +256,11 @@ class AiRepository {
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null, model: String = "", provider: String = ""): Result<String> {
         return try {
+            val imageBase64 = bitmapToBase64(image)
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }
             val (answer, returnedProvider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(prompt, emptyList(), bitmapToBase64(image), translation = "NKJV", bibleContext = "", currentRef = "", wantsSources = false, model = useModel, provider = useProvider)
+                callWorker(prompt, emptyList(), imageBase64, "NKJV", "", "", model = useModel, provider = useProvider)
             } ?: throw Exception("Timeout")
             lastProvider = returnedProvider.ifBlank { useModel }
             Result.success(answer.trim())
