@@ -108,10 +108,7 @@ private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
-// FIXED: Show only provider - Groq / Gemini / OpenRouter
-// Groq = openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b
-// Gemini = gemini-4-hydrogen, gemini-3.5-flash-lite
-// OpenRouter = nvidia/nemotron-3-ultra-550b-a55b:free, openrouter/free
+// Provider only - Groq / Gemini / OpenRouter - from Worker
 private fun prettyProviderName(provider: String): String {
     val lower = provider.lowercase()
     return when {
@@ -193,9 +190,8 @@ fun AiChatScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshModels(context)
-    }
+    // REMOVED: Model picker - App is always Auto, Worker uses priority
+    // No refreshModels() needed - no picker to fill
 
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
@@ -278,39 +274,9 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().background(LightGray),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(state.availableModels) { modelLabel ->
-                    val isSelected = modelLabel == state.selectedModel
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            if (!isSelected) viewModel.setSelectedModel(modelLabel)
-                        },
-                        label = {
-                            Text(
-                                text = modelLabel,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = if (isSelected) Gold else White,
-                            labelColor = if (isSelected) Color.Black else Color.DarkGray,
-                            selectedContainerColor = Gold,
-                            selectedLabelColor = Color.Black
-                        ),
-                        border = null
-                    )
-                }
-            }
+            // REMOVED: Model picker LazyRow - no picker, always Auto
 
+            // Translation picker only - kept
             LazyRow(
                 modifier = Modifier.fillMaxWidth().background(LightGray),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -399,6 +365,7 @@ fun AiChatScreen(
                                 }
                             }
                         }
+                        // Provider indication - kept, shows Groq / Gemini / OpenRouter under every AI message
                         if (!message.isUser) {
                             Row(modifier = Modifier.padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { copyText(message.text) }, modifier = Modifier.size(28.dp)) {
@@ -492,7 +459,7 @@ fun AiChatScreen(
                                 ref = state.currentBibleRef,
                                 image = selectedImageUri?.let { uriToBitmap(it) },
                                 translation = state.currentTranslation,
-                                model = state.selectedModel
+                                model = "Auto" // Always Auto - Worker uses priority
                             )
                             input = ""
                             selectedImageUri = null
