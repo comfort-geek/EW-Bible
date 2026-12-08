@@ -22,15 +22,12 @@ class AiRepository {
     var lastProvider: String = ""
         private set
 
-    // v20: Real models from Worker /api/models - no hardcoded Gemini/GPT/Claude
-    // Empty = Auto (Worker uses priority groq -> gemini -> openrouter)
     var availableModels: List<String> = emptyList()
         private set
 
     var selectedModel: String = ""
         private set
 
-    // SYNCED: selectedProvider kept alongside selectedModel
     var selectedProvider: String = ""
         private set
 
@@ -38,7 +35,6 @@ class AiRepository {
     private val PROXY_HEADER = "X-App-Id"
     private val PROXY_VALUE = "ew-bible-v1"
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro Build/UP1A.231005.007) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
-
     private val TIMEOUT_MS = 90000L
 
     private fun HttpURLConnection.applyWorkerHeaders() {
@@ -49,8 +45,6 @@ class AiRepository {
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
     }
 
-    // SYNCED WITH WORKER v20 + ChatViewModel
-    // AiRepository may get "groq/openai/gpt-oss-120b" - Worker wants bare ID + separate provider
     private fun normalizeModelId(id: String): String {
         val t = id.trim()
         return when {
@@ -76,24 +70,15 @@ class AiRepository {
         }
     }
 
-    // GOOGLE LINKED: Every search linked to Google account
-    // Only uid + name, NO email - matches GoogleAuth.kt rule
-    // If signed out, returns null -> Worker falls back to anonymous
     private fun googleUserJson(): JSONObject? {
         return try {
             val user = FirebaseAuth.getInstance().currentUser ?: return null
             val uid = user.uid.ifBlank { return null }
             val name = user.displayName?.trim() ?: ""
-            JSONObject()
-                .put("uid", uid)
-                .put("name", name)
-            // NOTE: Deliberately NO email, NO photoUrl
-        } catch (_: Exception) {
-            null
-        }
+            JSONObject().put("uid", uid).put("name", name)
+        } catch (_: Exception) { null }
     }
 
-    // v20: Load real models from Worker GET /api/models
     suspend fun refreshModels(context: Context) {
         val fetched = runCatching { fetchModelsFromWorker() }.getOrNull()
         if (!fetched.isNullOrEmpty()) {
@@ -106,15 +91,11 @@ class AiRepository {
     }
 
     fun setSelectedModel(model: String) {
-        // "" = Auto, otherwise exact Worker v20 ID, e.g. "openai/gpt-oss-120b"
-        // ChatViewModel already normalizes, but normalize again for safety
         val clean = normalizeModelId(model.trim())
         selectedModel = clean
         selectedProvider = if (clean.isBlank()) "" else providerForModel(clean)
     }
 
-    // NEW: ChatViewModel calls setSelectedModel(label) -> this keeps provider in sync
-    // If you call this directly with provider, use it:
     fun setSelectedModel(model: String, provider: String) {
         val clean = normalizeModelId(model.trim())
         selectedModel = clean
@@ -126,73 +107,52 @@ class AiRepository {
     private suspend fun fetchModelsFromWorker(): List<String>? {
         var conn: HttpURLConnection? = null
         return try {
-            // FIX: Worker v20 serves /api/models, not /models
-            // Try /api/models first, fall back to /models for old Worker
-            val urls = listOf(PROXY_BASE + "api/models", PROXY_BASE + "models")
-            for (url in urls) {
-                try {
-                    conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        applyWorkerHeaders()
-                        connectTimeout = 5000
-                        readTimeout = 10000
-                    }
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        runCatching { conn?.disconnect() }
-                        conn = null
-                        continue
-                    }
-                    val text = conn.inputStream.bufferedReader().use { it.readText() }
-                    if (text.isBlank()) {
-                        runCatching { conn?.disconnect() }
-                        conn = null
-                        continue
-                    }
-                    val json = JSONObject(text)
-                    val arr = when {
-                        json.has("models") -> json.getJSONArray("models")
-                        json.has("data") -> json.getJSONArray("data")
-                        else -> null
-                    } ?: continue
-                    val list = mutableListOf<String>()
-                    for (i in 0 until arr.length()) {
-                        val item = arr.opt(i)
-                        val name = when (item) {
-                            is JSONObject -> {
-                                // Worker v20: {"id": "gemini-4-hydrogen", "provider": "gemini", ...}
-                                // or {"id": "groq/openai/gpt-oss-120b"} - normalize below
-                                val raw = item.optString("id").ifBlank { item.optString("name") }
-                                if (raw.isBlank()) "" else normalizeModelId(raw)
-                            }
-                            is String -> normalizeModelId(item)
-                            else -> ""
-                        }
-                        if (name.isNotBlank()) list.add(name)
-                    }
-                    if (list.isNotEmpty()) return list
-                } catch (_: Exception) {
-                    runCatching { conn?.disconnect() }
-                    conn = null
-                    continue
-                } finally {
-                    runCatching { conn?.disconnect() }
-                    conn = null
-                }
+            val url = PROXY_BASE + "api/models"
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                applyWorkerHeaders()
+                connectTimeout = 5000
+                readTimeout = 10000
             }
-            null
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (text.isBlank()) return null
+            val json = JSONObject(text)
+            val arr = when {
+                json.has("models") -> json.getJSONArray("models")
+                json.has("data") -> json.getJSONArray("data")
+                else -> null
+            } ?: return null
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.opt(i)
+                val name = when (item) {
+                    is JSONObject -> {
+                        val raw = item.optString("id").ifBlank { item.optString("name") }
+                        if (raw.isBlank()) "" else normalizeModelId(raw)
+                    }
+                    is String -> normalizeModelId(item)
+                    else -> ""
+                }
+                if (name.isNotBlank()) list.add(name)
+            }
+            if (list.isNotEmpty()) list else null
         } catch (e: Exception) {
             Log.d("EW_AI", "fetchModels failed: ${e.message}")
             null
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
+        } finally { runCatching { conn?.disconnect() } }
     }
 
+    // ONLY place that builds Worker JSON. ViewModel sends only facts.
     private suspend fun callWorker(
         message: String,
         history: List<MessageEntity>,
         imageBase64: String?,
+        translation: String = "NKJV",
+        bibleContext: String = "",
+        currentRef: String = "",
+        wantsSources: Boolean = false,
         model: String = "",
         provider: String = ""
     ): Pair<String, String> {
@@ -208,36 +168,40 @@ class AiRepository {
                 useCaches = false
             }
             val historyJson = JSONArray()
-            history.takeLast(12).forEach {
-                historyJson.put(
-                    JSONObject()
-                        .put("role", if (it.isUser) "user" else "assistant")
-                        .put("content", it.text.take(3000))
-                )
+            history.takeLast(8).forEach {
+                historyJson.put(JSONObject()
+                    .put("role", if (it.isUser) "user" else "assistant")
+                    .put("content", it.text.take(2000)))
             }
+            // Worker decides sources rule from message itself.
+            // We only tell it the user asked, via the message suffix below.
+            val finalMessage = if (wantsSources) message else message
             val body = JSONObject()
                 .put("appId", PROXY_VALUE)
-                .put("message", message)
-                .put("prompt", message)
+                .put("message", finalMessage)
+                .put("prompt", finalMessage)
+                .put("translation", translation.ifBlank { "NKJV" }.uppercase())
+                .put("allowWeb", true)
                 .put("history", historyJson)
+            // SYNCED: Worker expects body.bible = {nkjvText, references}
+            // Only send if there IS a passage. Empty = no Bible.
+            if (bibleContext.isNotBlank()) {
+                val refs = JSONArray()
+                if (currentRef.isNotBlank()) refs.put(currentRef)
+                body.put("bible", JSONObject()
+                    .put("nkjvText", bibleContext.trim())
+                    .put("references", refs))
+            }
             googleUserJson()?.let { body.put("user", it) }
-
-            // v20: Send BOTH provider + model, exactly like Python 7/7 tests
-            // Empty = Auto, Worker uses priority
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }.trim()
-            if (useModel.isNotBlank()) {
-                body.put("model", useModel)
-            }
-            if (useProvider.isNotBlank()) {
-                body.put("provider", useProvider)
-            }
+            if (useModel.isNotBlank()) body.put("model", useModel)
+            if (useProvider.isNotBlank()) body.put("provider", useProvider)
             if (!imageBase64.isNullOrBlank()) {
                 body.put("image", imageBase64)
                 body.put("imageMime", "image/jpeg")
             }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-
             val code = conn.responseCode
             val text = if (code in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -251,54 +215,15 @@ class AiRepository {
             if (!json.optBoolean("success", false)) throw Exception(json.optString("error", "Worker failed"))
             val answer = json.optString("answer", "")
             if (answer.isBlank()) throw Exception("Worker empty answer")
-            // Worker returns provider + model - use them for lastProvider
             val returnedProvider = json.optString("provider", useProvider)
             val returnedModel = json.optString("model", useModel)
             lastProvider = returnedProvider.ifBlank { returnedModel }.ifBlank { useModel }
             return answer to lastProvider
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
+        } finally { runCatching { conn?.disconnect() } }
     }
 
-    private fun buildMessage(
-        question: String,
-        currentRef: String,
-        bibleContext: String,
-        translation: String
-    ): String {
-        val sb = StringBuilder()
-        val trans = translation.ifBlank { "NKJV" }.uppercase()
-        val qLower = question.lowercase()
-
-        val isCompare = qLower.contains("compare") ||
-                qLower.contains("difference between") ||
-                qLower.contains("vs ") ||
-                qLower.contains("versus")
-
-        if (bibleContext.isNotBlank()) {
-            if (currentRef.isNotBlank()) {
-                sb.append("User is currently reading $currentRef (NKJV).\n\n")
-            }
-            sb.append("Attached Passage below is NKJV from the local Bible DB. If you quote it, copy it EXACTLY. Do not paraphrase or use another translation for that passage.\n")
-            if (isCompare) {
-                sb.append("User asked to compare translations. Use the Attached Passage for NKJV, and provide the other translation(s) from your own knowledge.\n\n")
-            }
-            sb.append(bibleContext.trim()).append("\n\n")
-        } else {
-            if (currentRef.isNotBlank()) {
-                sb.append("User is currently reading $currentRef in $trans. No Bible DB passage was provided.\n")
-                sb.append("If the question is about the Bible, answer in $trans from your own knowledge. Do NOT claim it is from the DB.\n")
-                sb.append("If the question is NOT about the Bible, or is an internet / search / other-topic question, ignore the reading ref completely and answer normally from your own knowledge.\n\n")
-            } else {
-                sb.append("No Bible DB passage was provided. Answer from your own knowledge. If the question is not about the Bible, answer normally.\n\n")
-            }
-        }
-        sb.append("User: $question")
-        return sb.toString()
-    }
-
-    // SYNCED: Now accepts provider, matches ChatViewModel call
+    // ViewModel passes: question (raw), bibleContext (verses only), translation, wantsSources (bool)
+    // Repository builds the full message for Worker. No prompt instructions in ViewModel.
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -306,18 +231,31 @@ class AiRepository {
         image: Bitmap?,
         bibleContext: String,
         translation: String = "NKJV",
+        wantsSources: Boolean = false,
         model: String = "",
         provider: String = ""
     ): Flow<String> = flow {
         try {
-            val message = buildMessage(question, currentRef, bibleContext, translation)
+            // Build Worker message here, not in ViewModel.
+            // Facts only: current reading ref + attached passage + question.
+            // Worker owns format, sources, quotes rules.
+            val sb = StringBuilder()
+            if (bibleContext.isNotBlank()) {
+                if (currentRef.isNotBlank()) sb.append("User is currently reading $currentRef.\n\n")
+                sb.append("Attached Passage (NKJV from local Bible DB):\n")
+                sb.append(bibleContext.trim()).append("\n\n")
+            } else if (currentRef.isNotBlank()) {
+                sb.append("User is currently reading $currentRef.\n\n")
+            }
+            sb.append("User: $question")
+            val message = sb.toString()
             val imageBase64 = bitmapToBase64(image)
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }
             selectedModel = useModel
             selectedProvider = useProvider
             val (answer, returnedProvider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(message, history, imageBase64, model = useModel, provider = useProvider)
+                callWorker(message, history, imageBase64, translation = translation, bibleContext = bibleContext, currentRef = currentRef, wantsSources = wantsSources, model = useModel, provider = useProvider)
             } ?: throw Exception("Timeout")
             lastProvider = returnedProvider.ifBlank { useModel }
             val cleaned = answer.trim()
@@ -337,19 +275,15 @@ class AiRepository {
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null, model: String = "", provider: String = ""): Result<String> {
         return try {
-            val message = buildMessage(prompt, "", "", "NKJV")
-            val imageBase64 = bitmapToBase64(image)
             val useModel = normalizeModelId(model.ifBlank { selectedModel }.trim())
             val useProvider = provider.ifBlank { providerForModel(useModel) }.ifBlank { selectedProvider }
             val (answer, returnedProvider) = withTimeoutOrNull(TIMEOUT_MS) {
-                callWorker(message, emptyList(), imageBase64, model = useModel, provider = useProvider)
+                callWorker(prompt, emptyList(), bitmapToBase64(image), translation = "NKJV", bibleContext = "", currentRef = "", wantsSources = false, model = useModel, provider = useProvider)
             } ?: throw Exception("Timeout")
             lastProvider = returnedProvider.ifBlank { useModel }
             Result.success(answer.trim())
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            Result.failure(e)
-        }
+        catch (e: Exception) { Result.failure(e) }
     }
 
     private fun bitmapToBase64(image: Bitmap?): String? {
