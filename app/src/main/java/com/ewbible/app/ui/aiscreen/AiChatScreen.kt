@@ -108,19 +108,20 @@ private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
-// SYNCED: Friendly name for provider/model shown under AI messages
+// FIXED: Show only provider - Groq / Gemini / OpenRouter
+// Groq = openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b
+// Gemini = gemini-4-hydrogen, gemini-3.5-flash-lite
+// OpenRouter = nvidia/nemotron-3-ultra-550b-a55b:free, openrouter/free
 private fun prettyProviderName(provider: String): String {
     val lower = provider.lowercase()
     return when {
-        "hydrogen" in lower -> "Gemini 4 Hydrogen"
-        "flash-lite" in lower -> "Gemini 3.5 Flash Lite"
-        "120b" in lower -> "GPT OSS 120B"
-        "qwen" in lower -> "Qwen 3.8"
-        "20b" in lower -> "GPT OSS 20B"
-        "nemotron" in lower -> "Nemotron 3 Ultra"
-        "openrouter" in lower -> "OpenRouter"
         "gemini" in lower -> "Gemini"
         "groq" in lower -> "Groq"
+        "openai/gpt-oss" in lower -> "Groq"
+        "qwen" in lower -> "Groq"
+        "gpt-oss" in lower -> "Groq"
+        "openrouter" in lower -> "OpenRouter"
+        "nvidia" in lower -> "OpenRouter"
         else -> provider
     }
 }
@@ -192,7 +193,6 @@ fun AiChatScreen(
         }
     }
 
-    // SYNCED: Load real models from Worker /models - otherwise picker stays ["Auto"]
     LaunchedEffect(Unit) {
         viewModel.refreshModels(context)
     }
@@ -278,7 +278,6 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-            // SYNCED: MODEL PICKER - Worker v20, 7 models + Auto
             LazyRow(
                 modifier = Modifier.fillMaxWidth().background(LightGray),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
