@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.BibleTranslationEntity
 import com.ewbible.app.data.entity.BookEntity
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.HighlightEntity
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface BibleDao {
 
-    // --- Bible / Books ---
+    // --- Bible / Books - NKJV ONLY, original table, NO translation column ---
     @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
     fun getVerses(bookId: Int, chapter: Int): Flow<List<BibleEntity>>
 
@@ -31,9 +32,31 @@ interface BibleDao {
     @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC")
     suspend fun getAllVersesSync(): List<BibleEntity>
 
+    // NEW: Save Worker-fetched NKJV chapter for offline - REPLACE is safe here, NKJV only
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVerses(verses: List<BibleEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVerse(verse: BibleEntity)
+
+    // --- Other translations - SEPARATE table, never touches NKJV table ---
+    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
+    fun getTranslationVerses(translation: String, bookId: Int, chapter: Int): Flow<List<BibleTranslationEntity>>
+
+    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
+    suspend fun getTranslationVersesSync(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity>
+
+    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
+    suspend fun getTranslationVerse(translation: String, bookId: Int, chapter: Int, verse: Int): BibleTranslationEntity?
+
+    // NEW: Save Worker-fetched other-translation chapter for offline
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTranslationVerses(verses: List<BibleTranslationEntity>)
+
+    @Query("SELECT DISTINCT translation FROM bible_translations ORDER BY translation ASC")
+    suspend fun getCachedTranslations(): List<String>
+
     // --- Search - DAO does filtering, NOT the UI ---
-    // LIKE is case-insensitive in SQLite, LIMIT 100 keeps it instant
-    // Before: SearchTab filtered 31k verses on main thread per keystroke
     @Query("SELECT * FROM bible WHERE text LIKE '%' || :query || '%' ORDER BY book_id ASC, chapter ASC, verse ASC LIMIT 100")
     suspend fun searchVerses(query: String): List<BibleEntity>
 
