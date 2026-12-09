@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
@@ -29,9 +30,9 @@ import java.io.FileOutputStream
         MessageEntity::class,
         NoteEntity::class,
         ReadingPlanProgressEntity::class,
-        BibleTranslationEntity::class // NEW: other translations, separate from NKJV `bible` table
+        BibleTranslationEntity::class // other translations, separate from NKJV `bible` table
     ],
-    version = 3, // KEPT at 3 as you said - no bump, no Migration
+    version = 4, // 3 -> 4 for bible_translations
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +42,20 @@ abstract class AppDatabase : RoomDatabase() {
         private const val TAG = "AppDatabase"
         private const val DATABASE_NAME = "ewbible.db"
         private const val SEED_ASSET = "ewbible_seed.db"
+
+        // Migration 3 -> 4: add bible_translations table only
+        // Does NOT touch bible / chats / notes / highlights - no data loss
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bible_translations` " +
+                    "(`translation` TEXT NOT NULL, `book_id` INTEGER NOT NULL, " +
+                    "`chapter` INTEGER NOT NULL, `verse` INTEGER NOT NULL, " +
+                    "`text` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`translation`, `book_id`, `chapter`, `verse`))"
+                )
+            }
+        }
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -56,7 +71,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .fallbackToDestructiveMigration(true)
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigration(true) // safety only, migration should handle 3->4
                     .build()
 
                 try {
