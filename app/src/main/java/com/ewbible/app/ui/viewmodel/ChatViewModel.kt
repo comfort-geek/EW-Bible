@@ -9,6 +9,7 @@ import com.ewbible.app.data.entity.BibleTranslationEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.MessageEntity
+import com.ewbible.app.data.sync.CloudMessage
 import com.ewbible.app.data.sync.SyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,6 @@ private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
 
-// Translations user can ASK for - not switch in Bible screen, ask in chat
 private val ASKABLE_TRANSLATIONS = listOf("NKJV", "KJV", "ESV", "NIV", "CSB", "NLT", "NASB")
 private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""", RegexOption.IGNORE_CASE)
 
@@ -89,7 +89,55 @@ class ChatViewModel(
     }
 
     init {
-        viewModelScope.launch { loadChats(); restoreLastChat() }
+        viewModelScope.launch { loadChats(); restoreLastChat(); syncChatsFromCloud() }
+    }
+
+    // SYNC A: Download chats from cloud on open - Phone 2 gets Phone 1 chats
+    fun syncChatsFromCloud() {
+        val mgr = syncManager ?: return
+        viewModelScope.launch {
+            val cloudChats = mgr.getChatList().getOrNull() ?: return@launch
+            val localChats = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+            val localIds = localChats.map { it.id.toString() }.toSet()
+            for (cloud in cloudChats) {
+                val localId = cloud.chatId.toIntOrNull() ?: continue
+                if (cloud.chatId !in localIds) {
+                    runCatching {
+                        bibleDao.insertChat(ChatEntity(
+                            id = localId,
+                            title = cloud.title.ifBlank { cloud.bibleRef.ifBlank { "New Chat" } },
+                            ref = cloud.bibleRef,
+                            createdAt = cloud.createdAt
+                        ))
+                    }
+                }
+                val cloudMsgs = mgr.getMessages(cloud.chatId).getOrNull() ?: continue
+                val localMsgs = runCatching { bibleDao.getMessagesForChatSync(localId) }.getOrDefault(emptyList())
+                val localSet = localMsgs.map { it.text to it.isUser }.toSet()
+                for (cm in cloudMsgs) {
+                    val isUser = cm.role == "user"
+                    if ((cm.text to isUser) !in localSet) {
+                        runCatching {
+                            bibleDao.insertMessage(MessageEntity(
+                                chatId = localId,
+                                text = cm.text,
+                                isUser = isUser,
+                                timestamp = cm.timestamp
+                            ))
+                        }
+                    }
+                }
+            }
+            loadChats()
+            // If current chat was empty but now has cloud messages, reload it
+            val cur = _state.value.currentChatId
+            if (cur != null) {
+                val msgs = msgsMap(cur)
+                if (msgs.isNotEmpty() && _state.value.messages.isEmpty()) {
+                    _state.update { it.copy(messages = msgs) }
+                }
+            }
+        }
     }
 
     private suspend fun restoreLastChat() {
@@ -201,6 +249,8 @@ class ChatViewModel(
     fun deleteChat(chatId: Int) {
         viewModelScope.launch {
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
+            // SYNC A: delete cloud too
+            runCatching { syncManager?.deleteChat(chatId.toString()) }
             if (_state.value.currentChatId == chatId) {
                 val remaining = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
                 val next = remaining.maxByOrNull { it.createdAt }
@@ -220,9 +270,6 @@ class ChatViewModel(
         if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
-        // FIX: Asked translation wins for THIS message only.
-        // "John 3:16 in ESV" -> ESV even if screen is NKJV.
-        // No mention -> use screen translation (NKJV).
         val askedTrans = detectAskedTranslation(q) ?: useTranslation
         bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
         _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
@@ -234,10 +281,15 @@ class ChatViewModel(
                 loadChats()
             }
             val finalChatId = chatId ?: return@launch
+            // SYNC A: upload chat to cloud so other phone gets it
+            runCatching { syncManager?.createChat(chatId = finalChatId.toString(), title = if (useRef.isNotBlank()) useRef else "New Chat", bibleRef = useRef, translation = askedTrans) }
             val displayQuestion = if (q.isNotBlank()) q else "Describe this image in detail."
             val userMsg = ChatMessage(text = displayQuestion, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
-            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = System.currentTimeMillis())) }
+            val userTs = System.currentTimeMillis()
+            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = userTs)) }
+            // SYNC A: upload user message
+            runCatching { syncManager?.uploadMessage(finalChatId.toString(), CloudMessage(messageId = "u_$userTs", chatId = finalChatId.toString(), role = "user", text = displayQuestion, bibleRef = useRef, timestamp = userTs)) }
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(8)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
@@ -245,7 +297,6 @@ class ChatViewModel(
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
-            // FIX: Pass askedTrans so passage + AI prompt use SAME translation.
             val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, askedTrans) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
@@ -260,22 +311,21 @@ class ChatViewModel(
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
-            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
+            val aiTs = System.currentTimeMillis()
+            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) }
+            // SYNC A: upload AI message
+            runCatching { syncManager?.uploadMessage(finalChatId.toString(), CloudMessage(messageId = "a_$aiTs", chatId = finalChatId.toString(), role = "assistant", text = aiText, bibleRef = useRef, timestamp = aiTs)) }
             runCatching { val e = bibleDao.getChatById(finalChatId) ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) bibleDao.updateChat(e.copy(title = q.take(50))) }
             loadChats()
         }
     }
 
-    // Detect translation user ASKED for: "in ESV", "ESV version", "give me NIV"
-    // If none, returns null -> use NKJV default. If user asks NKJV, returns NKJV.
     private fun detectAskedTranslation(question: String): String? {
         val match = TRANSLATION_REGEX.find(question) ?: return null
         val found = match.value.uppercase()
         return if (found in ASKABLE_TRANSLATIONS) found else null
     }
 
-    // Fetch other translation from Worker + save to bible_translations for offline next time
-    // NEVER saves into `bible` table - that would overwrite NKJV.
     private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
         try {
             val bookName = BookCatalog.name(bookId)
@@ -313,16 +363,13 @@ class ChatViewModel(
         } catch (_: Exception) { emptyList() }
     }
 
-    // Get passage in asked translation: check bible_translations first (offline), else Worker -> save
     private suspend fun buildOnePassageInTranslation(ref: String, translation: String): String {
         val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return ""
         val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
         val vFrom = verseFrom ?: 1
         val vTo = verseTo ?: verseFrom ?: 200
-        // 1. Check shelf first - offline
         var rows = runCatching { bibleDao.getTranslationVersesSync(translation, bookId, chapter) }.getOrDefault(emptyList())
             .filter { it.verse in vFrom..vTo }
-        // 2. Not on shelf? Fetch from Worker + save
         if (rows.isEmpty()) {
             val fetched = fetchTranslationFromWorker(translation, bookId, chapter)
             if (fetched.isNotEmpty()) {
@@ -349,15 +396,10 @@ class ChatViewModel(
             qLower.contains("prayer") || qLower.contains("psalm") || qLower.contains("gospel") ||
             qLower.contains("nkjv") || qLower.contains("niv") || qLower.contains("esv") || qLower.contains("csb") || qLower.contains("kjv")
         if (!isBibleTopic && !isCompare) return ""
-
-        // FIX: `translation` param here is ALREADY askedTrans from send(), no need to re-detect.
-        // Use it directly so passage and AI always match.
         val askedTranslation = translation.ifBlank { "NKJV" }.uppercase()
-
         return runCatching {
             val sb = StringBuilder()
             val allRefs = extractAllVerseRefs(question)
-            // If asked translation is NOT NKJV, use bible_translations table (Worker + save)
             val useOtherTranslation = askedTranslation != "NKJV"
             if (isAboutThisPassage && screenRef.isNotBlank()) {
                 val b = if (useOtherTranslation) runCatching { buildOnePassageInTranslation(screenRef, askedTranslation) }.getOrDefault("")
@@ -370,7 +412,6 @@ class ChatViewModel(
                     if (b.isNotBlank()) sb.append(b).append("\n\n")
                 }
             } else if (isBibleTopic) {
-                // No specific ref, keyword search stays NKJV (local DB)
                 val searched = runCatching { searchBibleByKeywords(question) }.getOrDefault("")
                 if (searched.isNotBlank()) sb.append(searched).append("\n\n")
             }
