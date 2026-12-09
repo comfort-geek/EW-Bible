@@ -45,7 +45,7 @@ data class ChatState(
     val streamingText: String = "",
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV"
-    // REMOVED: availableModels / selectedModel - no picker, always Auto
+    // REMOVED: availableModels / selectedModel - no picker, always Auto, Worker decides
 )
 
 class ChatViewModel(
@@ -61,7 +61,10 @@ class ChatViewModel(
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
 
-    // Provider only: Groq / Gemini / OpenRouter
+    // Provider only - matches Worker: Groq / Gemini / OpenRouter
+    // Worker /ai/vision fallback: Gemini (gemini-4-hydrogen) -> Groq Qwen (qwen/qwen3.8-27b)
+    // Worker returns provider + fallback field, repo exposes lastProvider, we just display it.
+    // Do NOT do fallback here - Worker already does it in 1 call.
     private fun prettyProviderName(provider: String): String {
         val lower = provider.lowercase()
         return when {
@@ -135,7 +138,8 @@ class ChatViewModel(
     }
 
     // REMOVED: refreshModels(), prettyLabel(), toWorkerModel(), providerForModel(), setSelectedModel()
-    // No picker - App is always Auto, Worker uses priority Groq -> Gemini -> OpenRouter
+    // No picker - App is always Auto, Worker uses priority GPT -> Gemini -> OpenRouter for text,
+    // Gemini -> Qwen for vision
 
     fun loadChats() {
         viewModelScope.launch {
@@ -205,8 +209,13 @@ class ChatViewModel(
         }
     }
 
-    fun send(question: String, ref: String, image: Bitmap?, translation: String) {
-        val q = question.trim(); if (q.isBlank()) return; if (_state.value.isLoading) return
+    // FIXED: Added model param to match AiChatScreen call: viewModel.send(..., model = "Auto")
+    // Model is ignored - Worker decides: /ai/text = GPT first, /ai/vision = Gemini -> Qwen fallback
+    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto") {
+        val q = question.trim()
+        // Allow image-only send (question can be blank if image present) - matches Screen logic
+        if (q.isBlank() && image == null) return
+        if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
         bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
@@ -219,9 +228,10 @@ class ChatViewModel(
                 loadChats()
             }
             val finalChatId = chatId ?: return@launch
-            val userMsg = ChatMessage(text = q, isUser = true)
+            val displayQuestion = if (q.isNotBlank()) q else "Describe this image in detail."
+            val userMsg = ChatMessage(text = displayQuestion, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
-            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = q, isUser = true, timestamp = System.currentTimeMillis())) }
+            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = System.currentTimeMillis())) }
             val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
             val history = allHistory.dropLast(1).takeLast(8)
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
@@ -233,6 +243,7 @@ class ChatViewModel(
             val aiBuilder = StringBuilder()
             try {
                 // Always Auto - no model / provider sent, Worker uses priority
+                // Text: POST /ai/text (GPT first) | Image: POST /ai/vision (Gemini -> Qwen fallback, 1 call)
                 aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
@@ -242,7 +253,8 @@ class ChatViewModel(
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-            // Provider only: Groq / Gemini / OpenRouter
+            // Provider only: Groq / Gemini / OpenRouter - from Worker result.provider
+            // If vision fallback happened, Worker returns provider=groq, model=qwen/qwen3.8-27b, fallback=qwen
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
