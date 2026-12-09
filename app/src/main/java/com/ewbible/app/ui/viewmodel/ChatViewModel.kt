@@ -220,6 +220,10 @@ class ChatViewModel(
         if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
+        // FIX: Asked translation wins for THIS message only.
+        // "John 3:16 in ESV" -> ESV even if screen is NKJV.
+        // No mention -> use screen translation (NKJV).
+        val askedTrans = detectAskedTranslation(q) ?: useTranslation
         bibleRef = useRef; pendingScreenRef = useRef; chatTranslation = useTranslation
         _state.update { it.copy(currentBibleRef = useRef, currentTranslation = useTranslation) }
         viewModelScope.launch {
@@ -241,12 +245,11 @@ class ChatViewModel(
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
-            // NEW: If user ASKS for ESV/NIV/etc, use that translation for the passage. Else NKJV.
-            // Bible screen stays NKJV, chat fetches on-demand only when asked.
-            val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, useTranslation) }.getOrDefault("")
+            // FIX: Pass askedTrans so passage + AI prompt use SAME translation.
+            val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, askedTrans) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation).collect { chunk ->
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = askedTrans).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
                         val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
@@ -347,8 +350,9 @@ class ChatViewModel(
             qLower.contains("nkjv") || qLower.contains("niv") || qLower.contains("esv") || qLower.contains("csb") || qLower.contains("kjv")
         if (!isBibleTopic && !isCompare) return ""
 
-        // NEW: Asked translation wins. "John 3:16 in ESV" -> ESV. No mention -> NKJV (screen translation).
-        val askedTranslation = detectAskedTranslation(question) ?: translation.ifBlank { "NKJV" }.uppercase()
+        // FIX: `translation` param here is ALREADY askedTrans from send(), no need to re-detect.
+        // Use it directly so passage and AI always match.
+        val askedTranslation = translation.ifBlank { "NKJV" }.uppercase()
 
         return runCatching {
             val sb = StringBuilder()
