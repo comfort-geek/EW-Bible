@@ -8,6 +8,7 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.entity.BibleEntity
+import com.ewbible.app.data.entity.BibleTranslationEntity
 import com.ewbible.app.data.entity.BookEntity
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.CommentaryEntity
@@ -27,9 +28,10 @@ import java.io.FileOutputStream
         HighlightEntity::class,
         MessageEntity::class,
         NoteEntity::class,
-        ReadingPlanProgressEntity::class
+        ReadingPlanProgressEntity::class,
+        BibleTranslationEntity::class // NEW: other translations, separate from NKJV `bible` table
     ],
-    version = 3,
+    version = 3, // KEPT at 3 as you said - no bump, no Migration
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
