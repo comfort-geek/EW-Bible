@@ -5,15 +5,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
 import com.ewbible.app.data.dao.BibleDao
+import com.ewbible.app.data.entity.BibleTranslationEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.entity.ChatEntity
 import com.ewbible.app.data.entity.MessageEntity
 import com.ewbible.app.data.sync.SyncManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 private val BR_REGEX = Regex("(?i)<br[^>]*>")
 private val BLOCK_END_REGEX = Regex("(?i)</(p|div|h[1-6]|li)>")
@@ -27,6 +34,10 @@ private val URL_REGEX = Regex("""https?://[^\s)>\]]+""")
 private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
+
+// Translations user can ASK for - not switch in Bible screen, ask in chat
+private val ASKABLE_TRANSLATIONS = listOf("NKJV", "KJV", "ESV", "NIV", "CSB", "NLT", "NASB")
+private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""", RegexOption.IGNORE_CASE)
 
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
@@ -45,7 +56,6 @@ data class ChatState(
     val streamingText: String = "",
     val currentBibleRef: String = "",
     val currentTranslation: String = "NKJV"
-    // REMOVED: availableModels / selectedModel - no picker, always Auto, Worker decides
 )
 
 class ChatViewModel(
@@ -61,10 +71,9 @@ class ChatViewModel(
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
 
-    // Provider only - matches Worker: Groq / Gemini / OpenRouter
-    // Worker /ai/vision fallback: Gemini (gemini-4-hydrogen) -> Groq Qwen (qwen/qwen3.8-27b)
-    // Worker returns provider + fallback field, repo exposes lastProvider, we just display it.
-    // Do NOT do fallback here - Worker already does it in 1 call.
+    private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
+    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
+
     private fun prettyProviderName(provider: String): String {
         val lower = provider.lowercase()
         return when {
@@ -137,10 +146,6 @@ class ChatViewModel(
         if (translation.isNotBlank()) setChatTranslation(translation)
     }
 
-    // REMOVED: refreshModels(), prettyLabel(), toWorkerModel(), providerForModel(), setSelectedModel()
-    // No picker - App is always Auto, Worker uses priority GPT -> Gemini -> OpenRouter for text,
-    // Gemini -> Qwen for vision
-
     fun loadChats() {
         viewModelScope.launch {
             val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
@@ -209,11 +214,8 @@ class ChatViewModel(
         }
     }
 
-    // FIXED: Added model param to match AiChatScreen call: viewModel.send(..., model = "Auto")
-    // Model is ignored - Worker decides: /ai/text = GPT first, /ai/vision = Gemini -> Qwen fallback
     fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto") {
         val q = question.trim()
-        // Allow image-only send (question can be blank if image present) - matches Screen logic
         if (q.isBlank() && image == null) return
         if (_state.value.isLoading) return
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
@@ -239,11 +241,11 @@ class ChatViewModel(
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
+            // NEW: If user ASKS for ESV/NIV/etc, use that translation for the passage. Else NKJV.
+            // Bible screen stays NKJV, chat fetches on-demand only when asked.
             val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, useTranslation) }.getOrDefault("")
             val aiBuilder = StringBuilder()
             try {
-                // Always Auto - no model / provider sent, Worker uses priority
-                // Text: POST /ai/text (GPT first) | Image: POST /ai/vision (Gemini -> Qwen fallback, 1 call)
                 aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = useTranslation).collect { chunk ->
                     if (chunk.isNotEmpty()) {
                         aiBuilder.append(chunk)
@@ -253,14 +255,83 @@ class ChatViewModel(
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-            // Provider only: Groq / Gemini / OpenRouter - from Worker result.provider
-            // If vision fallback happened, Worker returns provider=groq, model=qwen/qwen3.8-27b, fallback=qwen
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = System.currentTimeMillis())) }
             runCatching { val e = bibleDao.getChatById(finalChatId) ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) bibleDao.updateChat(e.copy(title = q.take(50))) }
             loadChats()
         }
+    }
+
+    // Detect translation user ASKED for: "in ESV", "ESV version", "give me NIV"
+    // If none, returns null -> use NKJV default. If user asks NKJV, returns NKJV.
+    private fun detectAskedTranslation(question: String): String? {
+        val match = TRANSLATION_REGEX.find(question) ?: return null
+        val found = match.value.uppercase()
+        return if (found in ASKABLE_TRANSLATIONS) found else null
+    }
+
+    // Fetch other translation from Worker + save to bible_translations for offline next time
+    // NEVER saves into `bible` table - that would overwrite NKJV.
+    private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
+        try {
+            val bookName = BookCatalog.name(bookId)
+            val urlStr = "$WORKER_BASE/bible/chapter?book=" + URLEncoder.encode(bookName, "UTF-8") +
+                "&bookId=$bookId&chapter=$chapter&translation=${URLEncoder.encode(translation, "UTF-8")}"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json, */*")
+                setRequestProperty("X-App-Id", "ew-bible-v1")
+                connectTimeout = 10000
+                readTimeout = 30000
+                instanceFollowRedirects = true
+                useCaches = false
+            }
+            val code = conn.responseCode
+            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else return@withContext emptyList()
+            if (text.isBlank()) return@withContext emptyList()
+            val json = JSONObject(text)
+            val result = if (json.has("result")) json.optJSONObject("result") else json
+            val arr = when {
+                result?.has("verses") == true -> result.optJSONArray("verses")
+                json.has("verses") -> json.optJSONArray("verses")
+                else -> null
+            } ?: return@withContext emptyList()
+            val out = mutableListOf<BibleTranslationEntity>()
+            for (i in 0 until arr.length()) {
+                val v = arr.optJSONObject(i) ?: continue
+                val verseNum = v.optInt("verse", v.optInt("verseNumber", i + 1))
+                val verseText = v.optString("text", v.optString("verseText", "")).trim()
+                if (verseNum <= 0 || verseText.isBlank()) continue
+                out.add(BibleTranslationEntity(translation = translation, bookId = bookId, chapter = chapter, verse = verseNum, text = verseText))
+            }
+            out.sortedBy { it.verse }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    // Get passage in asked translation: check bible_translations first (offline), else Worker -> save
+    private suspend fun buildOnePassageInTranslation(ref: String, translation: String): String {
+        val parsed = runCatching { parseRef(ref) }.getOrNull() ?: return ""
+        val (bookId, bookName, chapter, verseFrom, verseTo) = parsed
+        val vFrom = verseFrom ?: 1
+        val vTo = verseTo ?: verseFrom ?: 200
+        // 1. Check shelf first - offline
+        var rows = runCatching { bibleDao.getTranslationVersesSync(translation, bookId, chapter) }.getOrDefault(emptyList())
+            .filter { it.verse in vFrom..vTo }
+        // 2. Not on shelf? Fetch from Worker + save
+        if (rows.isEmpty()) {
+            val fetched = fetchTranslationFromWorker(translation, bookId, chapter)
+            if (fetched.isNotEmpty()) {
+                runCatching { bibleDao.insertTranslationVerses(fetched) }
+                rows = runCatching { bibleDao.getTranslationVersesSync(translation, bookId, chapter) }.getOrDefault(emptyList())
+                    .filter { it.verse in vFrom..vTo }
+            }
+        }
+        if (rows.isEmpty()) return ""
+        val versesRaw = rows.sortedBy { it.verse }.joinToString("\n") { "${it.verse}: ${it.text}" }.take(10000)
+        val rangeLabel = if (verseFrom != null) ":$verseFrom${if (verseTo != null && verseTo != verseFrom) "-$verseTo" else ""}" else ""
+        return "$bookName $chapter$rangeLabel ($translation)\n$versesRaw".trim()
     }
 
     private suspend fun buildBiblePassage(question: String, screenRef: String, questionRef: String?, translation: String): String {
@@ -276,18 +347,26 @@ class ChatViewModel(
             qLower.contains("nkjv") || qLower.contains("niv") || qLower.contains("esv") || qLower.contains("csb") || qLower.contains("kjv")
         if (!isBibleTopic && !isCompare) return ""
 
+        // NEW: Asked translation wins. "John 3:16 in ESV" -> ESV. No mention -> NKJV (screen translation).
+        val askedTranslation = detectAskedTranslation(question) ?: translation.ifBlank { "NKJV" }.uppercase()
+
         return runCatching {
             val sb = StringBuilder()
             val allRefs = extractAllVerseRefs(question)
+            // If asked translation is NOT NKJV, use bible_translations table (Worker + save)
+            val useOtherTranslation = askedTranslation != "NKJV"
             if (isAboutThisPassage && screenRef.isNotBlank()) {
-                val b = runCatching { buildOnePassage(screenRef, "NKJV") }.getOrDefault("")
+                val b = if (useOtherTranslation) runCatching { buildOnePassageInTranslation(screenRef, askedTranslation) }.getOrDefault("")
+                else runCatching { buildOnePassage(screenRef, "NKJV") }.getOrDefault("")
                 if (b.isNotBlank()) sb.append(b).append("\n\n")
             } else if (allRefs.isNotEmpty()) {
                 for (ref in allRefs.take(3)) {
-                    val b = runCatching { buildOnePassage(ref, "NKJV") }.getOrDefault("")
+                    val b = if (useOtherTranslation) runCatching { buildOnePassageInTranslation(ref, askedTranslation) }.getOrDefault("")
+                    else runCatching { buildOnePassage(ref, "NKJV") }.getOrDefault("")
                     if (b.isNotBlank()) sb.append(b).append("\n\n")
                 }
             } else if (isBibleTopic) {
+                // No specific ref, keyword search stays NKJV (local DB)
                 val searched = runCatching { searchBibleByKeywords(question) }.getOrDefault("")
                 if (searched.isNotBlank()) sb.append(searched).append("\n\n")
             }
