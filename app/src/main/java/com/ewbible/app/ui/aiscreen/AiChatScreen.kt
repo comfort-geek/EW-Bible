@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,8 +47,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -103,7 +100,6 @@ private val Green = Color(0xFF4CAF50)
 private val Red = Color(0xFFF44336)
 private val Purple = Color(0xFF9C27B0)
 
-private val Translations = listOf("NKJV", "KJV", "NIV", "ESV", "CSB")
 private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
@@ -274,41 +270,7 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-            // REMOVED: Model picker LazyRow - no picker, always Auto
-
-            // Translation picker only - kept
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().background(LightGray),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(Translations) { translationName ->
-                    val isSelected = translationName == selectedTranslation
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            if (!isSelected) viewModel.setScreenContext(effectiveRef, translationName)
-                        },
-                        label = {
-                            Text(
-                                text = translationName,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = if (isSelected) Gold else White,
-                            labelColor = if (isSelected) Color.Black else Color.DarkGray,
-                            selectedContainerColor = Gold,
-                            selectedLabelColor = Color.Black
-                        ),
-                        border = null
-                    )
-                }
-            }
+            // Translation chips REMOVED - translation comes from state.currentTranslation / chat request
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
