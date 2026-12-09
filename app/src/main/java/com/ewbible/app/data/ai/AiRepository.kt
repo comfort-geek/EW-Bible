@@ -121,11 +121,13 @@ class AiRepository {
                 useCaches = false
             }
 
-            // FIXED: Build messages ONCE, reuse for both messages + history
-            // Old code built historyJson + messagesJson separately with same data = double payload
+            // FIXED: Use asked translation, not hard-coded NKJV
+            // If ChatViewModel sends ESV, AI must know it's ESV
+            val trans = translation.ifBlank { "NKJV" }.uppercase()
+
             var fullPrompt = message
             if (biblePassage.isNotBlank()) {
-                fullPrompt = "Bible passage (NKJV, for context):\n$biblePassage\n\nCurrent ref: $currentRef\nTranslation: ${translation.ifBlank { "NKJV" }.uppercase()}\n\nQuestion: $message"
+                fullPrompt = "Bible passage ($trans, for context):\n$biblePassage\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $message"
             }
 
             val messagesJson = JSONArray()
@@ -143,15 +145,15 @@ class AiRepository {
                 .put("message", message)
                 .put("prompt", fullPrompt)
                 .put("messages", messagesJson)
-                .put("translation", translation.ifBlank { "NKJV" }.uppercase())
+                .put("translation", trans)
                 .put("allowWeb", true)
-                // history = same array as messages, don't rebuild
                 .put("history", messagesJson)
 
             if (biblePassage.isNotBlank()) {
                 body.put(
                     "bible", JSONObject()
-                        .put("nkjvText", biblePassage.trim())
+                        .put("text", biblePassage.trim())
+                        .put("translation", trans)
                         .put("references", JSONArray().put(currentRef))
                 )
             }
@@ -164,7 +166,6 @@ class AiRepository {
                 body.put("mimeType", "image/jpeg")
                 body.put("image", imageBase64)
             }
-            // REMOVED: model / provider - always Auto, Worker uses priority
 
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
@@ -178,8 +179,6 @@ class AiRepository {
             }
             if (text.isBlank()) throw Exception("Worker empty")
             val json = JSONObject(text)
-            // Worker returns { ok: true, result: { text, provider, model, fallback? } }
-            // Also accept legacy { success: true, answer: ... } just in case
             if (!json.optBoolean("ok", json.optBoolean("success", false))) {
                 throw Exception(json.optString("error", json.optString("message", "Worker failed")))
             }
@@ -189,7 +188,6 @@ class AiRepository {
                 ?: json.optString("answer", "")
             if (answer.isBlank()) throw Exception("Worker empty answer")
 
-            // Provider from Worker - if vision fallback happened, Worker returns provider=groq, fallback=qwen
             val returnedProvider = result?.optString("provider", "")?.takeIf { it.isNotBlank() }
                 ?: json.optString("provider", "")
             val returnedModel = result?.optString("model", "") ?: json.optString("model", "")
