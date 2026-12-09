@@ -38,20 +38,18 @@ class AiRepository {
     private val PROXY_VALUE = "ew-bible-v1"
 
     // LATEST - Dec 2026: Android 17, Pixel 11 Pro, Chrome 159.0.8154.58
-    // Old was Android 14 / Pixel 8 Pro / Chrome 131 - Cloudflare flags old UAs
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
 
+    // FIXED: Removed Sec-Fetch-Site / Sec-Fetch-Mode / Origin / Referer
+    // Real HttpURLConnection doesn't send those like a browser, Cloudflare flags fake ones.
+    // Only real browser headers: User-Agent + Accept + Accept-Language + X-App-Id + Content-Type
     private fun HttpURLConnection.applyWorkerHeaders() {
         setRequestProperty("Content-Type", "application/json")
         setRequestProperty(PROXY_HEADER, PROXY_VALUE)
         setRequestProperty("User-Agent", USER_AGENT)
         setRequestProperty("Accept", "application/json, */*")
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-        setRequestProperty("Sec-Fetch-Site", "same-origin")
-        setRequestProperty("Sec-Fetch-Mode", "cors")
-        setRequestProperty("Origin", PROXY_BASE)
-        setRequestProperty("Referer", "$PROXY_BASE/")
     }
 
     // Provider only: Groq / Gemini / OpenRouter - matches Worker result.provider
@@ -122,22 +120,21 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            val historyJson = JSONArray()
-            history.takeLast(8).forEach {
-                historyJson.put(JSONObject()
-                    .put("role", if (it.isUser) "user" else "assistant")
-                    .put("content", it.text.take(2000)))
-            }
-            // Build messages for /ai/text - Worker normalizeMessages handles this shape
-            val messagesJson = JSONArray()
-            history.takeLast(8).forEach {
-                messagesJson.put(JSONObject()
-                    .put("role", if (it.isUser) "user" else "assistant")
-                    .put("content", it.text.take(2000)))
-            }
+
+            // FIXED: Build messages ONCE, reuse for both messages + history
+            // Old code built historyJson + messagesJson separately with same data = double payload
             var fullPrompt = message
             if (biblePassage.isNotBlank()) {
                 fullPrompt = "Bible passage (NKJV, for context):\n$biblePassage\n\nCurrent ref: $currentRef\nTranslation: ${translation.ifBlank { "NKJV" }.uppercase()}\n\nQuestion: $message"
+            }
+
+            val messagesJson = JSONArray()
+            history.takeLast(8).forEach {
+                messagesJson.put(
+                    JSONObject()
+                        .put("role", if (it.isUser) "user" else "assistant")
+                        .put("content", it.text.take(2000))
+                )
             }
             messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
 
@@ -148,20 +145,23 @@ class AiRepository {
                 .put("messages", messagesJson)
                 .put("translation", translation.ifBlank { "NKJV" }.uppercase())
                 .put("allowWeb", true)
-                .put("history", historyJson)
+                // history = same array as messages, don't rebuild
+                .put("history", messagesJson)
+
             if (biblePassage.isNotBlank()) {
-                body.put("bible", JSONObject()
-                    .put("nkjvText", biblePassage.trim())
-                    .put("references", JSONArray().put(currentRef)))
+                body.put(
+                    "bible", JSONObject()
+                        .put("nkjvText", biblePassage.trim())
+                        .put("references", JSONArray().put(currentRef))
+                )
             }
             googleUserJson()?.let { body.put("user", it) }
 
-            // Vision only: Worker expects imageBase64
+            // Vision only: Worker expects imageBase64 - send canonical + legacy keys
             if (isVision) {
                 body.put("imageBase64", imageBase64)
                 body.put("imageMime", "image/jpeg")
                 body.put("mimeType", "image/jpeg")
-                // Legacy keys - Worker may read any of these
                 body.put("image", imageBase64)
             }
             // REMOVED: model / provider - always Auto, Worker uses priority
