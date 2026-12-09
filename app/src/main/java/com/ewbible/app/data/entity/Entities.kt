@@ -5,7 +5,9 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
 
-// --- 1. bible ---
+// --- 1. bible - NKJV ONLY ---
+// PrimaryKeys [book_id, chapter, verse] - NO translation column.
+// Do NOT save ESV / NIV / etc here, it would REPLACE / overwrite NKJV.
 @Entity(tableName = "bible", primaryKeys = ["book_id", "chapter", "verse"])
 data class BibleEntity(
     @ColumnInfo(name = "book_id") val bookId: Int,
@@ -100,4 +102,23 @@ data class ReadingPlanProgressEntity(
     @ColumnInfo(name = "planId") val planId: String,
     @ColumnInfo(name = "day") val day: Int,
     @ColumnInfo(name = "completedAt") val completedAt: Long
+)
+
+// --- 9. bible_translations - OTHER translations ONLY ---
+// Why separate table? `bible` table has NO translation column.
+// If ESV was saved into `bible`, it would REPLACE NKJV (same primary key).
+// This table has translation in the primary key, so:
+// NKJV John 3:16 -> in `bible`
+// ESV  John 3:16 -> in `bible_translations` with translation="ESV"
+// NIV  John 3:16 -> in `bible_translations` with translation="NIV"
+// No overwrite, no conflict. Offline: each translation cached separately.
+// Worker fetch: /bible/chapter?translation=ESV -> saved here.
+// Chat still uses NKJV only from `bible` table.
+@Entity(tableName = "bible_translations", primaryKeys = ["translation", "book_id", "chapter", "verse"])
+data class BibleTranslationEntity(
+    @ColumnInfo(name = "translation") val translation: String, // Always UPPERCASE: "ESV", "NIV", "KJV", "CSB"
+    @ColumnInfo(name = "book_id") val bookId: Int,
+    @ColumnInfo(name = "chapter") val chapter: Int,
+    @ColumnInfo(name = "verse") val verse: Int,
+    @ColumnInfo(name = "text") val text: String
 )
