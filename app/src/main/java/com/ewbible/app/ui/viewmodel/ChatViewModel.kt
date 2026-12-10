@@ -71,7 +71,6 @@ class ChatViewModel(
     private var suppressRefSave: Boolean = false
     private var pendingScreenRef: String = ""
     private var hasRestoredLastChat = false
-    // FIX: cloudId - UUID, unique across phones. Local id can collide (both phones make id=5), cloudId never collides.
     private var currentCloudId: String = ""
 
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
@@ -95,7 +94,6 @@ class ChatViewModel(
         viewModelScope.launch { loadChats(); restoreLastChat(); syncChatsFromCloud() }
     }
 
-    // SYNC A: Download by cloudId, NOT local id. Two phones can both have local id=5, cloudId never collides.
     fun syncChatsFromCloud() {
         val mgr = syncManager ?: return
         viewModelScope.launch {
@@ -103,7 +101,6 @@ class ChatViewModel(
             val localChats = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
             val byCloudId = localChats.associateBy { it.cloudId }.filterKeys { it.isNotBlank() }
             val byLocalId = localChats.associateBy { it.id }
-
             for (cloud in cloudChats) {
                 if (cloud.chatId.isBlank()) continue
                 val existing = byCloudId[cloud.chatId]
@@ -111,9 +108,6 @@ class ChatViewModel(
                 if (existing != null) {
                     localId = existing.id
                 } else {
-                    // New chat from other phone -> new local id, keep its cloudId
-                    // Also handle old chats that were uploaded with local id as cloudId (before fix):
-                    // if a local chat has id == cloud.chatId.toInt() and cloudId == "", treat it as same chat, assign cloudId
                     val legacy = byLocalId[cloud.chatId.toIntOrNull()]
                     if (legacy != null && legacy.cloudId.isBlank()) {
                         runCatching { bibleDao.updateChat(legacy.copy(cloudId = cloud.chatId)) }
@@ -121,7 +115,7 @@ class ChatViewModel(
                     } else {
                         localId = runCatching {
                             bibleDao.insertChat(ChatEntity(
-                                id = 0, // let Room assign, don't force cloudId into local id
+                                id = 0,
                                 title = cloud.title.ifBlank { cloud.bibleRef.ifBlank { "New Chat" } },
                                 ref = cloud.bibleRef,
                                 createdAt = cloud.createdAt,
@@ -258,7 +252,6 @@ class ChatViewModel(
             suppressRefSave = true
             try {
                 val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
-                // FIX: if old chat has no cloudId, generate one now so it can sync without colliding
                 var cloudId = entity.cloudId
                 if (cloudId.isBlank()) {
                     cloudId = UUID.randomUUID().toString()
@@ -280,11 +273,9 @@ class ChatViewModel(
             val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull()
             val cloudIdToDelete = entity?.cloudId?.ifBlank { null } ?: if (chatId == _state.value.currentChatId) currentCloudId.ifBlank { null } else null
             runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
-            // SYNC A: delete cloud by cloudId, not local id
             if (!cloudIdToDelete.isNullOrBlank()) {
                 runCatching { syncManager?.deleteChat(cloudIdToDelete) }
             } else {
-                // Legacy fallback: old chats uploaded with local id as cloudId
                 runCatching { syncManager?.deleteChat(chatId.toString()) }
             }
             if (chatId == _state.value.currentChatId) currentCloudId = ""
@@ -315,14 +306,12 @@ class ChatViewModel(
             var chatId = _state.value.currentChatId
             var cloudIdForThisChat = currentCloudId
             if (chatId == null) {
-                // FIX: new chat gets a UUID cloudId, never reuses local id
                 cloudIdForThisChat = UUID.randomUUID().toString()
                 currentCloudId = cloudIdForThisChat
                 chatId = runCatching { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis(), cloudId = cloudIdForThisChat)).toInt() }.getOrDefault(System.currentTimeMillis().toInt())
                 _state.update { it.copy(currentChatId = chatId, currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
                 loadChats()
             } else {
-                // Existing chat with no cloudId (old chat) -> generate one now
                 if (cloudIdForThisChat.isBlank()) {
                     cloudIdForThisChat = UUID.randomUUID().toString()
                     currentCloudId = cloudIdForThisChat
@@ -332,7 +321,6 @@ class ChatViewModel(
             }
             val finalChatId = chatId ?: return@launch
             val finalCloudId = cloudIdForThisChat
-            // SYNC A: upload chat by cloudId
             runCatching { syncManager?.createChat(chatId = finalCloudId, title = if (useRef.isNotBlank()) useRef else "New Chat", bibleRef = useRef, translation = askedTrans) }
             val displayQuestion = if (q.isNotBlank()) q else "Describe this image in detail."
             val userMsg = ChatMessage(text = displayQuestion, isUser = true)
@@ -340,8 +328,28 @@ class ChatViewModel(
             val userTs = System.currentTimeMillis()
             runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = userTs)) }
             runCatching { syncManager?.uploadMessage(finalCloudId, CloudMessage(messageId = "u_$userTs", chatId = finalCloudId, role = "user", text = displayQuestion, bibleRef = useRef, timestamp = userTs)) }
-            val allHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
-            val history = allHistory.dropLast(1).takeLast(8)
+
+            // AI HISTORY: cloud + local merged, last 30 - not just local last 8
+            // Phone 2 gets full history from cloud, even if local is behind
+            val localHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
+            val cloudHistory = if (finalCloudId.isNotBlank()) {
+                runCatching { syncManager?.getMessages(finalCloudId)?.getOrNull() ?: emptyList() }
+                    .getOrDefault(emptyList())
+                    .map {
+                        MessageEntity(
+                            chatId = finalChatId,
+                            text = it.text,
+                            isUser = it.role == "user",
+                            timestamp = it.timestamp
+                        )
+                    }
+            } else emptyList()
+            val history = (localHistory + cloudHistory)
+                .distinctBy { it.text to it.isUser to it.timestamp }
+                .sortedBy { it.timestamp }
+                .dropLast(1)
+                .takeLast(30)
+
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val qLower2 = q.lowercase()
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
