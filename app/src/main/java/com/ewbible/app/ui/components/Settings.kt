@@ -86,7 +86,24 @@ private fun AppTheme.previewColor(): Color = when (this) {
 private val SyncGreen = Color(0xFF2E7D32)
 private val SyncRed = Color(0xFFD32F2F)
 
+// Same logo as AiChatScreen - Green / Red / Purple triangle dots
+private val LogoGreen = Color(0xFF4CAF50)
+private val LogoRed = Color(0xFFF44336)
+private val LogoPurple = Color(0xFF9C27B0)
+
 private enum class SyncUiState { IDLE, SYNCING, SYNCED, NOT_SYNCED }
+
+@Composable
+private fun AskAiLogo() {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoGreen))
+        Spacer(modifier = Modifier.size(2.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoRed))
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoPurple))
+        }
+    }
+}
 
 @Composable
 fun SettingsScreen(
@@ -361,8 +378,8 @@ fun SettingsScreen(
                         Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
                         Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
-                    // KEPT - Ask AI keeps its <>
-                    Text(text = "<>", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = onSurfaceVariant)
+                    // REPLACED: <> -> same triangle logo as AiChatScreen
+                    AskAiLogo()
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
@@ -490,7 +507,6 @@ private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> 
             Text(text = title, fontSize = 16.sp, color = onBg)
             if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = primary)
         }
-        // NO > here anymore
     }
 }
 
@@ -514,7 +530,7 @@ fun ReadingPlansScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(bg)) {
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(text = "<  Back", color = onBg, fontSize = 16.sp) }
+            TextButton(onClick = onBack) { Text(text = "Back", color = onBg, fontSize = 16.sp) }
         }
         Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
