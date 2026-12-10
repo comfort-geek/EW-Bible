@@ -29,12 +29,16 @@ data class BookEntity(
 )
 
 // --- 3. chats ---
+// cloudId = UUID for Firestore sync, fixes ID collision:
+// Phone 1 local id=5 + Phone 2 local id=5 -> different cloudId, no merge
+// Old chats get "" from migration 4->5, ChatViewModel generates UUID on first sync
 @Entity(tableName = "chats")
 data class ChatEntity(
     @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Int = 0,
     @ColumnInfo(name = "title") val title: String,
     @ColumnInfo(name = "ref") val ref: String,
-    @ColumnInfo(name = "createdAt") val createdAt: Long
+    @ColumnInfo(name = "createdAt") val createdAt: Long,
+    @ColumnInfo(name = "cloudId") val cloudId: String = ""
 )
 
 // --- 4. commentary ---
@@ -113,7 +117,7 @@ data class ReadingPlanProgressEntity(
 // NIV  John 3:16 -> in `bible_translations` with translation="NIV"
 // No overwrite, no conflict. Offline: each translation cached separately.
 // Worker fetch: /bible/chapter?translation=ESV -> saved here.
-// Chat still uses NKJV only from `bible` table.
+// Chat uses NKJV by default, fetches other translation here only when user ASKS for it.
 @Entity(tableName = "bible_translations", primaryKeys = ["translation", "book_id", "chapter", "verse"])
 data class BibleTranslationEntity(
     @ColumnInfo(name = "translation") val translation: String, // Always UPPERCASE: "ESV", "NIV", "KJV", "CSB"
