@@ -36,7 +36,6 @@ fun BibleTab(
     fontSizeSp: Float = 16f,
     listState: LazyListState = rememberLazyListState()
 ) {
-    // FIX: lifecycle-aware, and split below so highlights/notes don't recompose header/list
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var showPicker by remember { mutableStateOf(false) }
@@ -45,8 +44,6 @@ fun BibleTab(
     var showHighlightNotes by remember { mutableStateOf(false) }
     var showNotesEditor by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
-    // FIX: totalDrag is NOT State anymore. It was recomposing on every drag pixel.
-    // It lives only inside pointerInput below as a plain var.
 
     val highlightSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val notesSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -67,7 +64,6 @@ fun BibleTab(
         listOf(Color(0xFFFFF176), Color(0xFFA5D6A7), Color(0xFF90CAF9), Color(0xFFF48FB1), Color(0xFFFFCC80))
     }
 
-    // FIX: Stable callbacks - ONE lambda for all verses, not one per verse per scroll
     val onVerseTap = remember { { vNum: Int, saved: String? ->
         selectedVerse = vNum; noteText = saved ?: ""; showHighlightNotes = false; showNotesEditor = true
     } }
@@ -76,6 +72,7 @@ fun BibleTab(
     } }
     val onLoadChapter = remember(viewModel) { { bookId: Int, chap: Int -> viewModel.loadChapter(bookId, chap) } }
 
+    // FIX: scroll ONLY when book/chapter actually changes. Not on highlights, not on summary, not on recomposition.
     var lastJumpKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         val jumpKey = "${state.bookId}-${state.chapter}-${state.targetVerse}"
@@ -111,7 +108,6 @@ fun BibleTab(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(bg)) {
-        // Header is isolated - verse scroll does NOT recompose it
         BibleHeader(
             bookName = state.bookName,
             chapter = state.chapter,
@@ -119,7 +115,13 @@ fun BibleTab(
             onPick = { showPicker = true }
         )
 
-        if (state.verses.isEmpty() && state.error != null) {
+        // FIX: while loading next chapter, keep old verses visible (ViewModel no longer clears them).
+        // Only show spinner on very first load. No layout swap = no jump.
+        if (state.verses.isEmpty() && state.isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = primary)
+            }
+        } else if (state.verses.isEmpty() && state.error != null) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Couldn't load verses", fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = onBg)
@@ -128,10 +130,6 @@ fun BibleTab(
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { viewModel.loadChapter(state.bookId, state.chapter, state.targetVerse) }) { Text("Retry") }
                 }
-            }
-        } else if (state.verses.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = primary)
             }
         } else {
             BibleVerseList(
@@ -150,10 +148,13 @@ fun BibleTab(
                 onVerseTap = onVerseTap,
                 onVerseLong = onVerseLong
             )
+            // Small loading bar for next chapter, does NOT replace list
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = primary)
+            }
         }
     }
 
-    // Sheets - need notes for selected verse only, not whole map
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val selectedNote = if (selectedVerse != null) notes[selectedVerse] else null
 
@@ -246,12 +247,9 @@ private fun BibleVerseList(
     onVerseTap: (Int, String?) -> Unit,
     onVerseLong: (Int, String?) -> Unit
 ) {
-    // Highlights / notes collected ONLY in list, not in whole BibleTab
     val highlights by viewModel.highlights.collectAsStateWithLifecycle()
     val notes by viewModel.notes.collectAsStateWithLifecycle()
 
-    // FIX: Swipe - totalDrag is a plain local var inside pointerInput, NOT State.
-    // No recomposition on drag. Only fires chapter change at drag end.
     Box(
         modifier = Modifier.fillMaxSize()
             .pointerInput(bookId, chapter) {
@@ -300,8 +298,6 @@ private fun BibleVerseList(
                 }
             }
             items(verses, key = { it.verse }, contentType = { "verse" }) { verse ->
-                // FIX: No remember() inside items. Pass stable lambdas + values.
-                // VerseRow is skippable: if highlightColor / savedNote unchanged, it skips.
                 VerseRow(
                     verseNum = verse.verse,
                     verseText = verse.text,
@@ -349,17 +345,15 @@ private fun ChapterPickerDialog(book: BookInfo, surface: Color, onBg: Color, sur
 @Composable
 private fun BookPickerDialog(oldTestament: List<BookInfo>, newTestament: List<BookInfo>, surface: Color, onBg: Color, onDismiss: () -> Unit, onPickBook: (BookInfo) -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Transparent).clickable { onDismiss() }) {
-            // FIX: pickerDrag is NOT State either - was recomposing dialog on drag
-            Box(modifier = Modifier.width(160.dp).fillMaxHeight().align(Alignment.TopStart).padding(start = 16.dp).clip(RoundedCornerShape(20.dp)).background(surface).clickable(enabled = false) { }
-                .pointerInput(Unit) {
-                    var pickerDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragEnd = { if (pickerDrag < -80f) onDismiss(); pickerDrag = 0f },
-                        onHorizontalDrag = { _, dragAmount -> pickerDrag += dragAmount }
-                    )
-                }
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+        // FIX: No outer clickable + no pointerInput drag-to-dismiss.
+        // That drag was fighting LazyColumn scroll and causing menu jump / accidental dismiss.
+        // Tap outside (Dialog onDismissRequest) still dismisses.
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+            Box(
+                modifier = Modifier.width(200.dp).fillMaxHeight(0.92f)
+                    .padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(surface)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item(contentType = "header") { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
