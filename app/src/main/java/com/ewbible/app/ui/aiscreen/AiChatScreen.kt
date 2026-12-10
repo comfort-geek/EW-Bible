@@ -1,5 +1,6 @@
 package com.ewbible.app.ui.aiscreen
 
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
@@ -62,7 +63,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -90,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ewbible.app.ui.theme.Gold
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import kotlinx.coroutines.launch
@@ -127,7 +127,8 @@ fun AiChatScreen(
     currentRef: String = "",
     translation: String = "NKJV"
 ) {
-    val state = viewModel.state.collectAsState().value
+    // FIX: lifecycle-aware, stops collecting in background
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var showRecent by remember { mutableStateOf(false) }
@@ -159,7 +160,7 @@ fun AiChatScreen(
         selectedImageUri = uri
     }
 
-    fun uriToBitmap(uri: Uri) = try {
+    fun uriToBitmap(uri: Uri): Bitmap? = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(
                 ImageDecoder.createSource(context.contentResolver, uri)
@@ -170,6 +171,14 @@ fun AiChatScreen(
         }
     } catch (_: Exception) {
         null
+    }
+
+    // FIX: decode once, reuse for preview + send. Was decoded twice before.
+    val selectedBitmap: Bitmap? = remember(selectedImageUri) {
+        selectedImageUri?.let { uriToBitmap(it) }
+    }
+    val selectedImageBitmap = remember(selectedBitmap) {
+        selectedBitmap?.asImageBitmap()
     }
 
     fun copyText(text: String) {
@@ -186,24 +195,19 @@ fun AiChatScreen(
         }
     }
 
-    // REMOVED: Model picker - App is always Auto, Worker uses priority
-    // No refreshModels() needed - no picker to fill
-
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
-    LaunchedEffect(totalItems) {
+    // FIX: scroll only if user was already near bottom, use scrollToItem (not animate)
+    // while streaming. Before: animateScrollToItem on EVERY chunk yanked user down.
+    LaunchedEffect(totalItems, state.streamingText) {
         if (totalItems == 0) return@LaunchedEffect
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val isNearBottom = total == 0 ||
-                (total - 1 - lastVisible) <= 2 ||
-                lastVisible == -1
-        if (totalItems <= 1) {
-            listState.scrollToItem(totalItems - 1)
-        } else if (isNearBottom) {
-            listState.animateScrollToItem(totalItems - 1)
-        }
+        val isNearBottom = total == 0 || lastVisible == -1 || (total - 1 - lastVisible) <= 2
+        if (!isNearBottom) return@LaunchedEffect
+        // First message: jump, rest: instant scroll (no animation fight)
+        listState.scrollToItem(totalItems - 1)
     }
 
     val logoState = when {
@@ -270,21 +274,24 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-            // Translation chips REMOVED - translation comes from state.currentTranslation / chat request
-
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(state.messages) { message ->
+                // FIX: key + contentType - only changed row recomposes, not whole list
+                items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { message ->
                     val isExpanded = expanded[message.id] == true
                     val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
                     val displayText = if (isLong && !isExpanded) {
                         message.text.take(READ_MORE_LIMIT) + "…"
                     } else {
                         message.text
+                    }
+                    // FIX: parse markdown once per id+text, not on every recomposition
+                    val annotated = remember(message.id, displayText) {
+                        markdownToAnnotatedString(displayText)
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -307,7 +314,7 @@ fun AiChatScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = remember(displayText) { markdownToAnnotatedString(displayText) },
+                                        text = annotated,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         color = if (message.isUser) Color.Black else Color.DarkGray,
                                         lineHeight = 22.sp
@@ -327,7 +334,6 @@ fun AiChatScreen(
                                 }
                             }
                         }
-                        // Provider indication - kept, shows Groq / Gemini / OpenRouter under every AI message
                         if (!message.isUser) {
                             Row(modifier = Modifier.padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { copyText(message.text) }, modifier = Modifier.size(28.dp)) {
@@ -346,7 +352,7 @@ fun AiChatScreen(
                 }
 
                 if (state.streamingText.isNotBlank()) {
-                    item {
+                    item(key = "streaming", contentType = "streaming") {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             Card(
                                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
@@ -354,8 +360,9 @@ fun AiChatScreen(
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
                             ) {
+                                // FIX: plain Text while streaming - no markdown re-parse on every token (was O(n^2))
                                 Text(
-                                    text = remember(state.streamingText) { markdownToAnnotatedString(state.streamingText) },
+                                    text = state.streamingText,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     color = Color.DarkGray,
                                     lineHeight = 22.sp
@@ -368,10 +375,9 @@ fun AiChatScreen(
 
             if (selectedImageUri != null) {
                 Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
-                    val bitmap = remember(selectedImageUri) { selectedImageUri?.let { uriToBitmap(it) } }
-                    if (bitmap != null) {
+                    if (selectedImageBitmap != null) {
                         Image(
-                            bitmap = bitmap.asImageBitmap(),
+                            bitmap = selectedImageBitmap,
                             contentDescription = "Selected image",
                             modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
@@ -419,9 +425,9 @@ fun AiChatScreen(
                             viewModel.send(
                                 question = question,
                                 ref = state.currentBibleRef,
-                                image = selectedImageUri?.let { uriToBitmap(it) },
+                                image = selectedBitmap, // FIX: reuse decoded bitmap
                                 translation = state.currentTranslation,
-                                model = "Auto" // Always Auto - Worker uses priority
+                                model = "Auto"
                             )
                             input = ""
                             selectedImageUri = null
@@ -533,6 +539,13 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
+    // FIX: IDLE = static, no infiniteTransition, no blur, no recomposition every frame
+    // Was: infiniteTransition running forever even when idle
+    if (state == AiLogoState.IDLE) {
+        Box(modifier = Modifier.alpha(0.55f)) { TriangleDots() }
+        return
+    }
+
     val rotationDuration = when (state) {
         AiLogoState.THINKING -> 1200
         AiLogoState.STREAMING -> 2000
@@ -550,18 +563,9 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
         label = "rotation"
     )
 
-    if (state == AiLogoState.IDLE) {
-        Box(
-            modifier = Modifier
-                .graphicsLayer { rotationZ = rotation }
-                .alpha(0.55f)
-        ) { TriangleDots() }
-        return
-    }
-
     val isThinking = state == AiLogoState.THINKING
     val pulseDuration = if (isThinking) 180 else 550
-    val blurAmount = if (isThinking) 8.dp else 4.dp
+    // FIX: removed .blur() - blur is the most expensive modifier, alpha+scale is enough
     val maxScale = if (isThinking) 1.18f else 1.08f
 
     val pulse by infinite.animateFloat(
@@ -578,7 +582,7 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     )
 
     Box(contentAlignment = Alignment.Center) {
-        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = pulse }.blur(blurAmount)) {
+        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = pulse }) {
             TriangleDots()
         }
         Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }) {
