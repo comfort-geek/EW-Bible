@@ -30,9 +30,9 @@ import java.io.FileOutputStream
         MessageEntity::class,
         NoteEntity::class,
         ReadingPlanProgressEntity::class,
-        BibleTranslationEntity::class // other translations, separate from NKJV `bible` table
+        BibleTranslationEntity::class
     ],
-    version = 4, // 3 -> 4 for bible_translations
+    version = 5, // 4 -> 5 for chats.cloudId
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -44,7 +44,6 @@ abstract class AppDatabase : RoomDatabase() {
         private const val SEED_ASSET = "ewbible_seed.db"
 
         // Migration 3 -> 4: add bible_translations table only
-        // Does NOT touch bible / chats / notes / highlights - no data loss
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -54,6 +53,15 @@ abstract class AppDatabase : RoomDatabase() {
                     "`text` TEXT NOT NULL, " +
                     "PRIMARY KEY(`translation`, `book_id`, `chapter`, `verse`))"
                 )
+            }
+        }
+
+        // Migration 4 -> 5: add cloudId to chats for sync - fixes ID collision
+        // Phone 1 id=5 + Phone 2 id=5 -> different cloudId (UUID), no merge
+        // Old chats get "" -> ChatViewModel generates UUID on first sync
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chats` ADD COLUMN `cloudId` TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -71,8 +79,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(true) // safety only, migration should handle 3->4
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigration(true)
                     .build()
 
                 try {
