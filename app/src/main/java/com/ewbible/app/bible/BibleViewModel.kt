@@ -56,7 +56,6 @@ class BibleViewModel(
     private val chapterCache = mutableMapOf<Pair<Int, Int>, BibleChapterState>()
     private var loadingKey: String? = null
 
-    // Worker - same base as AiRepository, NKJV only because BibleEntity has no translation column
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
 
@@ -149,19 +148,22 @@ class BibleViewModel(
         savePosition(bookId, chapter, target)
         CrashReporter.setState(bookName, chapter, "Bible", target ?: -1)
         CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
-        _state.value = _state.value.copy(bookId = bookId, bookName = bookName, chapter = chapter, totalChapters = totalChapters, isLoading = true, error = null, targetVerse = target)
+        // FIX: DO NOT emit new bookId/chapter with old verses.
+        // Keep old chapter visible until new one is ready. Only flip isLoading.
+        // If this is first load (no verses yet), keep initial Genesis 1 empty state.
+        if (current.verses.isNotEmpty()) {
+            _state.value = current.copy(isLoading = true, error = null)
+        } else {
+            _state.value = current.copy(isLoading = true, error = null)
+        }
 
         collectJob = viewModelScope.launch {
             try {
-                // 1. CHECK SHELF FIRST - offline, no internet
                 var rows = dao.getVerses(bookId, chapter).first()
-
-                // 2. NOT ON SHELF? GO TO WORKER - online, fetch NKJV only
                 if (rows.isEmpty()) {
                     CrashReporter.bibleLog("BIBLE EMPTY locally book=$bookName ($bookId) chapter=$chapter - trying Worker")
                     val fetched = fetchChapterFromWorker(bookId, chapter)
                     if (fetched.isNotEmpty()) {
-                        // 3. SAVE TO SHELF - so next time works offline
                         runCatching { dao.insertVerses(fetched) }
                         rows = dao.getVerses(bookId, chapter).first()
                         CrashReporter.bibleLog("BIBLE SAVED from Worker book=$bookName chapter=$chapter verses=${rows.size}")
@@ -172,7 +174,7 @@ class BibleViewModel(
                     val e = IllegalStateException("No verses in DB for bookId=$bookId ($bookName) chapter=$chapter - DB empty / not seeded / Worker failed")
                     CrashReporter.bibleLog("BIBLE EMPTY book=$bookName ($bookId) chapter=$chapter - 0 rows from DB + Worker")
                     CrashReporter.recordNonFatal("BibleLoad-Empty", e)
-                    _state.value = _state.value.copy(isLoading = false, verses = emptyList(), error = "No verses found for $bookName $chapter. Check internet and retry.")
+                    _state.value = _state.value.copy(isLoading = false, error = "No verses found for $bookName $chapter. Check internet and retry.")
                     loadingKey = null
                     return@launch
                 }
@@ -182,6 +184,7 @@ class BibleViewModel(
                 _notes.value = noteRows.associate { it.verse to it.noteText }
                 val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
                 CrashReporter.bibleLog("BIBLE LOADED book=$bookName chapter=$chapter verses=${rows.size}")
+                // FIX: ONE emit with book + chapter + verses + summary together. No second jump.
                 val newState = BibleChapterState(
                     bookId = bookId, bookName = bookName, chapter = chapter, totalChapters = totalChapters,
                     summary = first.summary ?: "", whatHappened = first.whatHappened ?: "",
@@ -201,8 +204,6 @@ class BibleViewModel(
         }
     }
 
-    // Worker fetch - NKJV ONLY. Do NOT fetch ESV/NIV into this table, it would REPLACE NKJV
-    // because BibleEntity primary key is (book_id, chapter, verse) with no translation column.
     private suspend fun fetchChapterFromWorker(bookId: Int, chapter: Int): List<BibleEntity> = withContext(Dispatchers.IO) {
         try {
             val bookName = BookCatalog.name(bookId)
@@ -239,7 +240,6 @@ class BibleViewModel(
                 if (verseNum <= 0 || verseText.isBlank()) continue
                 out.add(BibleEntity(bookId = bookId, chapter = chapter, verse = verseNum, text = verseText, summary = null, whatHappened = null, application = null))
             }
-            // If Worker returned summary, attach to verse 1
             val summary = result?.optString("summary", "") ?: ""
             if (summary.isNotBlank() && out.isNotEmpty()) {
                 val first = out[0]
