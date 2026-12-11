@@ -20,5 +20,5 @@
   "priority": ["groq", "gemini", "openrouter"],
   "textPriority": ["groq", "gemini", "openrouter"],
   "imagePriority": ["gemini", "groq", "openrouter"],
-  "version": 25
+  "version": 27
 }
