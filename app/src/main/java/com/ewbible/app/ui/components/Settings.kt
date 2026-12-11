@@ -85,22 +85,20 @@ private fun AppTheme.previewColor(): Color = when (this) {
 
 private val SyncGreen = Color(0xFF2E7D32)
 private val SyncRed = Color(0xFFD32F2F)
-
-// Same logo as AiChatScreen - Green / Red / Purple triangle dots
-private val LogoGreen = Color(0xFF4CAF50)
-private val LogoRed = Color(0xFFF44336)
-private val LogoPurple = Color(0xFF9C27B0)
+private val LogoBlue = Color(0xFF2196F3)
+private val LogoBlueDark = Color(0xFF1565C0)
+private val LogoBlueLight = Color(0xFF64B5F6)
 
 private enum class SyncUiState { IDLE, SYNCING, SYNCED, NOT_SYNCED }
 
 @Composable
 private fun AskAiLogo() {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoGreen))
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlue))
         Spacer(modifier = Modifier.size(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoRed))
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoPurple))
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlueDark))
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlueLight))
         }
     }
 }
@@ -118,30 +116,25 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activity = context as? Activity
-
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-
     val auth = googleAuth ?: remember { GoogleAuth(context) }
-
     var showReadingPlans by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var syncState by remember { mutableStateOf(SyncUiState.IDLE) }
     var syncError by remember { mutableStateOf<String?>(null) }
-
     val isOnline by NetworkMonitor.isOnline.collectAsState()
-
-    LaunchedEffect(Unit) { ReminderManager.preload(context.applicationContext) }
+    LaunchedEffect(Unit) {
+        ReminderManager.preload(context.applicationContext)
+        PlanProgress.preload(context.applicationContext)
+    }
     val reminder by ReminderManager.reminderFlow.collectAsState()
     val reminderTimeText = reminder?.let { ReminderManager.getReminderText(context) }
-
-    LaunchedEffect(Unit) { PlanProgress.preload(context.applicationContext) }
     val doneSet by PlanProgress.doneFlow.collectAsState()
-
     val firebaseUser by auth.authState.collectAsState(initial = auth.currentUser())
     val isLoggedIn = firebaseUser != null
     val savedName by preferences?.userName?.collectAsState(initial = "Guest")
@@ -149,19 +142,18 @@ fun SettingsScreen(
     val displayName = firebaseUser?.displayName?.takeIf { it.isNotBlank() }
         ?: savedName.takeIf { it.isNotBlank() && it != "Guest" }
         ?: "Guest"
-
     val fontSize by preferences?.fontSize?.collectAsState(initial = AppPreferences.DEFAULT_FONT_SIZE)
         ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
-
     var sliderFontSize by remember { mutableStateOf(fontSize) }
-    LaunchedEffect(fontSize) { sliderFontSize = fontSize }
-
+    var isDraggingSlider by remember { mutableStateOf(false) }
+    LaunchedEffect(fontSize) {
+        if (!isDraggingSlider) sliderFontSize = fontSize
+    }
     val themeString by preferences?.appTheme?.collectAsState(initial = "light")
         ?: remember { mutableStateOf("light") }
     val selectedTheme = themeString.toAppTheme()
     val keepScreenOnPref by preferences?.keepScreenOn?.collectAsState(initial = false)
         ?: remember { mutableStateOf(false) }
-
     val lastMode by preferences?.lastMode?.collectAsState(initial = "New King James Version")
         ?: remember { mutableStateOf("New King James Version") }
     val lastBook by preferences?.lastBook?.collectAsState(initial = "Genesis")
@@ -178,20 +170,19 @@ fun SettingsScreen(
         ?: remember { mutableStateOf("bible_1yr") }
     val readingPlanDay by preferences?.readingPlanDay?.collectAsState(initial = 1)
         ?: remember { mutableStateOf(1) }
-
-    if (keepScreenOnPref) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    } else {
-        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    LaunchedEffect(keepScreenOnPref) {
+        if (keepScreenOnPref) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
-
     LaunchedEffect(isLoggedIn) {
         if (!isLoggedIn) {
             syncError = null
             if (syncState == SyncUiState.NOT_SYNCED) syncState = SyncUiState.IDLE
         }
     }
-
     fun doSync() {
         if (!isOnline) {
             syncState = SyncUiState.NOT_SYNCED
@@ -203,6 +194,7 @@ fun SettingsScreen(
             syncError = null
             return
         }
+        if (syncState == SyncUiState.SYNCING) return
         syncState = SyncUiState.SYNCING
         syncError = null
         scope.launch {
@@ -237,7 +229,6 @@ fun SettingsScreen(
             if (result.isFailure) syncError = result.exceptionOrNull()?.message
         }
     }
-
     fun doSignIn() {
         val act = activity ?: return
         scope.launch {
@@ -249,7 +240,6 @@ fun SettingsScreen(
             }
         }
     }
-
     fun doSignOut() {
         scope.launch {
             auth.signOut()
@@ -258,7 +248,6 @@ fun SettingsScreen(
             syncError = null
         }
     }
-
     if (showReadingPlans) {
         ReadingPlansScreen(
             readingPlanId = readingPlanId,
@@ -281,7 +270,6 @@ fun SettingsScreen(
         )
         return
     }
-
     if (showReminderDialog) {
         ReminderTimePickerDialog(
             hasReminder = reminder != null,
@@ -302,7 +290,6 @@ fun SettingsScreen(
             }
         )
     }
-
     LazyColumn(modifier = Modifier.fillMaxSize().background(bg)) {
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -365,7 +352,6 @@ fun SettingsScreen(
                 }
             }
         }
-
         item {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -374,17 +360,16 @@ fun SettingsScreen(
                 colors = CardDefaults.cardColors(containerColor = surfaceVariant)
             ) {
                 Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AskAiLogo()
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "Ask AI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg)
                         Text(text = "Ask anything about the Bible", fontSize = 13.sp, color = onSurfaceVariant)
                     }
-                    // REPLACED: <> -> same triangle logo as AiChatScreen
-                    AskAiLogo()
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
-
         item {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -399,9 +384,11 @@ fun SettingsScreen(
                 Slider(
                     value = sliderFontSize,
                     onValueChange = { new ->
+                        isDraggingSlider = true
                         sliderFontSize = new
                     },
                     onValueChangeFinished = {
+                        isDraggingSlider = false
                         if (preferences != null) scope.launch { preferences.setFontSize(sliderFontSize) }
                     },
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
@@ -418,7 +405,6 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
-
         item {
             Text(text = "App theme", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onBg, modifier = Modifier.padding(horizontal = 16.dp))
             Spacer(modifier = Modifier.height(12.dp))
@@ -445,7 +431,6 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
-
         item {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(text = "Keep the screen on", fontSize = 16.sp, color = onBg, modifier = Modifier.weight(1f))
@@ -464,7 +449,6 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
-
         item {
             SettingsRow(
                 title = "Reminder",
@@ -527,14 +511,14 @@ fun ReadingPlansScreen(
     val plans = remember { getAllPlans() }
     val doneSet by PlanProgress.doneFlow.collectAsState()
     val selectedPlan = plans.firstOrNull { it.id == readingPlanId } ?: plans.first()
-
-    Column(modifier = Modifier.fillMaxSize().background(bg)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(text = "Back", color = onBg, fontSize = 16.sp) }
+    LazyColumn(modifier = Modifier.fillMaxSize().background(bg)) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text(text = "Back", color = onBg, fontSize = 16.sp) }
+            }
+            Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
-        Text(text = "Reading Plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-
-        plans.forEach { plan ->
+        items(plans) { plan ->
             val doneCount = doneSet.count { it.startsWith("${plan.id}_") }
             ReadingPlanCard(
                 title = plan.title,
@@ -544,41 +528,39 @@ fun ReadingPlansScreen(
                 onClick = { onSelectPlan(plan.id) }
             )
         }
-
-        Text(
-            text = "${selectedPlan.title} - Day $readingPlanDay",
-            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = onBg,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-        )
-
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(selectedPlan.days) { day ->
-                val done = PlanProgress.isDone(selectedPlan.id, day.day)
-                val isCurrent = day.day == readingPlanDay
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clickable {
-                            onSelectDay(selectedPlan.id, day.day)
-                            onOpenChapter(day.bookId, day.chapter)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = done,
-                        onCheckedChange = {
-                            PlanProgress.toggle(context, selectedPlan.id, day.day)
-                        }
-                    )
-                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(
-                            text = "Day ${day.day}: ${day.title}",
-                            fontSize = 15.sp,
-                            color = if (isCurrent) primary else onBg,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                        )
-                        if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = primary)
+        item {
+            Text(
+                text = "${selectedPlan.title} - Day $readingPlanDay",
+                fontSize = 16.sp, fontWeight = FontWeight.Bold, color = onBg,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+        items(selectedPlan.days) { day ->
+            val done = PlanProgress.isDone(selectedPlan.id, day.day)
+            val isCurrent = day.day == readingPlanDay
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable {
+                        onSelectDay(selectedPlan.id, day.day)
+                        onOpenChapter(day.bookId, day.chapter)
                     }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = done,
+                    onCheckedChange = {
+                        PlanProgress.toggle(context, selectedPlan.id, day.day)
+                    }
+                )
+                Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text(
+                        text = "Day ${day.day}: ${day.title}",
+                        fontSize = 15.sp,
+                        color = if (isCurrent) primary else onBg,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                    )
+                    if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = primary)
                 }
             }
         }
@@ -621,7 +603,17 @@ private fun ReminderTimePickerDialog(
     val state = rememberTimePickerState(initialHour = now.get(Calendar.HOUR_OF_DAY), initialMinute = now.get(Calendar.MINUTE), is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute, state.hour < 12) }) { Text("OK", color = primary) } },
+        confirmButton = {
+            TextButton(onClick = {
+                val hour24 = state.hour
+                val hour12 = when {
+                    hour24 == 0 -> 12
+                    hour24 > 12 -> hour24 - 12
+                    else -> hour24
+                }
+                onConfirm(hour12, state.minute, hour24 < 12)
+            }) { Text("OK", color = primary) }
+        },
         dismissButton = {
             Row {
                 if (hasReminder) {
@@ -633,3 +625,4 @@ private fun ReminderTimePickerDialog(
         text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { TimePicker(state = state) } }
     )
 }
+
