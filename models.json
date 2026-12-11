@@ -17,8 +17,8 @@
     "gemini": "gemini-4-hydrogen",
     "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free"
   },
-  "priority": ["groq", "gemini", "openrouter"],
   "textPriority": ["groq", "gemini", "openrouter"],
-  "imagePriority": ["gemini", "groq", "openrouter"],
-  "version": 28
+  "imagePriority": ["gemini"],
+  "webSearchPriority": ["tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS"],
+  "version": 32
 }
