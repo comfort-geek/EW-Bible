@@ -31,12 +31,17 @@ private val WS_REGEX = Regex("\\s+")
 private val VERSE_REF_REGEX = Regex("""\b((?:1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?""")
 private val PARSE_REF_REGEX = Regex("""^\s*(?:(1|2|3)\s+)?([A-Za-z]+)(?:\s+chapter)?\s+(\d+)(?::(\d+)(?:-(\d+))?)?\s*$""")
 private val BAD_BOOK_NAMES = setOf("chapter", "verse", "verses", "book", "the", "about", "what", "explain")
-
 private val URL_REGEX = Regex("""https?://[^\s)>\]]+""")
 private val WWW_REGEX = Regex("""(?i)\bwww\.[^\s)>\]]+""")
 private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
 private val SOURCE_LINE_REGEX = Regex("""(?im)^\s*(sources?|references?|further reading|learn more|read more|links?)\s*[:\-].*$""")
-
+private val SOURCE_PAREN_REGEX = Regex("""(?i)\s*\(?\s*sources?\s*:\s*[^)\n]*\)?""")
+private val EMPTY_PAREN_REGEX = Regex("""\(\s*\)""")
+private val SPACES_REGEX = Regex("[ \t]+")
+private val NEWLINES_REGEX = Regex("\n{3,}")
+private val NON_ALNUM_REGEX = Regex("[^a-z0-9 ]")
+private val CHAPTER_WORD_REGEX = Regex("(?i)\\bchapter\\b")
+private val VERSE_WORD_REGEX = Regex("(?i)\\bverse\\b")
 private val ASKABLE_TRANSLATIONS = listOf("NKJV", "KJV", "ESV", "NIV", "CSB", "NLT", "NASB")
 private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""", RegexOption.IGNORE_CASE)
 
@@ -76,6 +81,42 @@ class ChatViewModel(
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
 
+    companion object {
+        const val MODELS_VERSION = 32
+        val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite")
+        val GROQ_MODELS = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+        val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
+        const val DEFAULT_GEMINI = "gemini-4-hydrogen"
+        const val DEFAULT_GROQ = "openai/gpt-oss-120b"
+        const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
+        val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
+        val IMAGE_PRIORITY = listOf("gemini")
+        val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS")
+    }
+
+    private fun preferredProvider(hasImage: Boolean): String {
+        return if (hasImage) IMAGE_PRIORITY.firstOrNull() ?: "gemini" else TEXT_PRIORITY.firstOrNull() ?: "groq"
+    }
+
+    private fun defaultModelFor(provider: String): String {
+        return when (provider.lowercase()) {
+            "gemini" -> DEFAULT_GEMINI
+            "groq" -> DEFAULT_GROQ
+            "openrouter" -> DEFAULT_OPENROUTER
+            else -> DEFAULT_GROQ
+        }
+    }
+
+    private fun modelFor(provider: String, index: Int): String {
+        val list = when (provider.lowercase()) {
+            "gemini" -> GEMINI_MODELS
+            "groq" -> GROQ_MODELS
+            "openrouter" -> OPENROUTER_MODELS
+            else -> GROQ_MODELS
+        }
+        return list.getOrElse(index) { list.firstOrNull() ?: DEFAULT_GROQ }
+    }
+
     private fun prettyProviderName(provider: String): String {
         val lower = provider.lowercase()
         return when {
@@ -98,9 +139,13 @@ class ChatViewModel(
         val mgr = syncManager ?: return
         viewModelScope.launch {
             val cloudChats = mgr.getChatList().getOrNull() ?: return@launch
-            val localChats = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
-            val byCloudId = localChats.associateBy { it.cloudId }.filterKeys { it.isNotBlank() }
-            val byLocalId = localChats.associateBy { it.id }
+            val localChats = runCatching { withContext(Dispatchers.IO) { bibleDao.getAllChatsSync() } }.getOrDefault(emptyList())
+            val byCloudId = HashMap<String, ChatEntity>()
+            val byLocalId = HashMap<Int, ChatEntity>()
+            for (c in localChats) {
+                if (c.cloudId.isNotBlank()) byCloudId[c.cloudId] = c
+                byLocalId[c.id] = c
+            }
             for (cloud in cloudChats) {
                 if (cloud.chatId.isBlank()) continue
                 val existing = byCloudId[cloud.chatId]
@@ -110,34 +155,40 @@ class ChatViewModel(
                 } else {
                     val legacy = byLocalId[cloud.chatId.toIntOrNull()]
                     if (legacy != null && legacy.cloudId.isBlank()) {
-                        runCatching { bibleDao.updateChat(legacy.copy(cloudId = cloud.chatId)) }
+                        runCatching { withContext(Dispatchers.IO) { bibleDao.updateChat(legacy.copy(cloudId = cloud.chatId)) } }
                         localId = legacy.id
                     } else {
                         localId = runCatching {
-                            bibleDao.insertChat(ChatEntity(
-                                id = 0,
-                                title = cloud.title.ifBlank { cloud.bibleRef.ifBlank { "New Chat" } },
-                                ref = cloud.bibleRef,
-                                createdAt = cloud.createdAt,
-                                cloudId = cloud.chatId
-                            )).toInt()
+                            withContext(Dispatchers.IO) {
+                                bibleDao.insertChat(ChatEntity(
+                                    id = 0,
+                                    title = cloud.title.ifBlank { cloud.bibleRef.ifBlank { "New Chat" } },
+                                    ref = cloud.bibleRef,
+                                    createdAt = cloud.createdAt,
+                                    cloudId = cloud.chatId
+                                )).toInt()
+                            }
                         }.getOrDefault(-1)
                         if (localId == -1) continue
                     }
                 }
                 val cloudMsgs = mgr.getMessages(cloud.chatId).getOrNull() ?: continue
-                val localMsgs = runCatching { bibleDao.getMessagesForChatSync(localId) }.getOrDefault(emptyList())
-                val localSet = localMsgs.map { it.text to it.isUser }.toSet()
+                val localMsgs = runCatching { withContext(Dispatchers.IO) { bibleDao.getMessagesForChatSync(localId) } }.getOrDefault(emptyList())
+                val localSet = HashSet<Pair<String, Boolean>>(localMsgs.size * 2)
+                for (m in localMsgs) localSet.add(m.text to m.isUser)
                 for (cm in cloudMsgs) {
                     val isUser = cm.role == "user"
                     if ((cm.text to isUser) !in localSet) {
+                        localSet.add(cm.text to isUser)
                         runCatching {
-                            bibleDao.insertMessage(MessageEntity(
-                                chatId = localId,
-                                text = cm.text,
-                                isUser = isUser,
-                                timestamp = cm.timestamp
-                            ))
+                            withContext(Dispatchers.IO) {
+                                bibleDao.insertMessage(MessageEntity(
+                                    chatId = localId,
+                                    text = cm.text,
+                                    isUser = isUser,
+                                    timestamp = cm.timestamp
+                                ))
+                            }
                         }
                     }
                 }
@@ -157,7 +208,7 @@ class ChatViewModel(
         if (hasRestoredLastChat) return
         hasRestoredLastChat = true
         if (_state.value.currentChatId != null) return
-        val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+        val entities = runCatching { withContext(Dispatchers.IO) { bibleDao.getAllChatsSync() } }.getOrDefault(emptyList())
         if (entities.isEmpty()) return
         val last = entities.maxByOrNull { it.createdAt } ?: entities.last()
         val msgs = msgsMap(last.id)
@@ -176,17 +227,24 @@ class ChatViewModel(
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
+        val hasLink = text.contains("http") || text.contains("www.") || text.contains("](")
+        val hasSourceWord = text.contains("source", ignoreCase = true) || text.contains("reference", ignoreCase = true)
+        if (!hasLink && !hasSourceWord) return text
         var out = text
-        out = MARKDOWN_LINK_REGEX.replace(out, "$1")
-        out = URL_REGEX.replace(out, "")
-        out = WWW_REGEX.replace(out, "")
-        val lines = out.lines()
-        val cutAt = lines.indexOfFirst { SOURCE_LINE_REGEX.matches(it.trim()) }
-        if (cutAt >= 0) out = lines.subList(0, cutAt).joinToString("\n")
-        out = out.replace(Regex("""(?i)\s*\(?\s*sources?\s*:\s*[^)\n]*\)?"""), "")
-        out = out.replace(Regex("""\(\s*\)"""), "")
-        out = out.replace(Regex("""[ \t]+"""), " ")
-        out = out.replace(Regex("""\n{3,}"""), "\n\n")
+        if (hasLink) {
+            out = MARKDOWN_LINK_REGEX.replace(out, "$1")
+            out = URL_REGEX.replace(out, "")
+            out = WWW_REGEX.replace(out, "")
+        }
+        if (hasSourceWord) {
+            val lines = out.lines()
+            val cutAt = lines.indexOfFirst { SOURCE_LINE_REGEX.matches(it.trim()) }
+            if (cutAt >= 0) out = lines.subList(0, cutAt).joinToString("\n")
+            out = SOURCE_PAREN_REGEX.replace(out, "")
+        }
+        out = EMPTY_PAREN_REGEX.replace(out, "")
+        out = SPACES_REGEX.replace(out, " ")
+        out = NEWLINES_REGEX.replace(out, "\n\n")
         return out.trim()
     }
 
@@ -196,12 +254,14 @@ class ChatViewModel(
         bibleRef = cleanRef; pendingScreenRef = cleanRef
         _state.update { it.copy(currentBibleRef = cleanRef) }
     }
+
     fun setChatTranslation(translation: String) {
         val clean = translation.ifBlank { "NKJV" }.uppercase()
         if (clean == chatTranslation) return
         chatTranslation = clean
         _state.update { it.copy(currentTranslation = clean) }
     }
+
     fun setScreenContext(ref: String, translation: String) {
         val cleanRef = ref.trim()
         if (cleanRef.isNotBlank()) { pendingScreenRef = cleanRef; bibleRef = cleanRef; _state.update { it.copy(currentBibleRef = cleanRef) } }
@@ -210,7 +270,7 @@ class ChatViewModel(
 
     fun loadChats() {
         viewModelScope.launch {
-            val entities = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+            val entities = runCatching { withContext(Dispatchers.IO) { bibleDao.getAllChatsSync() } }.getOrDefault(emptyList())
             _state.update { it.copy(chats = entities.map { ChatItem(it.id, it.title, it.ref) }, chatsLoaded = true) }
         }
     }
@@ -229,7 +289,7 @@ class ChatViewModel(
             bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
             _state.update { it.copy(currentBibleRef = cleanRef, currentTranslation = cleanTrans, messages = emptyList(), streamingText = "", isLoading = false) }
             suppressRefSave = false
-            viewModelScope.launch { runCatching { val e = bibleDao.getChatById(currentId) ?: return@launch; bibleDao.updateChat(e.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat")) }; loadChats() }
+            viewModelScope.launch { runCatching { val e = withContext(Dispatchers.IO) { bibleDao.getChatById(currentId) } ?: return@launch; withContext(Dispatchers.IO) { bibleDao.updateChat(e.copy(ref = cleanRef, title = if (cleanRef.isNotBlank()) cleanRef else "New Chat")) } }; loadChats() }
             return
         }
         bibleRef = cleanRef; chatTranslation = cleanTrans; suppressRefSave = true
@@ -251,11 +311,11 @@ class ChatViewModel(
         viewModelScope.launch {
             suppressRefSave = true
             try {
-                val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull() ?: return@launch
+                val entity = runCatching { withContext(Dispatchers.IO) { bibleDao.getChatById(chatId) } }.getOrNull() ?: return@launch
                 var cloudId = entity.cloudId
                 if (cloudId.isBlank()) {
                     cloudId = UUID.randomUUID().toString()
-                    runCatching { bibleDao.updateChat(entity.copy(cloudId = cloudId)) }
+                    runCatching { withContext(Dispatchers.IO) { bibleDao.updateChat(entity.copy(cloudId = cloudId)) } }
                 }
                 currentCloudId = cloudId
                 val liveRef = when { pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> entity.ref }
@@ -264,15 +324,17 @@ class ChatViewModel(
             } finally { suppressRefSave = false }
         }
     }
+
     private suspend fun msgsMap(chatId: Int): List<ChatMessage> {
-        val msgs = runCatching { bibleDao.getMessagesForChatSync(chatId) }.getOrDefault(emptyList())
+        val msgs = runCatching { withContext(Dispatchers.IO) { bibleDao.getMessagesForChatSync(chatId) } }.getOrDefault(emptyList())
         return msgs.map { m -> ChatMessage(m.id.toString(), m.text, m.isUser, "") }
     }
+
     fun deleteChat(chatId: Int) {
         viewModelScope.launch {
-            val entity = runCatching { bibleDao.getChatById(chatId) }.getOrNull()
+            val entity = runCatching { withContext(Dispatchers.IO) { bibleDao.getChatById(chatId) } }.getOrNull()
             val cloudIdToDelete = entity?.cloudId?.ifBlank { null } ?: if (chatId == _state.value.currentChatId) currentCloudId.ifBlank { null } else null
-            runCatching { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) }
+            runCatching { withContext(Dispatchers.IO) { bibleDao.deleteMessagesForChat(chatId); bibleDao.deleteChat(chatId) } }
             if (!cloudIdToDelete.isNullOrBlank()) {
                 runCatching { syncManager?.deleteChat(cloudIdToDelete) }
             } else {
@@ -280,7 +342,7 @@ class ChatViewModel(
             }
             if (chatId == _state.value.currentChatId) currentCloudId = ""
             if (_state.value.currentChatId == chatId) {
-                val remaining = runCatching { bibleDao.getAllChatsSync() }.getOrDefault(emptyList())
+                val remaining = runCatching { withContext(Dispatchers.IO) { bibleDao.getAllChatsSync() } }.getOrDefault(emptyList())
                 val next = remaining.maxByOrNull { it.createdAt }
                 if (next != null) {
                     currentCloudId = next.cloudId
@@ -297,6 +359,7 @@ class ChatViewModel(
         val q = question.trim()
         if (q.isBlank() && image == null) return
         if (_state.value.isLoading) return
+        val hasImage = image != null
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
         val useTranslation = translation.ifBlank { chatTranslation }.uppercase()
         val askedTrans = detectAskedTranslation(q) ?: useTranslation
@@ -308,15 +371,15 @@ class ChatViewModel(
             if (chatId == null) {
                 cloudIdForThisChat = UUID.randomUUID().toString()
                 currentCloudId = cloudIdForThisChat
-                chatId = runCatching { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis(), cloudId = cloudIdForThisChat)).toInt() }.getOrDefault(System.currentTimeMillis().toInt())
+                chatId = runCatching { withContext(Dispatchers.IO) { bibleDao.insertChat(ChatEntity(id = 0, title = if (useRef.isNotBlank()) useRef else "New Chat", ref = useRef, createdAt = System.currentTimeMillis(), cloudId = cloudIdForThisChat)).toInt() } }.getOrDefault(System.currentTimeMillis().toInt())
                 _state.update { it.copy(currentChatId = chatId, currentBibleRef = useRef, currentTranslation = useTranslation, isLoading = false, streamingText = "") }
                 loadChats()
             } else {
                 if (cloudIdForThisChat.isBlank()) {
                     cloudIdForThisChat = UUID.randomUUID().toString()
                     currentCloudId = cloudIdForThisChat
-                    val existing = runCatching { bibleDao.getChatById(chatId) }.getOrNull()
-                    if (existing != null) runCatching { bibleDao.updateChat(existing.copy(cloudId = cloudIdForThisChat)) }
+                    val existing = runCatching { withContext(Dispatchers.IO) { bibleDao.getChatById(chatId) } }.getOrNull()
+                    if (existing != null) runCatching { withContext(Dispatchers.IO) { bibleDao.updateChat(existing.copy(cloudId = cloudIdForThisChat)) } }
                 }
             }
             val finalChatId = chatId ?: return@launch
@@ -326,12 +389,9 @@ class ChatViewModel(
             val userMsg = ChatMessage(text = displayQuestion, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
             val userTs = System.currentTimeMillis()
-            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = userTs)) }
+            runCatching { withContext(Dispatchers.IO) { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = displayQuestion, isUser = true, timestamp = userTs)) } }
             runCatching { syncManager?.uploadMessage(finalCloudId, CloudMessage(messageId = "u_$userTs", chatId = finalCloudId, role = "user", text = displayQuestion, bibleRef = useRef, timestamp = userTs)) }
-
-            // AI HISTORY: cloud + local merged, last 30 - not just local last 8
-            // Phone 2 gets full history from cloud, even if local is behind
-            val localHistory = runCatching { bibleDao.getMessagesForChatSync(finalChatId) }.getOrDefault(emptyList())
+            val localHistory = runCatching { withContext(Dispatchers.IO) { bibleDao.getMessagesForChatSync(finalChatId) } }.getOrDefault(emptyList())
             val cloudHistory = if (finalCloudId.isNotBlank()) {
                 runCatching { syncManager?.getMessages(finalCloudId)?.getOrNull() ?: emptyList() }
                     .getOrDefault(emptyList())
@@ -344,25 +404,43 @@ class ChatViewModel(
                         )
                     }
             } else emptyList()
-            val history = (localHistory + cloudHistory)
-                .distinctBy { it.text to it.isUser to it.timestamp }
-                .sortedBy { it.timestamp }
-                .dropLast(1)
-                .takeLast(30)
-
+            val seen = HashSet<Triple<String, Boolean, Long>>((localHistory.size + cloudHistory.size) * 2)
+            val merged = ArrayList<MessageEntity>(localHistory.size + cloudHistory.size)
+            for (m in localHistory) {
+                val k = Triple(m.text, m.isUser, m.timestamp)
+                if (seen.add(k)) merged.add(m)
+            }
+            for (m in cloudHistory) {
+                val k = Triple(m.text, m.isUser, m.timestamp)
+                if (seen.add(k)) merged.add(m)
+            }
+            merged.sortBy { it.timestamp }
+            val history = if (merged.size > 31) merged.subList(merged.size - 31, merged.size).dropLast(1) else merged.dropLast(1)
+            val historyTail = if (history.size > 30) history.takeLast(30) else history
             val questionRef = runCatching { extractVerseRef(q) }.getOrNull()
             val qLower2 = q.lowercase()
             val isThis = qLower2.contains("this passage") || qLower2.contains("this verse") || qLower2.contains("this chapter") || qLower2.contains("explain this") || qLower2.contains("what does this")
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
-            val biblePassage = runCatching { buildBiblePassage(q, useRef, questionRef, askedTrans) }.getOrDefault("")
-            val aiBuilder = StringBuilder()
+            val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
+            val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) {
+                val p = preferredProvider(hasImage)
+                defaultModelFor(p)
+            } else model
+            val aiBuilder = StringBuilder(4096)
+            var lastEmitAt = 0L
+            var lastEmitLen = 0
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = history, image = image, biblePassage = biblePassage, translation = askedTrans).collect { chunk ->
-                    if (chunk.isNotEmpty()) {
-                        aiBuilder.append(chunk)
-                        val cleanStreaming = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-                        _state.update { it.copy(streamingText = cleanStreaming) }
+                aiRepository.askStreaming(question = q, currentRef = activeRef, history = historyTail, image = image, biblePassage = biblePassage, translation = askedTrans, model = resolvedModel).collect { chunk ->
+                    if (chunk.isEmpty()) return@collect
+                    aiBuilder.append(chunk)
+                    val now = System.currentTimeMillis()
+                    val len = aiBuilder.length
+                    if (now - lastEmitAt >= 90 || len - lastEmitLen >= 400) {
+                        lastEmitAt = now
+                        lastEmitLen = len
+                        val snapshot = aiBuilder.toString()
+                        _state.update { it.copy(streamingText = snapshot) }
                     }
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
@@ -370,9 +448,9 @@ class ChatViewModel(
             val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             val aiTs = System.currentTimeMillis()
-            runCatching { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) }
+            runCatching { withContext(Dispatchers.IO) { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) } }
             runCatching { syncManager?.uploadMessage(finalCloudId, CloudMessage(messageId = "a_$aiTs", chatId = finalCloudId, role = "assistant", text = aiText, bibleRef = useRef, timestamp = aiTs)) }
-            runCatching { val e = bibleDao.getChatById(finalChatId) ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) bibleDao.updateChat(e.copy(title = q.take(50))) }
+            runCatching { val e = withContext(Dispatchers.IO) { bibleDao.getChatById(finalChatId) } ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) withContext(Dispatchers.IO) { bibleDao.updateChat(e.copy(title = q.take(50))) } }
             loadChats()
         }
     }
@@ -408,7 +486,7 @@ class ChatViewModel(
                 json.has("verses") -> json.optJSONArray("verses")
                 else -> null
             } ?: return@withContext emptyList()
-            val out = mutableListOf<BibleTranslationEntity>()
+            val out = ArrayList<BibleTranslationEntity>(arr.length())
             for (i in 0 until arr.length()) {
                 val v = arr.optJSONObject(i) ?: continue
                 val verseNum = v.optInt("verse", v.optInt("verseNumber", i + 1))
@@ -455,7 +533,7 @@ class ChatViewModel(
         if (!isBibleTopic && !isCompare) return ""
         val askedTranslation = translation.ifBlank { "NKJV" }.uppercase()
         return runCatching {
-            val sb = StringBuilder()
+            val sb = StringBuilder(12000)
             val allRefs = extractAllVerseRefs(question)
             val useOtherTranslation = askedTranslation != "NKJV"
             if (isAboutThisPassage && screenRef.isNotBlank()) {
@@ -501,13 +579,13 @@ $summaryText""".trimIndent()
 
     private suspend fun searchBibleByKeywords(question: String): String {
         val stop = setOf("what","does","the","bible","say","about","explain","mean","means","how","why","who","is","are","was","were","in","on","of","to","for","and","a","an","this","that","please","tell","me")
-        val keywords = question.lowercase().replace(Regex("[^a-z0-9 ]"), " ").split(" ").filter { it.length > 3 && it !in stop }.distinct().take(2)
+        val keywords = question.lowercase().replace(NON_ALNUM_REGEX, " ").split(" ").filter { it.length > 3 && it !in stop }.distinct().take(2)
         if (keywords.isEmpty()) return ""
         val keyword = keywords[0]
         val rows = runCatching { bibleDao.searchVerses(keyword) }.getOrDefault(emptyList())
         if (rows.isEmpty()) return ""
         val top = rows.take(8)
-        val sb = StringBuilder()
+        val sb = StringBuilder(4000)
         sb.append("Relevant verses from local BIBLE DB (NKJV ONLY, found by searching for \"$keyword\"):\n")
         for (row in top) {
             val bookName = runCatching { BookCatalog.name(row.bookId) }.getOrDefault("Book ${row.bookId}")
@@ -520,6 +598,7 @@ $summaryText""".trimIndent()
         if (html.isBlank()) return ""
         return html.replace(BR_REGEX, "\n").replace(BLOCK_END_REGEX, "\n").replace(TAG_REGEX, " ").replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace(WS_REGEX, " ").trim()
     }
+
     private data class ParsedRef(val bookId: Int, val bookName: String, val chapter: Int, val verseFrom: Int?, val verseTo: Int?)
 
     private fun extractVerseRef(text: String): String? {
@@ -527,7 +606,7 @@ $summaryText""".trimIndent()
     }
 
     private fun extractAllVerseRefs(text: String): List<String> {
-        val out = mutableListOf<String>()
+        val out = ArrayList<String>()
         val matches = VERSE_REF_REGEX.findAll(text)
         for (m in matches) {
             val prefix = m.groups[1]?.value?.trim()
@@ -547,7 +626,7 @@ $summaryText""".trimIndent()
     }
 
     private fun parseRef(ref: String): ParsedRef? {
-        val cleaned = ref.trim().replace(Regex("(?i)\\bchapter\\b"), " ").replace(Regex("(?i)\\bverse\\b"), " ").replace(WS_REGEX, " ").trim()
+        val cleaned = ref.trim().replace(CHAPTER_WORD_REGEX, " ").replace(VERSE_WORD_REGEX, " ").replace(WS_REGEX, " ").trim()
         if (cleaned.isBlank()) return null
         val m = PARSE_REF_REGEX.find(cleaned) ?: return null
         val prefix = m.groups[1]?.value; val nameRaw = (if (prefix != null) "$prefix ${m.groups[2]?.value}" else m.groups[2]?.value) ?: return null
@@ -557,3 +636,4 @@ $summaryText""".trimIndent()
         return ParsedRef(bookId, BookCatalog.name(bookId), chapter, verseFrom, verseTo)
     }
 }
+
