@@ -1,310 +1,263 @@
-package com.ewbible.app.bible
+package com.ewbible.app.openew
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.dao.BibleDao
-import com.ewbible.app.data.entity.BibleEntity
-import com.ewbible.app.data.entity.HighlightEntity
-import com.ewbible.app.data.entity.NoteEntity
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.util.BookCatalog
+import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.logcat.CrashReporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
-data class BibleChapterState(
+data class OpenEWState(
     val bookId: Int = 1,
     val bookName: String = "Genesis",
     val chapter: Int = 1,
     val totalChapters: Int = 50,
-    val summary: String = "",
-    val whatHappened: String = "",
-    val application: String = "",
-    val verses: List<BibleEntity> = emptyList(),
-    val targetVerse: Int? = null,
+    val html: String = "",
     val isLoading: Boolean = true,
     val error: String? = null
 )
 
-class BibleViewModel(
+data class ParsedVerseRef(
+    val bookId: Int,
+    val bookName: String,
+    val chapter: Int,
+    val verseFrom: Int,
+    val verseTo: Int
+) {
+    val displayName: String
+        get() = if (verseFrom == verseTo) "$bookName $chapter:$verseFrom"
+        else "$bookName $chapter:$verseFrom-$verseTo"
+}
+
+private val VERSE_REF_REGEX = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+class OpenEWViewModel(
     private val dao: BibleDao,
-    private val preferences: AppPreferences? = null,
-    loadInitialChapter: Boolean = true
+    private val preferences: AppPreferences? = null
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(BibleChapterState())
-    val state: StateFlow<BibleChapterState> = _state
+    private val _state = MutableStateFlow(OpenEWState())
+    val state: StateFlow<OpenEWState> = _state
 
-    private val _highlights = MutableStateFlow<Map<Int, Color>>(emptyMap())
-    val highlights: StateFlow<Map<Int, Color>> = _highlights
+    private var loadJob: Job? = null
+    private val loadSeq = AtomicInteger(0)
+    private var loadedKey: Pair<Int, Int>? = null
+    private var savedKey: Pair<Int, Int>? = null
+    private var preloadJob: Job? = null
 
-    private val _notes = MutableStateFlow<Map<Int, String>>(emptyMap())
-    val notes: StateFlow<Map<Int, String>> = _notes
-
-    private var collectJob: Job? = null
-    private val chapterCache = mutableMapOf<Pair<Int, Int>, BibleChapterState>()
-    private var loadingKey: String? = null
-
-    private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
-    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
+    private val verseCache = object : LinkedHashMap<String, String?>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>): Boolean {
+            return size > 500
+        }
+    }
+    private val verseCacheLock = Any()
+    private val verseInFlight = HashSet<String>()
 
     init {
-        if (loadInitialChapter) {
+        if (preferences == null) {
+            loadChapter(1, 1)
+        } else {
             viewModelScope.launch {
-                var bookId = 1
-                var chapter = 1
-                var verse: Int? = null
-                try {
-                    if (preferences != null) {
-                        val savedBookName = preferences.lastBook.first()
-                        val savedChapter = preferences.lastChapter.first()
-                        val savedVerse = preferences.lastVerse.first()
-                        val found = BookCatalog.books.firstOrNull { it.name == savedBookName }
-                        if (found != null && BookCatalog.isValid(found.id, savedChapter)) {
-                            bookId = found.id
-                            chapter = savedChapter
-                            verse = if (savedVerse > 1) savedVerse else null
-                        }
-                    }
-                } catch (e: Exception) { }
-                loadChapter(bookId, chapter, verse)
+                val last = runCatching { preferences.getLastOpenEWReading() }.getOrNull()
+                loadChapter(last?.bookId ?: 1, last?.chapter ?: 1)
             }
         }
     }
 
-    fun preload() {
-        val s = _state.value
-        if (s.verses.isNotEmpty()) {
-            preloadAdjacent(s.bookId, s.chapter)
-            return
-        }
-        viewModelScope.launch { preloadAdjacent(s.bookId, s.chapter) }
+    fun parseVerseRef(ref: String): ParsedVerseRef? {
+        val cleaned = ref.trim().replace(WHITESPACE_REGEX, " ")
+        val match = VERSE_REF_REGEX.find(cleaned) ?: return null
+        val bookPart = match.groupValues[1].trim()
+        val chapter = match.groupValues[2].toIntOrNull() ?: return null
+        val verseFrom = match.groupValues[3].toIntOrNull() ?: return null
+        val verseTo = match.groupValues[4].toIntOrNull() ?: verseFrom
+        if (verseTo < verseFrom) return null
+        val bookId = resolveBookId(bookPart) ?: return null
+        if (!BookCatalog.isValid(bookId, chapter)) return null
+        val bookName = BookCatalog.name(bookId)
+        return ParsedVerseRef(bookId, bookName, chapter, verseFrom, verseTo)
     }
 
-    private fun preloadAdjacent(bookId: Int, chapter: Int) {
-        viewModelScope.launch {
-            try {
-                val next = if (chapter < BookCatalog.chapters(bookId)) bookId to chapter + 1
-                else if (bookId < BookCatalog.totalBooks()) bookId + 1 to 1 else null
-                val prev = if (chapter > 1) bookId to chapter - 1
-                else if (bookId > 1) bookId - 1 to BookCatalog.chapters(bookId - 1) else null
-                listOfNotNull(next, prev).forEach { (b, c) ->
-                    if (chapterCache[b to c] == null) {
-                        val rows = dao.getVerses(b, c).first()
-                        if (rows.isNotEmpty()) {
-                            val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
-                            chapterCache[b to c] = BibleChapterState(
-                                bookId = b, bookName = BookCatalog.name(b), chapter = c,
-                                totalChapters = BookCatalog.chapters(b),
-                                summary = first.summary ?: "", whatHappened = first.whatHappened ?: "",
-                                application = first.application ?: "", verses = rows.sortedBy { it.verse },
-                                targetVerse = null, isLoading = false, error = null
-                            )
-                        }
-                    }
+    private fun resolveBookId(bookPart: String): Int? = BookCatalog.idOrNull(bookPart)
+
+    fun getCachedVerseText(ref: String): String? {
+        synchronized(verseCacheLock) {
+            if (verseCache.containsKey(ref)) return verseCache[ref]
+        }
+        return null
+    }
+
+    fun hasCachedVerseText(ref: String): Boolean {
+        synchronized(verseCacheLock) { return verseCache.containsKey(ref) }
+    }
+
+    suspend fun getVerseText(ref: String): String? {
+        synchronized(verseCacheLock) {
+            if (verseCache.containsKey(ref)) return verseCache[ref]
+            if (verseInFlight.contains(ref)) return null
+            verseInFlight.add(ref)
+        }
+        return try {
+            val parsed = parseVerseRef(ref) ?: return null
+            val verses = withContext(Dispatchers.IO) {
+                dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
+            }
+            val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
+            synchronized(verseCacheLock) {
+                verseInFlight.remove(ref)
+                verseCache[ref] = text
+            }
+            text
+        } catch (e: Exception) {
+            synchronized(verseCacheLock) { verseInFlight.remove(ref) }
+            CrashReporter.recordNonFatal("Commentary-VersePopup", e)
+            null
+        }
+    }
+
+    fun preloadVerseRefs(refs: List<String>) {
+        if (refs.isEmpty()) return
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch(Dispatchers.IO) {
+            for (ref in refs.distinct()) {
+                synchronized(verseCacheLock) {
+                    if (verseCache.containsKey(ref) || verseInFlight.contains(ref)) continue
+                    verseInFlight.add(ref)
                 }
-            } catch (e: Exception) { }
+                try {
+                    val parsed = parseVerseRef(ref) ?: continue
+                    val verses = dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
+                    val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
+                    synchronized(verseCacheLock) {
+                        verseInFlight.remove(ref)
+                        verseCache[ref] = text
+                    }
+                } catch (_: Exception) {
+                    synchronized(verseCacheLock) { verseInFlight.remove(ref) }
+                }
+            }
         }
     }
 
-    fun loadChapter(bookId: Int, chapter: Int, targetVerse: Int? = null) {
-        val target = if (targetVerse != null && targetVerse <= 1) null else targetVerse
+    fun loadChapter(bookId: Int, chapter: Int) {
         if (!BookCatalog.isValid(bookId, chapter)) {
             val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
-            CrashReporter.bibleLog("BIBLE LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
-            CrashReporter.recordNonFatal("BibleLoad", e)
-            _state.value = _state.value.copy(isLoading = false, error = "Invalid book/chapter")
+            CrashReporter.bibleLog("COMMENTARY LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
+            CrashReporter.recordNonFatal("CommentaryLoad", e)
+            _state.update { it.copy(isLoading = false, error = "Invalid book/chapter") }
             return
         }
-        val key = "$bookId-$chapter-$target"
-        if (loadingKey == key) return
+        val key = bookId to chapter
         val current = _state.value
-        if (current.bookId == bookId && current.chapter == chapter && current.targetVerse == target && current.verses.isNotEmpty() && !current.isLoading) return
-
-        val cached = chapterCache[bookId to chapter]
-        if (cached != null && cached.verses.isNotEmpty()) {
-            _state.value = cached.copy(targetVerse = target, isLoading = false, error = null)
-            refreshHighlightsNotes(bookId, chapter)
-            savePosition(bookId, chapter, target)
-            preloadAdjacent(bookId, chapter)
-            return
-        }
-
-        collectJob?.cancel()
-        loadingKey = key
-        val bookName = BookCatalog.name(bookId)
-        val totalChapters = BookCatalog.chapters(bookId)
-        savePosition(bookId, chapter, target)
-        CrashReporter.setState(bookName, chapter, "Bible", target ?: -1)
-        CrashReporter.breadcrumb("BIBLE: loading book=$bookName ($bookId) chapter=$chapter")
-        // FIX: DO NOT emit new bookId/chapter with old verses.
-        // Keep old chapter visible until new one is ready. Only flip isLoading.
-        // If this is first load (no verses yet), keep initial Genesis 1 empty state.
-        if (current.verses.isNotEmpty()) {
-            _state.value = current.copy(isLoading = true, error = null)
-        } else {
-            _state.value = current.copy(isLoading = true, error = null)
-        }
-
-        collectJob = viewModelScope.launch {
-            try {
-                var rows = dao.getVerses(bookId, chapter).first()
-                if (rows.isEmpty()) {
-                    CrashReporter.bibleLog("BIBLE EMPTY locally book=$bookName ($bookId) chapter=$chapter - trying Worker")
-                    val fetched = fetchChapterFromWorker(bookId, chapter)
-                    if (fetched.isNotEmpty()) {
-                        runCatching { dao.insertVerses(fetched) }
-                        rows = dao.getVerses(bookId, chapter).first()
-                        CrashReporter.bibleLog("BIBLE SAVED from Worker book=$bookName chapter=$chapter verses=${rows.size}")
-                    }
+        if (loadedKey == key && current.bookId == bookId && current.chapter == chapter && current.html.isNotBlank() && !current.isLoading) return
+        val seq = loadSeq.incrementAndGet()
+        if (savedKey != key) {
+            savedKey = key
+            preferences?.let { prefs ->
+                viewModelScope.launch {
+                    runCatching { prefs.saveOpenEWPosition(bookId, chapter) }
                 }
-
-                if (rows.isEmpty()) {
-                    val e = IllegalStateException("No verses in DB for bookId=$bookId ($bookName) chapter=$chapter - DB empty / not seeded / Worker failed")
-                    CrashReporter.bibleLog("BIBLE EMPTY book=$bookName ($bookId) chapter=$chapter - 0 rows from DB + Worker")
-                    CrashReporter.recordNonFatal("BibleLoad-Empty", e)
-                    _state.value = _state.value.copy(isLoading = false, error = "No verses found for $bookName $chapter. Check internet and retry.")
-                    loadingKey = null
+            }
+        }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val bookName = BookCatalog.name(bookId)
+            val totalChapters = BookCatalog.chapters(bookId)
+            CrashReporter.setState(bookName, chapter, "Commentary", -1)
+            CrashReporter.breadcrumb("COMMENTARY: loading book=$bookName ($bookId) chapter=$chapter")
+            _state.update {
+                it.copy(
+                    bookId = bookId,
+                    bookName = bookName,
+                    chapter = chapter,
+                    totalChapters = totalChapters,
+                    isLoading = true,
+                    error = null
+                )
+            }
+            try {
+                val html: String? = withContext(Dispatchers.IO) {
+                    val compressed = dao.getCommentaryCompressed(bookId, chapter)
+                    if (compressed == null || compressed.isEmpty()) return@withContext null
+                    val decoded = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
+                    if (decoded.isBlank()) null else decoded
+                }
+                if (loadSeq.get() != seq) return@launch
+                if (html == null) {
+                    loadedKey = null
+                    _state.update { it.copy(isLoading = false, html = "", error = "No commentary found for $bookName $chapter") }
                     return@launch
                 }
-                val highlightRows = try { dao.getHighlightsForChapter(bookId, chapter).first() } catch (e: Exception) { emptyList() }
-                val noteRows = try { dao.getNotesForChapter(bookId, chapter).first() } catch (e: Exception) { emptyList() }
-                _highlights.value = highlightRows.associate { it.verse to Color(it.color) }
-                _notes.value = noteRows.associate { it.verse to it.noteText }
-                val first = rows.firstOrNull { it.verse == 1 } ?: rows.first()
-                CrashReporter.bibleLog("BIBLE LOADED book=$bookName chapter=$chapter verses=${rows.size}")
-                // FIX: ONE emit with book + chapter + verses + summary together. No second jump.
-                val newState = BibleChapterState(
-                    bookId = bookId, bookName = bookName, chapter = chapter, totalChapters = totalChapters,
-                    summary = first.summary ?: "", whatHappened = first.whatHappened ?: "",
-                    application = first.application ?: "", verses = rows.sortedBy { it.verse },
-                    targetVerse = target, isLoading = false, error = null
-                )
-                chapterCache[bookId to chapter] = newState
-                _state.value = newState
-                preloadAdjacent(bookId, chapter)
+                CrashReporter.bibleLog("COMMENTARY LOADED book=$bookName chapter=$chapter htmlChars=${html.length}")
+                loadedKey = key
+                _state.update {
+                    it.copy(
+                        bookId = bookId,
+                        bookName = bookName,
+                        chapter = chapter,
+                        totalChapters = totalChapters,
+                        html = html,
+                        isLoading = false,
+                        error = null
+                    )
+                }
+                try {
+                    CommentaryHelper.preloadNext(
+                        scope = viewModelScope,
+                        currentBookId = bookId,
+                        currentChapter = chapter,
+                        totalChapters = totalChapters,
+                        loader = { b, c ->
+                            withContext(Dispatchers.IO) { dao.getCommentaryCompressed(b, c) }
+                        }
+                    )
+                } catch (e: Exception) {
+                    CrashReporter.bibleLog("COMMENTARY PRELOAD FAILED book=$bookName chapter=$chapter error=${e.message}")
+                    CrashReporter.recordNonFatal("CommentaryPreload", e)
+                }
             } catch (e: Exception) {
-                CrashReporter.bibleLog("BIBLE LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
-                CrashReporter.recordNonFatal("BibleLoad", e)
-                _state.value = _state.value.copy(isLoading = false, error = "Failed to load: ${e.message}")
-            } finally {
-                if (loadingKey == key) loadingKey = null
+                if (loadSeq.get() != seq) return@launch
+                CrashReporter.bibleLog("COMMENTARY LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
+                CrashReporter.recordNonFatal("CommentaryLoad", e)
+                _state.update { it.copy(isLoading = false, html = "", error = "Failed to load commentary: ${e.message}") }
             }
-        }
-    }
-
-    private suspend fun fetchChapterFromWorker(bookId: Int, chapter: Int): List<BibleEntity> = withContext(Dispatchers.IO) {
-        try {
-            val bookName = BookCatalog.name(bookId)
-            val urlStr = "$WORKER_BASE/bible/chapter?book=" + URLEncoder.encode(bookName, "UTF-8") +
-                "&bookId=$bookId&chapter=$chapter&translation=NKJV"
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json, */*")
-                setRequestProperty("X-App-Id", "ew-bible-v1")
-                connectTimeout = 10000
-                readTimeout = 30000
-                instanceFollowRedirects = true
-                useCaches = false
-            }
-            val code = conn.responseCode
-            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() }
-            else { runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }; return@withContext emptyList() }
-            if (text.isBlank()) return@withContext emptyList()
-            val json = JSONObject(text)
-            if (!json.optBoolean("ok", json.optBoolean("success", false)) && json.has("ok")) return@withContext emptyList()
-            val result = if (json.has("result")) json.optJSONObject("result") else json
-            val arr = when {
-                result?.has("verses") == true -> result.optJSONArray("verses")
-                json.has("verses") -> json.optJSONArray("verses")
-                result?.has("chapter") == true -> result.optJSONArray("chapter")
-                else -> null
-            } ?: return@withContext emptyList()
-            val out = mutableListOf<BibleEntity>()
-            for (i in 0 until arr.length()) {
-                val v = arr.optJSONObject(i) ?: continue
-                val verseNum = v.optInt("verse", v.optInt("verseNumber", i + 1))
-                val verseText = v.optString("text", v.optString("verseText", "")).trim()
-                if (verseNum <= 0 || verseText.isBlank()) continue
-                out.add(BibleEntity(bookId = bookId, chapter = chapter, verse = verseNum, text = verseText, summary = null, whatHappened = null, application = null))
-            }
-            val summary = result?.optString("summary", "") ?: ""
-            if (summary.isNotBlank() && out.isNotEmpty()) {
-                val first = out[0]
-                out[0] = first.copy(summary = summary)
-            }
-            out.sortedBy { it.verse }
-        } catch (e: Exception) {
-            CrashReporter.bibleLog("WORKER FETCH FAILED bookId=$bookId chapter=$chapter error=${e.message}")
-            emptyList()
-        }
-    }
-
-    private fun refreshHighlightsNotes(bookId: Int, chapter: Int) {
-        viewModelScope.launch {
-            try { val h = dao.getHighlightsForChapter(bookId, chapter).first(); _highlights.value = h.associate { it.verse to Color(it.color) } } catch (e: Exception) { }
-            try { val n = dao.getNotesForChapter(bookId, chapter).first(); _notes.value = n.associate { it.verse to it.noteText } } catch (e: Exception) { }
-        }
-    }
-
-    private fun savePosition(bookId: Int, chapter: Int, targetVerse: Int?) {
-        preferences?.let { prefs ->
-            viewModelScope.launch {
-                runCatching { prefs.saveReadingPosition(bookId = bookId, chapter = chapter, verse = targetVerse ?: 1) }
-            }
-        }
-    }
-
-    fun saveHighlight(verse: Int, color: Color) {
-        val s = _state.value
-        _highlights.value = _highlights.value + (verse to color)
-        viewModelScope.launch {
-            try { dao.upsertHighlight(HighlightEntity(s.bookId, s.chapter, verse, color.toArgb())) }
-            catch (e: Exception) { CrashReporter.bibleLog("SAVE HIGHLIGHT FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}"); CrashReporter.recordNonFatal("SaveHighlight", e) }
-        }
-    }
-
-    fun removeHighlight(verse: Int) {
-        val s = _state.value
-        _highlights.value = _highlights.value - verse
-        viewModelScope.launch {
-            try { dao.deleteHighlight(s.bookId, s.chapter, verse) }
-            catch (e: Exception) { CrashReporter.bibleLog("REMOVE HIGHLIGHT FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}"); CrashReporter.recordNonFatal("RemoveHighlight", e) }
-        }
-    }
-
-    fun saveNote(verse: Int, text: String) {
-        if (text.isBlank()) return
-        val s = _state.value
-        viewModelScope.launch {
-            try {
-                dao.upsertNote(NoteEntity(bookId = s.bookId, chapter = s.chapter, verse = verse, noteText = text, timestamp = System.currentTimeMillis()))
-                _notes.value = _notes.value + (verse to text)
-            } catch (e: Exception) { CrashReporter.bibleLog("SAVE NOTE FAILED book=${s.bookName} chapter=${s.chapter} verse=$verse error=${e.message}"); CrashReporter.recordNonFatal("SaveNote", e) }
         }
     }
 
     fun nextChapter() {
         val s = _state.value
-        if (s.chapter < s.totalChapters) loadChapter(s.bookId, s.chapter + 1, null)
-        else { val nextBookId = s.bookId + 1; if (nextBookId <= BookCatalog.totalBooks()) loadChapter(nextBookId, 1, null) }
+        if (s.chapter < s.totalChapters) {
+            loadChapter(s.bookId, s.chapter + 1)
+        } else {
+            val nextBookId = s.bookId + 1
+            if (nextBookId <= BookCatalog.totalBooks()) {
+                loadChapter(nextBookId, 1)
+            }
+        }
     }
 
     fun previousChapter() {
         val s = _state.value
-        if (s.chapter > 1) loadChapter(s.bookId, s.chapter - 1, null)
-        else { val prevBookId = s.bookId - 1; if (prevBookId >= 1) loadChapter(prevBookId, BookCatalog.chapters(prevBookId), null) }
+        if (s.chapter > 1) {
+            loadChapter(s.bookId, s.chapter - 1)
+        } else {
+            val prevBookId = s.bookId - 1
+            if (prevBookId >= 1) {
+                val lastChapter = BookCatalog.chapters(prevBookId)
+                loadChapter(prevBookId, lastChapter)
+            }
+        }
     }
 }
+
