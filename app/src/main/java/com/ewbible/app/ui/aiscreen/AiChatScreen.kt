@@ -617,4 +617,3 @@ private fun markdownToAnnotatedString(markdown: String): AnnotatedString =
             position = end + marker.length
         }
     }
-
