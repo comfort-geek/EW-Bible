@@ -636,4 +636,3 @@ $summaryText""".trimIndent()
         return ParsedRef(bookId, BookCatalog.name(bookId), chapter, verseFrom, verseTo)
     }
 }
-
