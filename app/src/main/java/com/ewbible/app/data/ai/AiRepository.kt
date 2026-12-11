@@ -36,6 +36,7 @@ class AiRepository {
     private val PROXY_VALUE = "ew-bible-v1"
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
+    private val CONNECT_TIMEOUT_MS = 10000
 
     companion object {
         const val MODELS_VERSION = 32
@@ -53,6 +54,10 @@ class AiRepository {
         private const val MAX_PROMPT_CHARS = 12000
         private const val MAX_IMAGE_WIDTH = 1024
         private const val IMAGE_QUALITY = 70
+        private const val STREAM_CHUNK_SIZE = 240
+        private const val PREFS_NAME = "ew_ai_models"
+        private const val KEY_MODEL = "selected_model"
+        private const val KEY_PROVIDER = "selected_provider"
     }
 
     private fun HttpURLConnection.applyWorkerHeaders() {
@@ -109,13 +114,25 @@ class AiRepository {
             val uid = user.uid.ifBlank { return null }
             val name = user.displayName?.trim() ?: ""
             JSONObject().put("uid", uid).put("name", name)
-        } catch (_: Exception) { null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun refreshModels(context: Context) {
-        availableModels = listOf("Auto")
-        selectedModel = "Auto"
-        selectedProvider = ""
+        val prefs = runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }.getOrNull()
+        val savedModel = prefs?.getString(KEY_MODEL, null).orEmpty()
+        val savedProvider = prefs?.getString(KEY_PROVIDER, null).orEmpty()
+        availableModels = listOf("Auto") + GROQ_MODELS + GEMINI_MODELS + OPENROUTER_MODELS
+        if (savedModel.isNotBlank() && !savedModel.equals("Auto", ignoreCase = true)) {
+            selectedModel = savedModel
+            selectedProvider = if (savedProvider.isNotBlank()) savedProvider.lowercase() else providerForModel(savedModel)
+        } else {
+            selectedModel = "Auto"
+            selectedProvider = ""
+        }
     }
 
     fun setSelectedModel(model: String) {
@@ -140,7 +157,14 @@ class AiRepository {
         selectedProvider = if (provider.isNotBlank()) provider.lowercase() else providerForModel(model)
     }
 
-    fun persistModelsMemory(context: Context) { }
+    fun persistModelsMemory(context: Context) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_MODEL, selectedModel)
+                .putString(KEY_PROVIDER, selectedProvider)
+                .apply()
+        }
+    }
 
     private suspend fun callWorker(
         message: String,
@@ -162,15 +186,16 @@ class AiRepository {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 applyWorkerHeaders()
-                connectTimeout = 10000
-                readTimeout = 90000
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = TIMEOUT_MS.toInt()
                 doOutput = true
                 instanceFollowRedirects = true
                 useCaches = false
             }
             val trans = translation.ifBlank { "NKJV" }.uppercase()
             val trimmedMessage = message.take(MAX_PROMPT_CHARS)
-            val fullPrompt = if (biblePassage.isNotBlank()) {
+            val hasBible = biblePassage.isNotBlank()
+            val fullPrompt = if (hasBible) {
                 "Bible passage ($trans, for context):\n${biblePassage.take(MAX_PROMPT_CHARS)}\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $trimmedMessage"
             } else {
                 trimmedMessage
@@ -196,7 +221,9 @@ class AiRepository {
                 .put("model", resolvedModel)
                 .put("provider", resolvedProvider)
                 .put("modelsVersion", MODELS_VERSION)
-            if (biblePassage.isNotBlank()) {
+                .put("mode", if (hasBible) "bible" else "general")
+                .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
+            if (hasBible) {
                 body.put(
                     "bible", JSONObject()
                         .put("text", biblePassage.trim().take(MAX_PROMPT_CHARS))
@@ -216,7 +243,11 @@ class AiRepository {
             val text = if (code in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
             } else {
-                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                val err = try {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
                 Log.d("EW_AI", "Worker FAILED endpoint=$endpoint code=$code err=${err.take(500)}")
                 throw Exception("Worker $code $err")
             }
@@ -236,11 +267,18 @@ class AiRepository {
             val fallback = result?.optString("fallback", "") ?: ""
             if (fallback.isNotBlank()) Log.d("EW_AI", "Worker fallback used: $fallback provider=$returnedProvider model=$returnedModel")
             val rawProvider = returnedProvider.ifBlank { returnedModel.ifBlank { resolvedProvider } }
-            lastProvider = if (rawProvider.isNotBlank()) prettyProvider(rawProvider) else prettyProvider(resolvedProvider)
+            val displayProvider = if (rawProvider.isNotBlank()) prettyProvider(rawProvider) else prettyProvider(resolvedProvider)
+            lastProvider = displayProvider
             selectedModel = if (returnedModel.isNotBlank()) returnedModel else resolvedModel
-            selectedProvider = lastProvider.lowercase()
-            return answer to lastProvider
-        } finally { runCatching { conn?.disconnect() } }
+            selectedProvider = providerForModel(selectedModel).takeIf { it.isNotBlank() } ?: resolvedProvider
+            if (returnedProvider.isNotBlank()) {
+                val normalized = returnedProvider.lowercase()
+                if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
+            }
+            return answer to displayProvider
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     fun askStreaming(
@@ -263,18 +301,11 @@ class AiRepository {
         lastProvider = returnedProvider
         val cleaned = answer.trim()
         if (cleaned.isEmpty()) return@flow
-        val chunkSize = 240
         var i = 0
-        var lastEmit = 0L
         while (i < cleaned.length) {
-            val end = minOf(i + chunkSize, cleaned.length)
+            val end = minOf(i + STREAM_CHUNK_SIZE, cleaned.length)
             emit(cleaned.substring(i, end))
             i = end
-            val now = System.currentTimeMillis()
-            if (now - lastEmit >= 16) {
-                kotlinx.coroutines.delay(8)
-                lastEmit = now
-            }
         }
     }.flowOn(Dispatchers.IO)
 
@@ -289,8 +320,11 @@ class AiRepository {
             } ?: throw Exception("Timeout")
             lastProvider = returnedProvider
             Result.success(answer.trim())
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Result.failure(e) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private fun bitmapToBase64(image: Bitmap?): String? {
@@ -302,14 +336,18 @@ class AiRepository {
                 val ratio = MAX_IMAGE_WIDTH.toFloat() / image.width.toFloat()
                 val h = (image.height * ratio).toInt().coerceAtLeast(1)
                 Bitmap.createScaledBitmap(image, MAX_IMAGE_WIDTH, h, true)
-            } else image
+            } else {
+                image
+            }
             if (scaled == null || scaled.isRecycled) return null
             val bytes = ByteArrayOutputStream().use { out ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, IMAGE_QUALITY, out)
                 out.toByteArray()
             }
             if (bytes.isEmpty()) null else android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        } catch (_: Exception) { null } finally {
+        } catch (_: Exception) {
+            null
+        } finally {
             if (scaled != null && scaled !== image) {
                 runCatching { scaled.recycle() }
             }
