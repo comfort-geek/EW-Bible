@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -104,7 +105,6 @@ private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
-// Provider only - Groq / Gemini / OpenRouter - from Worker
 private fun prettyProviderName(provider: String): String {
     val lower = provider.lowercase()
     return when {
@@ -127,7 +127,6 @@ fun AiChatScreen(
     currentRef: String = "",
     translation: String = "NKJV"
 ) {
-    // FIX: lifecycle-aware, stops collecting in background
     val state by viewModel.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -173,7 +172,6 @@ fun AiChatScreen(
         null
     }
 
-    // FIX: decode once, reuse for preview + send. Was decoded twice before.
     val selectedBitmap: Bitmap? = remember(selectedImageUri) {
         selectedImageUri?.let { uriToBitmap(it) }
     }
@@ -197,8 +195,6 @@ fun AiChatScreen(
 
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
-    // FIX: scroll only if user was already near bottom, use scrollToItem (not animate)
-    // while streaming. Before: animateScrollToItem on EVERY chunk yanked user down.
     LaunchedEffect(totalItems, state.streamingText) {
         if (totalItems == 0) return@LaunchedEffect
         val layout = listState.layoutInfo
@@ -206,7 +202,6 @@ fun AiChatScreen(
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
         val isNearBottom = total == 0 || lastVisible == -1 || (total - 1 - lastVisible) <= 2
         if (!isNearBottom) return@LaunchedEffect
-        // First message: jump, rest: instant scroll (no animation fight)
         listState.scrollToItem(totalItems - 1)
     }
 
@@ -222,21 +217,15 @@ fun AiChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Bible Assistant",
-                            color = Color.Black,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        AiChatTriangleLogo(state = logoState)
-                    }
+                    Text(
+                        text = "Bible Assistant",
+                        color = Color.Black,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
                     Row(
@@ -280,7 +269,6 @@ fun AiChatScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // FIX: key + contentType - only changed row recomposes, not whole list
                 items(state.messages, key = { it.id }, contentType = { if (it.isUser) "user" else "ai" }) { message ->
                     val isExpanded = expanded[message.id] == true
                     val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
@@ -289,7 +277,6 @@ fun AiChatScreen(
                     } else {
                         message.text
                     }
-                    // FIX: parse markdown once per id+text, not on every recomposition
                     val annotated = remember(message.id, displayText) {
                         markdownToAnnotatedString(displayText)
                     }
@@ -317,7 +304,8 @@ fun AiChatScreen(
                                         text = annotated,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         color = if (message.isUser) Color.Black else Color.DarkGray,
-                                        lineHeight = 22.sp
+                                        lineHeight = 22.sp,
+                                        fontSize = 15.sp
                                     )
                                     if (isLong) {
                                         TextButton(
@@ -360,12 +348,12 @@ fun AiChatScreen(
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
                             ) {
-                                // FIX: plain Text while streaming - no markdown re-parse on every token (was O(n^2))
                                 Text(
                                     text = state.streamingText,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     color = Color.DarkGray,
-                                    lineHeight = 22.sp
+                                    lineHeight = 22.sp,
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -404,18 +392,31 @@ fun AiChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text(text = "Type a message...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester).heightIn(min = 48.dp),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = White,
                         unfocusedContainerColor = White,
                         disabledContainerColor = White,
                         cursorColor = Color.Black,
                         focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        errorIndicatorColor = Color.Transparent,
+                        focusedPlaceholderColor = Color.Gray,
+                        unfocusedPlaceholderColor = Color.Gray
                     ),
                     maxLines = 4,
+                    singleLine = false,
                     shape = RoundedCornerShape(24.dp),
-                    enabled = !state.isLoading
+                    enabled = !state.isLoading,
+                    trailingIcon = {
+                        Box(
+                            modifier = Modifier.size(28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AiChatTriangleLogo(state = logoState)
+                        }
+                    }
                 )
                 IconButton(
                     onClick = {
@@ -425,7 +426,7 @@ fun AiChatScreen(
                             viewModel.send(
                                 question = question,
                                 ref = state.currentBibleRef,
-                                image = selectedBitmap, // FIX: reuse decoded bitmap
+                                image = selectedBitmap,
                                 translation = state.currentTranslation,
                                 model = "Auto"
                             )
@@ -539,8 +540,6 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
-    // FIX: IDLE = static, no infiniteTransition, no blur, no recomposition every frame
-    // Was: infiniteTransition running forever even when idle
     if (state == AiLogoState.IDLE) {
         Box(modifier = Modifier.alpha(0.55f)) { TriangleDots() }
         return
@@ -565,7 +564,6 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
 
     val isThinking = state == AiLogoState.THINKING
     val pulseDuration = if (isThinking) 180 else 550
-    // FIX: removed .blur() - blur is the most expensive modifier, alpha+scale is enough
     val maxScale = if (isThinking) 1.18f else 1.08f
 
     val pulse by infinite.animateFloat(
@@ -619,3 +617,4 @@ private fun markdownToAnnotatedString(markdown: String): AnnotatedString =
             position = end + marker.length
         }
     }
+
