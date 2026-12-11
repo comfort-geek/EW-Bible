@@ -22,7 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
@@ -31,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ewbible.app.bible.BibleViewModel
@@ -149,33 +156,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
-
         pendingDeepLink = parseDeepLink(intent)
-
         try {
             NetworkMonitor.start(applicationContext)
         } catch (e: Throwable) {
             AppLogger.log("NETWORK", "NetworkMonitor.start threw: ${e.message}")
             CrashReporter.recordNonFatal("NetworkMonitor-Start", e)
         }
-
         ReminderManager.preload(applicationContext)
         PlanProgress.preload(applicationContext)
-
         askNotificationPermission()
         AppLogger.log("APP", "MainActivity.onCreate")
         CrashReporter.breadcrumb(this, "MainActivity.onCreate")
-
         val preferences = AppPreferences(applicationContext)
         val aiRepository = AiRepository()
-
         var startup by mutableStateOf<Startup?>(null)
         var startupFailed by mutableStateOf<String?>(null)
-
         splashScreen.setKeepOnScreenCondition {
             startup == null && startupFailed == null
         }
-
         lifecycleScope.launch(CrashReporter.coroutineHandler) {
             val result = try {
                 withTimeout(10000) {
@@ -200,7 +199,6 @@ class MainActivity : ComponentActivity() {
                                 CrashReporter.breadcrumb(this@MainActivity, "Non-fatal report available in Settings, no popup")
                             }
                         }
-
                         AppLogger.log("STARTUP", "Step 2: SyncManager init")
                         val sync = try {
                             SyncManager().also {
@@ -212,7 +210,6 @@ class MainActivity : ComponentActivity() {
                             CrashReporter.recordNonFatal(this@MainActivity, "MainActivity-Sync-Init", e)
                             null
                         }
-
                         AppLogger.log("STARTUP", "Step 3: AppDatabase.getInstance")
                         var startupError: String? = null
                         var dao: BibleDao? = null
@@ -264,7 +261,6 @@ class MainActivity : ComponentActivity() {
                 fireDailyVerse()
             }
         }
-
         setContent {
             val current = startup
             val failed = startupFailed
@@ -272,14 +268,12 @@ class MainActivity : ComponentActivity() {
             var crashText by remember { mutableStateOf("") }
             val googleAuth = remember { GoogleAuth(applicationContext) }
             var deepLinkHandled by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-
             LaunchedEffect(current?.savedCrash) {
                 if (current?.savedCrash != null) {
                     crashText = current.savedCrash
                     showCrashDialog = true
                 }
             }
-
             EWBibleTheme {
                 val backgroundColor = MaterialTheme.colorScheme.background
                 SideEffect {
@@ -289,7 +283,6 @@ class MainActivity : ComponentActivity() {
                         .isAppearanceLightStatusBars = backgroundColor.luminance() > 0.5f
                     window.setBackgroundDrawableResource(android.R.color.transparent)
                 }
-
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -329,39 +322,26 @@ class MainActivity : ComponentActivity() {
                             val bibleViewModel: BibleViewModel = homeViewModel.bibleViewModel
                             val openEWViewModel: OpenEWViewModel = homeViewModel.openEWViewModel
                             val deepLink = pendingDeepLink
-
-                            // PRELOAD: trigger as soon as ViewModel exists, before Home draws
-                            LaunchedEffect(bibleViewModel) {
-                                bibleViewModel.preload()
-                            }
-                            val bibleState by bibleViewModel.state.collectAsState()
-                            // Gate Home: don't show Home until Bible first chapter is loaded.
-                            // This is the actual "Bible preloads before homescreen" behaviour.
-                            // If there's an error, show Home anyway so Retry button works.
+                            val bibleState by bibleViewModel.state.collectAsStateWithLifecycle()
                             val bibleReady = bibleState.verses.isNotEmpty() || bibleState.error != null
-
                             LaunchedEffect(deepLink) {
                                 if (deepLink != null && deepLink != deepLinkHandled) {
                                     deepLinkHandled = deepLink
                                     try {
-                                        val cur = bibleViewModel.state.value
-                                        if (cur.bookId != deepLink.first || cur.chapter != deepLink.second) {
-                                            bibleViewModel.loadChapter(deepLink.first, deepLink.second, null)
-                                            AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
-                                        }
+                                        homeViewModel.handleDeepLink(deepLink.first, deepLink.second)
+                                        AppLogger.log("DAILY_VERSE", "Opened from notification: book=${deepLink.first} chapter=${deepLink.second}")
                                     } catch (e: Exception) {
                                         AppLogger.log("DAILY_VERSE", "Deep link failed: ${e.message}")
                                     }
                                     pendingDeepLink = null
                                 }
                             }
-
                             DisposableEffect(homeViewModel) {
                                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                                 homeViewModel.setOnline(isCurrentlyOnline())
                                 val callback = object : ConnectivityManager.NetworkCallback() {
-                                    override fun onAvailable(network: Network) { homeViewModel.setOnline(true) }
-                                    override fun onLost(network: Network) { homeViewModel.setOnline(false) }
+                                    override fun onAvailable(network: Network) { homeViewModel.setOnline(isCurrentlyOnline()) }
+                                    override fun onLost(network: Network) { homeViewModel.setOnline(isCurrentlyOnline()) }
                                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                                         homeViewModel.setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
                                     }
@@ -375,9 +355,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
                             }
-
                             if (!bibleReady) {
-                                // Still preloading - keep splash-feel background, no blank Home
                                 Box(
                                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                                 ) { }
@@ -403,7 +381,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-
                     if (showCrashDialog) {
                         CrashReportDialog(
                             crashText = crashText,
@@ -431,3 +408,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
