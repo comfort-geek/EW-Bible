@@ -4,14 +4,44 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,24 +67,21 @@ fun BibleTab(
     listState: LazyListState = rememberLazyListState()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
+    val highlights by viewModel.highlights.collectAsStateWithLifecycle()
+    val notes by viewModel.notes.collectAsStateWithLifecycle()
     var showPicker by remember { mutableStateOf(false) }
-    var chapterPickerBook by remember { mutableStateOf<BookInfo?>(null) }
     var selectedVerse by remember { mutableStateOf<Int?>(null) }
     var showHighlightNotes by remember { mutableStateOf(false) }
     var showNotesEditor by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
-
     val highlightSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val notesSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     val bg = MaterialTheme.colorScheme.background
     val surface = MaterialTheme.colorScheme.surface
     val onBg = MaterialTheme.colorScheme.onBackground
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val primary = MaterialTheme.colorScheme.primary
-
     val fontSize = remember(fontSizeSp) { fontSizeSp.sp }
     val lineHeight = remember(fontSizeSp) { (fontSizeSp * 1.5f).sp }
     val allBooks = remember { BookCatalog.books }
@@ -63,7 +90,6 @@ fun BibleTab(
     val highlightColors = remember {
         listOf(Color(0xFFFFF176), Color(0xFFA5D6A7), Color(0xFF90CAF9), Color(0xFFF48FB1), Color(0xFFFFCC80))
     }
-
     val onVerseTap = remember { { vNum: Int, saved: String? ->
         selectedVerse = vNum; noteText = saved ?: ""; showHighlightNotes = false; showNotesEditor = true
     } }
@@ -71,13 +97,11 @@ fun BibleTab(
         selectedVerse = vNum; noteText = saved ?: ""; showHighlightNotes = true; showNotesEditor = false
     } }
     val onLoadChapter = remember(viewModel) { { bookId: Int, chap: Int -> viewModel.loadChapter(bookId, chap) } }
-
-    // FIX: scroll ONLY when book/chapter actually changes. Not on highlights, not on summary, not on recomposition.
-    var lastJumpKey by remember { mutableStateOf<String?>(null) }
+    val lastJumpKey = remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
         val jumpKey = "${state.bookId}-${state.chapter}-${state.targetVerse}"
-        if (jumpKey == lastJumpKey) return@LaunchedEffect
-        lastJumpKey = jumpKey
+        if (jumpKey == lastJumpKey.value) return@LaunchedEffect
+        lastJumpKey.value = jumpKey
         if (state.verses.isEmpty()) return@LaunchedEffect
         selectedVerse = null
         showHighlightNotes = false
@@ -89,24 +113,20 @@ fun BibleTab(
             listState.scrollToItem(0, scrollOffset = 0)
         }
     }
-
-    if (chapterPickerBook != null) {
-        ChapterPickerDialog(
-            book = chapterPickerBook!!,
-            surface = surface, onBg = onBg, surfaceVariant = surfaceVariant,
-            onDismiss = { chapterPickerBook = null },
-            onPick = { chap -> val b = chapterPickerBook!!; chapterPickerBook = null; onLoadChapter(b.id, chap) }
-        )
-    }
     if (showPicker) {
         BookPickerDialog(
-            oldTestament = oldTestament, newTestament = newTestament,
-            surface = surface, onBg = onBg,
+            oldTestament = oldTestament,
+            newTestament = newTestament,
+            currentBookId = state.bookId,
+            currentChapter = state.chapter,
+            surface = surface,
+            onBg = onBg,
+            surfaceVariant = surfaceVariant,
+            primary = primary,
             onDismiss = { showPicker = false },
-            onPickBook = { book -> showPicker = false; chapterPickerBook = book }
+            onPickChapter = { bookId, chap -> showPicker = false; onLoadChapter(bookId, chap) }
         )
     }
-
     Column(modifier = Modifier.fillMaxSize().background(bg)) {
         BibleHeader(
             bookName = state.bookName,
@@ -114,9 +134,6 @@ fun BibleTab(
             onBg = onBg,
             onPick = { showPicker = true }
         )
-
-        // FIX: while loading next chapter, keep old verses visible (ViewModel no longer clears them).
-        // Only show spinner on very first load. No layout swap = no jump.
         if (state.verses.isEmpty() && state.isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = primary)
@@ -145,19 +162,17 @@ fun BibleTab(
                 lineHeight = lineHeight,
                 surfaceVariant = surfaceVariant,
                 onBg = onBg,
+                highlights = highlights,
+                notes = notes,
                 onVerseTap = onVerseTap,
                 onVerseLong = onVerseLong
             )
-            // Small loading bar for next chapter, does NOT replace list
             if (state.isLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = primary)
             }
         }
     }
-
-    val notes by viewModel.notes.collectAsStateWithLifecycle()
     val selectedNote = if (selectedVerse != null) notes[selectedVerse] else null
-
     if (showHighlightNotes && selectedVerse != null && !showNotesEditor) {
         ModalBottomSheet(
             onDismissRequest = { showHighlightNotes = false },
@@ -169,7 +184,7 @@ fun BibleTab(
                 Text("${state.bookName} ${state.chapter}:${selectedVerse}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onSurfaceVariant)
                 if (!selectedNote.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
-                    Text("🗒️ $selectedNote", fontSize = 14.sp, color = onBg)
+                    Text("🗒 $selectedNote", fontSize = 14.sp, color = onBg)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +206,6 @@ fun BibleTab(
             }
         }
     }
-
     if (showNotesEditor && selectedVerse != null) {
         ModalBottomSheet(
             onDismissRequest = { showNotesEditor = false },
@@ -244,12 +258,11 @@ private fun BibleVerseList(
     lineHeight: TextUnit,
     surfaceVariant: Color,
     onBg: Color,
+    highlights: Map<Int, Color>,
+    notes: Map<Int, String>,
     onVerseTap: (Int, String?) -> Unit,
     onVerseLong: (Int, String?) -> Unit
 ) {
-    val highlights by viewModel.highlights.collectAsStateWithLifecycle()
-    val notes by viewModel.notes.collectAsStateWithLifecycle()
-
     Box(
         modifier = Modifier.fillMaxSize()
             .pointerInput(bookId, chapter) {
@@ -315,42 +328,25 @@ private fun BibleVerseList(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChapterPickerDialog(book: BookInfo, surface: Color, onBg: Color, surfaceVariant: Color, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    val chunkedChapters = remember(book) { (1..book.chapters).toList().chunked(5) }
+private fun BookPickerDialog(
+    oldTestament: List<BookInfo>,
+    newTestament: List<BookInfo>,
+    currentBookId: Int,
+    currentChapter: Int,
+    surface: Color,
+    onBg: Color,
+    surfaceVariant: Color,
+    primary: Color,
+    onDismiss: () -> Unit,
+    onPickChapter: (Int, Int) -> Unit
+) {
+    var expandedBookId by remember { mutableIntStateOf(currentBookId) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Transparent).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-            Box(modifier = Modifier.width(320.dp).heightIn(max = 520.dp).clip(RoundedCornerShape(20.dp)).background(surface).clickable(enabled = false) { }.padding(16.dp)) {
-                Column {
-                    Text(book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = onBg)
-                    Spacer(Modifier.height(12.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(chunkedChapters, key = { it.first() }) { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { chap ->
-                                    Box(modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(surfaceVariant).clickable { onPick(chap) }, contentAlignment = Alignment.Center) {
-                                        Text(chap.toString(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = onBg, textAlign = TextAlign.Center)
-                                    }
-                                }
-                                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BookPickerDialog(oldTestament: List<BookInfo>, newTestament: List<BookInfo>, surface: Color, onBg: Color, onDismiss: () -> Unit, onPickBook: (BookInfo) -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        // FIX: No outer clickable + no pointerInput drag-to-dismiss.
-        // That drag was fighting LazyColumn scroll and causing menu jump / accidental dismiss.
-        // Tap outside (Dialog onDismissRequest) still dismisses.
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
             Box(
-                modifier = Modifier.width(200.dp).fillMaxHeight(0.92f)
+                modifier = Modifier.width(320.dp).fillMaxHeight(0.92f)
                     .padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
                     .clip(RoundedCornerShape(20.dp)).background(surface)
                     .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -358,13 +354,82 @@ private fun BookPickerDialog(oldTestament: List<BookInfo>, newTestament: List<Bo
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item(contentType = "header") { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
                     items(oldTestament, key = { it.id }, contentType = { "book" }) { book ->
-                        Text(book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.fillMaxWidth().clickable { onPickBook(book) }.padding(vertical = 9.dp))
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = { expandedBookId = if (expandedBookId == book.id) -1 else book.id },
+                            onPickChapter = onPickChapter
+                        )
                     }
                     item(contentType = "header") { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
                     items(newTestament, key = { it.id }, contentType = { "book" }) { book ->
-                        Text(book.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.fillMaxWidth().clickable { onPickBook(book) }.padding(vertical = 9.dp))
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = { expandedBookId = if (expandedBookId == book.id) -1 else book.id },
+                            onPickChapter = onPickChapter
+                        )
                     }
                     item { Spacer(Modifier.height(24.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BookRow(
+    book: BookInfo,
+    expanded: Boolean,
+    currentBookId: Int,
+    currentChapter: Int,
+    onBg: Color,
+    surfaceVariant: Color,
+    primary: Color,
+    onToggle: () -> Unit,
+    onPickChapter: (Int, Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                book.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = onBg,
+                modifier = Modifier.weight(1f)
+            )
+            Text(if (expanded) "▲" else "▼", fontSize = 12.sp, color = onBg)
+        }
+        if (expanded) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (chap in 1..book.chapters) {
+                    val isCurrent = book.id == currentBookId && chap == currentChapter
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (isCurrent) primary else surfaceVariant)
+                            .clickable { onPickChapter(book.id, chap) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(chap.toString(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrent) Color.White else onBg, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }
@@ -405,8 +470,9 @@ private fun VerseRow(
                     .background(surfaceVariant).clickable { onTapNote(verseNum, savedNote) },
                 contentAlignment = Alignment.Center
             ) {
-                Text("🗒️", fontSize = 16.sp)
+                Text("🗒", fontSize = 16.sp)
             }
         }
     }
 }
+
