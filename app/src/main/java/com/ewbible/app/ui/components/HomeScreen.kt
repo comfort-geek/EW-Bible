@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +43,7 @@ import com.ewbible.app.ui.aiscreen.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeTab
 import com.ewbible.app.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun HomeScreen(
@@ -61,21 +61,19 @@ fun HomeScreen(
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val selectedTab = homeState.selectedTab
     val currentRef = homeState.currentRef
-
     var showAiChat by remember { mutableStateOf(false) }
     val bibleListState = rememberLazyListState()
-
     val onSelectBible = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.BIBLE) } }
     val onSelectOpenEW = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.OPEN_EW) } }
     val onSelectSearch = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SEARCH) } }
     val onSelectSettings = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SETTINGS) } }
     val onBackFromAi = remember { { showAiChat = false } }
-    val onOpenAiFromSettings = remember { { showAiChat = true } }
-
-    LaunchedEffect(Unit) {
-        homeViewModel.selectTab(HomeTab.BIBLE)
+    val onOpenAiFromSettings = remember(onAskAiClick) {
+        {
+            showAiChat = true
+            onAskAiClick()
+        }
     }
-
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
@@ -85,9 +83,7 @@ fun HomeScreen(
         )
         return
     }
-
     val bg = MaterialTheme.colorScheme.background
-
     Scaffold(
         modifier = modifier,
         containerColor = bg,
@@ -136,20 +132,14 @@ private fun HomeContent(
     syncManager: SyncManager?,
     onAskAiClick: () -> Unit
 ) {
-    val fontSize by (preferences?.fontSize?.collectAsStateWithLifecycle(
-        initialValue = AppPreferences.DEFAULT_FONT_SIZE
-    ) ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) })
-
+    val fontSizeFlow = remember(preferences) { preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE) }
+    val fontSize by fontSizeFlow.collectAsStateWithLifecycle(initialValue = AppPreferences.DEFAULT_FONT_SIZE)
     val onReadBible = remember(homeViewModel) { { ref: String -> homeViewModel.openVerseRef(ref) } }
-
-    // FIXED: explicitly typed as suspend, so it can call searchVerses()
     val onSearch: suspend (String) -> List<BibleEntity> = remember(homeViewModel) {
         { q: String -> homeViewModel.searchVerses(q) }
     }
-
     val onResultClick = remember(homeViewModel) { { verse: BibleEntity -> homeViewModel.openVerse(verse) } }
     val onOpenChapter = remember(homeViewModel) { { bookId: Int, chapter: Int -> homeViewModel.openChapter(bookId, chapter) } }
-
     when (selectedTab) {
         HomeTab.BIBLE -> {
             BibleTab(
@@ -216,12 +206,11 @@ private fun RowScope.BottomTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = remember { RoundedCornerShape(10.dp) }
     val selectedBg = MaterialTheme.colorScheme.primaryContainer
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
     val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
     val interactionSource = remember { MutableInteractionSource() }
-
     Box(
         modifier = Modifier
             .weight(1f)
@@ -245,3 +234,4 @@ private fun RowScope.BottomTab(
         )
     }
 }
+
