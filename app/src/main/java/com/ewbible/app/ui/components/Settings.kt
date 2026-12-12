@@ -88,17 +88,22 @@ private val SyncRed = Color(0xFFD32F2F)
 private val LogoBlue = Color(0xFF2196F3)
 private val LogoBlueDark = Color(0xFF1565C0)
 private val LogoBlueLight = Color(0xFF64B5F6)
+private val SettingsBlue = Color(0xFF2196F3)
+private val SettingsBlueDark = Color(0xFF1565C0)
+private val LogoGreen = Color(0xFF2E7D32)
+private val LogoRed = Color(0xFFD32F2F)
+private val LogoPurple = Color(0xFF7B1FA2)
 
 private enum class SyncUiState { IDLE, SYNCING, SYNCED, NOT_SYNCED }
 
 @Composable
 private fun AskAiLogo() {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlue))
+        Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(LogoGreen))
         Spacer(modifier = Modifier.size(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlueDark))
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LogoBlueLight))
+            Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(LogoRed))
+            Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(LogoPurple))
         }
     }
 }
@@ -146,8 +151,12 @@ fun SettingsScreen(
         ?: remember { mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE) }
     var sliderFontSize by remember { mutableStateOf(fontSize) }
     var isDraggingSlider by remember { mutableStateOf(false) }
+    var sliderSyncedOnce by remember { mutableStateOf(false) }
     LaunchedEffect(fontSize) {
-        if (!isDraggingSlider) sliderFontSize = fontSize
+        if (!isDraggingSlider && !sliderSyncedOnce) {
+            sliderFontSize = fontSize
+            sliderSyncedOnce = true
+        }
     }
     val themeString by preferences?.appTheme?.collectAsState(initial = "light")
         ?: remember { mutableStateOf("light") }
@@ -296,7 +305,7 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier.size(48.dp).clip(CircleShape)
-                            .background(primary),
+                            .background(SettingsBlue),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -323,7 +332,7 @@ fun SettingsScreen(
                         SyncUiState.SYNCING -> "Syncing.." to onSurfaceVariant
                         SyncUiState.SYNCED -> "Synced" to SyncGreen
                         SyncUiState.NOT_SYNCED -> "Not yet Synced" to SyncRed
-                        SyncUiState.IDLE -> "Sync" to primary
+                        SyncUiState.IDLE -> "Sync" to SettingsBlue
                     }
                     Text(
                         text = syncText,
@@ -337,7 +346,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = if (isLoggedIn) "Sign out" else "Sign in",
-                        color = primary, fontSize = 14.sp,
+                        color = SettingsBlue, fontSize = 14.sp,
                         modifier = Modifier.clickable {
                             if (isLoggedIn) doSignOut() else doSignIn()
                         }
@@ -380,7 +389,7 @@ fun SettingsScreen(
                 Text(text = "${sliderFontSize.toInt()}sp", fontSize = 14.sp, color = onSurfaceVariant)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = primary)
+                Text(text = "A-", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = SettingsBlue)
                 Slider(
                     value = sliderFontSize,
                     onValueChange = { new ->
@@ -389,19 +398,20 @@ fun SettingsScreen(
                     },
                     onValueChangeFinished = {
                         isDraggingSlider = false
+                        sliderSyncedOnce = true
                         if (preferences != null) scope.launch { preferences.setFontSize(sliderFontSize) }
                     },
                     valueRange = AppPreferences.MIN_FONT_SIZE..AppPreferences.MAX_FONT_SIZE,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(20.dp),
                     colors = SliderDefaults.colors(
-                        thumbColor = primary,
-                        activeTrackColor = primary,
-                        inactiveTrackColor = primary.copy(alpha = 0.25f),
-                        activeTickColor = primary,
-                        inactiveTickColor = primary.copy(alpha = 0.4f)
+                        thumbColor = SettingsBlue,
+                        activeTrackColor = SettingsBlue,
+                        inactiveTrackColor = SettingsBlue.copy(alpha = 0.25f),
+                        activeTickColor = SettingsBlue,
+                        inactiveTickColor = SettingsBlue.copy(alpha = 0.4f)
                     )
                 )
-                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = primary)
+                Text(text = "A+", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = SettingsBlue)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -441,7 +451,7 @@ fun SettingsScreen(
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = onPrimary,
-                        checkedTrackColor = primary,
+                        checkedTrackColor = SettingsBlue,
                         uncheckedThumbColor = onSurfaceVariant,
                         uncheckedTrackColor = surfaceVariant
                     )
@@ -489,7 +499,7 @@ private fun SettingsRow(title: String, subtitle: String? = null, onClick: () -> 
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, fontSize = 16.sp, color = onBg)
-            if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = primary)
+            if (subtitle != null) Text(text = subtitle, fontSize = 13.sp, color = SettingsBlue)
         }
     }
 }
@@ -557,10 +567,10 @@ fun ReadingPlansScreen(
                     Text(
                         text = "Day ${day.day}: ${day.title}",
                         fontSize = 15.sp,
-                        color = if (isCurrent) primary else onBg,
+                        color = if (isCurrent) SettingsBlue else onBg,
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
                     )
-                    if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = primary)
+                    if (isCurrent) Text(text = "Current", fontSize = 12.sp, color = SettingsBlue)
                 }
             }
         }
@@ -585,7 +595,7 @@ private fun ReadingPlanCard(title: String, subtitle: String, progressText: Strin
             Text(text = subtitle, fontSize = 13.sp, color = muted)
             Spacer(modifier = Modifier.height(12.dp))
             Text(text = progressText, fontSize = 13.sp, color = muted)
-            if (isSelected) Text(text = "Selected", fontSize = 12.sp, color = primary, fontWeight = FontWeight.Bold)
+            if (isSelected) Text(text = "Selected", fontSize = 12.sp, color = SettingsBlue, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -599,7 +609,7 @@ private fun ReminderTimePickerDialog(
     onClear: () -> Unit = {}
 ) {
     val now = Calendar.getInstance()
-    val primary = MaterialTheme.colorScheme.primary
+    val primary = SettingsBlue
     val state = rememberTimePickerState(initialHour = now.get(Calendar.HOUR_OF_DAY), initialMinute = now.get(Calendar.MINUTE), is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -625,4 +635,3 @@ private fun ReminderTimePickerDialog(
         text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { TimePicker(state = state) } }
     )
 }
-
