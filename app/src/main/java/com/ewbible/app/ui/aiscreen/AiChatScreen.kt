@@ -1,19 +1,14 @@
 package com.ewbible.app.ui.aiscreen
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +40,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,7 +74,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +114,8 @@ private fun prettyProviderName(provider: String): String {
     }
 }
 
+private enum class AttachMode { NONE, IMAGE, DOCUMENT, GENERATE, EDIT }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AiChatScreen(
@@ -130,6 +127,10 @@ fun AiChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var attachMode by remember { mutableStateOf(AttachMode.NONE) }
+    var selectedDocName by remember { mutableStateOf<String?>(null) }
+    var selectedDocText by remember { mutableStateOf<String?>(null) }
     var showRecent by remember { mutableStateOf(false) }
     val recentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -138,6 +139,67 @@ fun AiChatScreen(
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingDownloadText by remember { mutableStateOf<String?>(null) }
+    var pendingDownloadBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val downloadTextLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        val textToSave = pendingDownloadText
+        pendingDownloadText = null
+        if (uri != null && textToSave != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(textToSave.toByteArray()) }
+                scope.launch { snackbarHostState.showSnackbar("Downloaded!") }
+            } catch (_: Exception) {
+                scope.launch { snackbarHostState.showSnackbar("Download failed") }
+            }
+        }
+    }
+    val downloadImageLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.CreateDocument("image/png")) { uri: Uri? ->
+        val bytes = pendingDownloadBytes
+        pendingDownloadBytes = null
+        if (uri != null && bytes != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                scope.launch { snackbarHostState.showSnackbar("Image downloaded!") }
+            } catch (_: Exception) {
+                scope.launch { snackbarHostState.showSnackbar("Download failed") }
+            }
+        }
+    }
+    val downloadFileLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        val bytes = pendingDownloadBytes
+        pendingDownloadBytes = null
+        if (uri != null && bytes != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                scope.launch { snackbarHostState.showSnackbar("File downloaded!") }
+            } catch (_: Exception) {
+                scope.launch { snackbarHostState.showSnackbar("Download failed") }
+            }
+        }
+    }
+    fun downloadMessage(message: com.ewbible.app.ui.viewmodel.ChatMessage) {
+        // Image first (generated / edited photo)
+        if (!message.imageBase64.isNullOrBlank()) {
+            try {
+                val clean = message.imageBase64.substringAfter(",", message.imageBase64)
+                pendingDownloadBytes = Base64.decode(clean, Base64.DEFAULT)
+                downloadImageLauncher.launch("EW-Bible-image.png")
+                return
+            } catch (_: Exception) { }
+        }
+        // Converted document file (base64)
+        if (!message.fileBase64.isNullOrBlank()) {
+            try {
+                val clean = message.fileBase64.substringAfter(",", message.fileBase64)
+                pendingDownloadBytes = Base64.decode(clean, Base64.DEFAULT)
+                downloadFileLauncher.launch(if (message.fileName.isNotBlank()) message.fileName else "EW-Bible-document")
+                return
+            } catch (_: Exception) { }
+        }
+        // Text / converted document as text
+        pendingDownloadText = message.text
+        downloadTextLauncher.launch("EW-Bible-AI-answer.txt")
+    }
     val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -156,7 +218,32 @@ fun AiChatScreen(
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        selectedImageUri = uri
+        if (uri != null) {
+            selectedImageUri = uri
+            if (attachMode == AttachMode.NONE) attachMode = AttachMode.IMAGE
+        }
+    }
+    val docPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            attachMode = AttachMode.DOCUMENT
+            selectedImageUri = null
+            var name: String? = null
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (c.moveToFirst() && idx >= 0) name = c.getString(idx)
+                }
+            } catch (_: Exception) { }
+            selectedDocName = name ?: uri.lastPathSegment ?: "document"
+            selectedDocText = try {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { bytes ->
+                    val text = String(bytes, Charsets.UTF_8)
+                    if (text.length > 8000) text.take(8000) else text
+                }
+            } catch (_: Exception) { null }
+        }
     }
 
     fun uriToBitmap(uri: Uri): Bitmap? = try {
@@ -195,14 +282,16 @@ fun AiChatScreen(
 
     val totalItems = state.messages.size + if (state.streamingText.isNotBlank()) 1 else 0
 
-    LaunchedEffect(totalItems, state.streamingText) {
+    LaunchedEffect(totalItems) {
         if (totalItems == 0) return@LaunchedEffect
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
         val isNearBottom = total == 0 || lastVisible == -1 || (total - 1 - lastVisible) <= 2
         if (!isNearBottom) return@LaunchedEffect
-        listState.scrollToItem(totalItems - 1)
+        if (listState.firstVisibleItemIndex != totalItems - 1) {
+            listState.scrollToItem(totalItems - 1)
+        }
     }
 
     val logoState = when {
@@ -300,6 +389,18 @@ fun AiChatScreen(
                                     .combinedClickable(onClick = {}, onLongClick = { copyText(message.text) })
                             ) {
                                 Column {
+                                    if (!message.imageBase64.isNullOrBlank()) {
+                                        val imgBitmap = remember(message.id, message.imageBase64) {
+                                            try {
+                                                val clean = message.imageBase64.substringAfter(",", message.imageBase64)
+                                                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                            } catch (_: Exception) { null }
+                                        }
+                                        if (imgBitmap != null) {
+                                            Image(bitmap = imgBitmap, contentDescription = "Generated image", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp), contentScale = ContentScale.FillWidth)
+                                        }
+                                    }
                                     Text(
                                         text = annotated,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -327,6 +428,9 @@ fun AiChatScreen(
                                 IconButton(onClick = { copyText(message.text) }, modifier = Modifier.size(28.dp)) {
                                     Icon(Icons.Filled.ContentCopy, "Copy", tint = Color.Gray, modifier = Modifier.size(16.dp))
                                 }
+                                IconButton(onClick = { downloadMessage(message) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Filled.Download, if (!message.imageBase64.isNullOrBlank()) "Download image" else if (!message.fileBase64.isNullOrBlank()) "Download document" else "Download", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                }
                                 if (message.provider.isNotBlank()) {
                                     Text(
                                         text = prettyProviderName(message.provider),
@@ -334,6 +438,27 @@ fun AiChatScreen(
                                         fontSize = 11.sp
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (state.isLoading && state.streamingText.isBlank()) {
+                    item(key = "thinking", contentType = "thinking") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            Card(
+                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
+                                colors = CardDefaults.cardColors(containerColor = White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Thinking...",
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    color = Color.DarkGray,
+                                    lineHeight = 22.sp,
+                                    fontSize = 15.sp
+                                )
                             }
                         }
                     }
@@ -361,6 +486,16 @@ fun AiChatScreen(
                 }
             }
 
+            if (selectedDocName != null && attachMode == AttachMode.DOCUMENT) {
+                Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
+                    Row(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "📄 ${selectedDocName}", fontSize = 13.sp, color = Color.Black, modifier = Modifier.weight(1f, fill = false))
+                        IconButton(onClick = { selectedDocName = null; selectedDocText = null; attachMode = AttachMode.NONE }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Filled.Close, "Remove document", tint = Color.Black, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
             if (selectedImageUri != null) {
                 Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
                     if (selectedImageBitmap != null) {
@@ -380,12 +515,31 @@ fun AiChatScreen(
                 }
             }
 
+            if (attachMode != AttachMode.NONE || selectedDocName != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(LightGray).padding(horizontal = 12.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val modeLabel = when (attachMode) {
+                        AttachMode.GENERATE -> "Generate photo"
+                        AttachMode.EDIT -> "Edit photo"
+                        AttachMode.DOCUMENT -> "Document: ${selectedDocName ?: "file"}"
+                        AttachMode.IMAGE -> "Image: vision"
+                        AttachMode.NONE -> selectedDocName ?: ""
+                    }
+                    Text(text = modeLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.weight(1f, fill = false))
+                    TextButton(onClick = { attachMode = AttachMode.NONE; selectedImageUri = null; selectedDocName = null; selectedDocText = null }) {
+                        Text("Clear", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth().background(LightGray).navigationBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { showAttachMenu = true }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Filled.AttachFile, "Attach image", tint = Color.DarkGray)
                 }
                 TextField(
@@ -408,7 +562,7 @@ fun AiChatScreen(
                     maxLines = 4,
                     singleLine = false,
                     shape = RoundedCornerShape(24.dp),
-                    enabled = !state.isLoading,
+                    enabled = true,
                     trailingIcon = {
                         Box(
                             modifier = Modifier.size(28.dp),
@@ -420,19 +574,32 @@ fun AiChatScreen(
                 )
                 IconButton(
                     onClick = {
-                        val question = input.trim()
+                        val raw = input.trim()
                         val hasImage = selectedImageUri != null
-                        if (question.isNotBlank() || hasImage) {
+                        val hasDoc = selectedDocName != null
+                        if (raw.isNotBlank() || hasImage || hasDoc) {
+                            val question = when (attachMode) {
+                                AttachMode.GENERATE -> "[GENERATE_IMAGE] $raw"
+                                AttachMode.EDIT -> "[EDIT_IMAGE] $raw"
+                                AttachMode.DOCUMENT -> {
+                                    val docPart = if (!selectedDocText.isNullOrBlank()) "\n\n--- Attached document: ${selectedDocName} ---\n${selectedDocText}" else "\n\n--- Attached document: ${selectedDocName} (convert / edit this file as asked) ---"
+                                    if (raw.isBlank()) "[CONVERT_DOCUMENT] Please convert / edit the attached document.$docPart" else "$raw$docPart"
+                                }
+                                else -> raw
+                            }
+                            val sendImage = if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) selectedBitmap else null
                             viewModel.send(
                                 question = question,
                                 ref = state.currentBibleRef,
-                                image = selectedBitmap,
+                                image = sendImage,
                                 translation = state.currentTranslation,
                                 model = "Auto"
                             )
                             input = ""
                             selectedImageUri = null
-                            keyboardController?.hide()
+                            selectedDocName = null
+                            selectedDocText = null
+                            attachMode = AttachMode.NONE
                         }
                     },
                     modifier = Modifier.size(40.dp),
@@ -444,6 +611,31 @@ fun AiChatScreen(
                         tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
                     )
                 }
+            }
+        }
+    }
+
+    if (showAttachMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachMenu = false },
+            sheetState = recentSheetState,
+            containerColor = White
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(text = "Attach", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                Spacer(modifier = Modifier.size(12.dp))
+                listOf(
+                    "Photo - ask about this image" to { attachMode = AttachMode.IMAGE; showAttachMenu = false; imagePicker.launch("image/*") },
+                    "Document - PDF / Word / Text (convert or edit)" to { attachMode = AttachMode.DOCUMENT; showAttachMenu = false; docPicker.launch("*/*") },
+                    "Generate photo - describe the photo to create" to { attachMode = AttachMode.GENERATE; showAttachMenu = false },
+                    "Edit photo - pick a photo, then describe the edit" to { attachMode = AttachMode.EDIT; showAttachMenu = false; imagePicker.launch("image/*") }
+                ).forEach { (label, action) ->
+                    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { action() }.padding(vertical = 14.dp, horizontal = 8.dp)) {
+                        Text(text = label, fontSize = 15.sp, color = Color.Black)
+                    }
+                }
+                Text(text = "Tip: for Generate / Edit, type your description in the message box, then tap Send. The Worker must handle [GENERATE_IMAGE] / [EDIT_IMAGE] / [CONVERT_DOCUMENT] prefixes.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
+                Spacer(modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -540,53 +732,7 @@ private fun TriangleDots() {
 
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
-    if (state == AiLogoState.IDLE) {
-        Box(modifier = Modifier.alpha(0.55f)) { TriangleDots() }
-        return
-    }
-
-    val rotationDuration = when (state) {
-        AiLogoState.THINKING -> 1200
-        AiLogoState.STREAMING -> 2000
-        AiLogoState.IDLE -> 6000
-    }
-
-    val infinite = rememberInfiniteTransition(label = "logoRotate")
-    val rotation by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(rotationDuration, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-
-    val isThinking = state == AiLogoState.THINKING
-    val pulseDuration = if (isThinking) 180 else 550
-    val maxScale = if (isThinking) 1.18f else 1.08f
-
-    val pulse by infinite.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(pulseDuration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "pulse"
-    )
-    val scale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = maxScale,
-        animationSpec = infiniteRepeatable(animation = tween(pulseDuration, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "scale"
-    )
-
-    Box(contentAlignment = Alignment.Center) {
-        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = pulse }) {
-            TriangleDots()
-        }
-        Box(modifier = Modifier.graphicsLayer { rotationZ = rotation; scaleX = scale; scaleY = scale; alpha = 0.85f + (pulse * 0.15f) }) {
-            TriangleDots()
-        }
-    }
+    Box(modifier = Modifier.alpha(0.85f)) { TriangleDots() }
 }
 
 private fun markdownToAnnotatedString(markdown: String): AnnotatedString =
