@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -98,19 +99,23 @@ fun BibleTab(
     } }
     val onLoadChapter = remember(viewModel) { { bookId: Int, chap: Int -> viewModel.loadChapter(bookId, chap) } }
     val lastJumpKey = remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.bookId, state.chapter, state.targetVerse) {
+    LaunchedEffect(state.bookId, state.chapter, state.targetVerse, state.verses.size) {
         val jumpKey = "${state.bookId}-${state.chapter}-${state.targetVerse}"
         if (jumpKey == lastJumpKey.value) return@LaunchedEffect
-        lastJumpKey.value = jumpKey
         if (state.verses.isEmpty()) return@LaunchedEffect
+        lastJumpKey.value = jumpKey
         selectedVerse = null
         showHighlightNotes = false
         showNotesEditor = false
         if (state.targetVerse != null) {
             val index = state.targetVerse!!.coerceIn(1, state.verses.size)
-            listState.scrollToItem(index, scrollOffset = 0)
+            if (listState.firstVisibleItemIndex != index || listState.firstVisibleItemScrollOffset != 0) {
+                listState.scrollToItem(index, scrollOffset = 0)
+            }
         } else {
-            listState.scrollToItem(0, scrollOffset = 0)
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.scrollToItem(0, scrollOffset = 0)
+            }
         }
     }
     if (showPicker) {
@@ -168,7 +173,7 @@ fun BibleTab(
                 onVerseLong = onVerseLong
             )
             if (state.isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = primary)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp), color = primary)
             }
         }
     }
@@ -344,15 +349,20 @@ private fun BookPickerDialog(
 ) {
     var expandedBookId by remember { mutableIntStateOf(currentBookId) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val drawerWidth = (maxWidth * 0.5f).coerceAtMost(280.dp)
             Box(
-                modifier = Modifier.width(320.dp).fillMaxHeight(0.92f)
-                    .padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
-                    .clip(RoundedCornerShape(20.dp)).background(surface)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)).clickable { onDismiss() },
+                contentAlignment = Alignment.TopStart
             ) {
+                Box(
+                    modifier = Modifier.width(drawerWidth).fillMaxHeight()
+                        .clip(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)).background(surface)
+                        .clickable(enabled = false) { }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item(contentType = "header") { Text("Old Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
+                    item(contentType = "header") { Text("Old Testament", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
                     items(oldTestament, key = { it.id }, contentType = { "book" }) { book ->
                         BookRow(
                             book = book,
@@ -366,7 +376,7 @@ private fun BookPickerDialog(
                             onPickChapter = onPickChapter
                         )
                     }
-                    item(contentType = "header") { Text("New Testament", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
+                    item(contentType = "header") { Text("New Testament", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = onBg, modifier = Modifier.padding(vertical = 10.dp)) }
                     items(newTestament, key = { it.id }, contentType = { "book" }) { book ->
                         BookRow(
                             book = book,
@@ -381,6 +391,7 @@ private fun BookPickerDialog(
                         )
                     }
                     item { Spacer(Modifier.height(24.dp)) }
+                }
                 }
             }
         }
@@ -402,12 +413,12 @@ private fun BookRow(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 9.dp),
+            modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 book.name,
-                fontSize = 14.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = onBg,
                 modifier = Modifier.weight(1f)
@@ -423,12 +434,12 @@ private fun BookRow(
                 for (chap in 1..book.chapters) {
                     val isCurrent = book.id == currentBookId && chap == currentChapter
                     Box(
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                        modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
                             .background(if (isCurrent) primary else surfaceVariant)
                             .clickable { onPickChapter(book.id, chap) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(chap.toString(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrent) Color.White else onBg, textAlign = TextAlign.Center)
+                        Text(chap.toString(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrent) Color.White else onBg, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -475,4 +486,3 @@ private fun VerseRow(
         }
     }
 }
-
