@@ -322,14 +322,24 @@ class AiRepository {
         return body
     }
 
+    // PATCHED: reads Worker "base64" for /ai/image, and allows empty text when an image is present.
     private fun applyWorkerResult(json: JSONObject, resolvedModel: String, resolvedProvider: String): String {
         if (!json.optBoolean("ok", json.optBoolean("success", false))) {
             throw Exception(json.optString("error", json.optString("message", "Worker failed")))
         }
         val result = if (json.has("result")) json.optJSONObject("result") else json
-        val answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
+        // Image first - Worker /ai/image returns result.base64 (not imageBase64)
+        val imgEarly = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
+            ?: result?.optString("base64", "")?.takeIf { it.isNotBlank() }
+            ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            ?: json.optString("base64", "")?.takeIf { it.isNotBlank() }
+        var answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
             ?: json.optString("answer", "")
+        if (answer.isBlank() && imgEarly != null) {
+            answer = "Image generated"
+        }
         if (answer.isBlank()) throw Exception("Worker empty answer")
         val returnedProvider = result?.optString("provider", "")?.takeIf { it.isNotBlank() }
             ?: json.optString("provider", "")
@@ -346,10 +356,11 @@ class AiRepository {
             if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
         }
         lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
-        val img = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-            ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
-            ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-        if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
+        val img = imgEarly
+        if (img != null) {
+            lastImageBase64 = img
+            lastFileMime = result?.optString("mimeType", "")?.takeIf { it.isNotBlank() } ?: "image/png"
+        }
         val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("convertedBase64", "")?.takeIf { it.isNotBlank() }
@@ -522,8 +533,10 @@ class AiRepository {
                         selectedModel = returnedModel
                         selectedProvider = providerForModel(returnedModel)
                     }
+                    // PATCHED: also accept Worker "base64"
                     val img = result.optString("imageBase64", "").takeIf { it.isNotBlank() }
                         ?: result.optString("image", "").takeIf { it.isNotBlank() && it.length > 100 }
+                        ?: result.optString("base64", "").takeIf { it.isNotBlank() }
                     if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
                     val fb = result.optString("fileBase64", "").takeIf { it.isNotBlank() }
                         ?: result.optString("documentBase64", "").takeIf { it.isNotBlank() }
