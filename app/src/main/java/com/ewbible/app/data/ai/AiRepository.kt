@@ -21,7 +21,6 @@ class AiRepository {
 
     var lastProvider: String = ""
         private set
-    // Last AI attachment (image / converted document) - read by ChatViewModel after streaming finishes.
     var lastImageBase64: String? = null
         private set
     var lastFileBase64: String? = null
@@ -40,8 +39,6 @@ class AiRepository {
     var selectedProvider: String = ""
         private set
 
-    // Live models from Worker GET /models (which reads GitHub models.json).
-    // Companion constants below are FALLBACK only, used until the first fetch succeeds.
     var liveModelsVersion: Int = MODELS_VERSION
         private set
     var liveGeminiModels: List<String> = GEMINI_MODELS
@@ -194,6 +191,15 @@ class AiRepository {
         return m to p
     }
 
+    private fun endpointFor(message: String, hasImage: Boolean): String {
+        return when {
+            message.startsWith("[CONVERT_DOCUMENT]") -> "$PROXY_BASE/ai/file"
+            message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]") -> "$PROXY_BASE/ai/image"
+            hasImage -> "$PROXY_BASE/ai/vision"
+            else -> "$PROXY_BASE/ai/text"
+        }
+    }
+
     private fun googleUserJson(): JSONObject? {
         return try {
             val user = FirebaseAuth.getInstance().currentUser ?: return null
@@ -319,16 +325,27 @@ class AiRepository {
             body.put("mimeType", "image/jpeg")
             body.put("image", imageBase64)
         }
+        if (action == "convert_document") {
+            body.put("instruction", fullPrompt)
+            body.put("question", fullPrompt)
+            body.put("extractText", trimmedMessage)
+            body.put("text", trimmedMessage)
+            body.put("fileName", "document.txt")
+            body.put("fileType", "text/plain")
+            body.put("output", "answer")
+        }
+        if (action == "edit_image" && isVision) {
+            body.put("inputImageBase64", imageBase64)
+            body.put("inputImage", imageBase64)
+        }
         return body
     }
 
-    // PATCHED: reads Worker "base64" for /ai/image, and allows empty text when an image is present.
     private fun applyWorkerResult(json: JSONObject, resolvedModel: String, resolvedProvider: String): String {
         if (!json.optBoolean("ok", json.optBoolean("success", false))) {
             throw Exception(json.optString("error", json.optString("message", "Worker failed")))
         }
         val result = if (json.has("result")) json.optJSONObject("result") else json
-        // Image first - Worker /ai/image returns result.base64 (not imageBase64)
         val imgEarly = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
             ?: result?.optString("base64", "")?.takeIf { it.isNotBlank() }
@@ -368,10 +385,14 @@ class AiRepository {
             lastFileBase64 = fb
             lastFileName = result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
                 ?: result?.optString("file_name", "")?.takeIf { it.isNotBlank() }
+                ?: json.optString("fileName", "")?.takeIf { it.isNotBlank() }
                 ?: "converted-document.txt"
             lastFileMime = result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
                 ?: result?.optString("mimeType", "")?.takeIf { it.isNotBlank() }
                 ?: "text/plain"
+        }
+        if (json.has("fileName") && lastFileName.isBlank()) {
+            lastFileName = json.optString("fileName", "")
         }
         return answer
     }
@@ -387,7 +408,7 @@ class AiRepository {
         provider: String = ""
     ): Pair<String, String> {
         val isVision = !imageBase64.isNullOrBlank()
-        val endpoint = if (message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]")) "$PROXY_BASE/ai/image" else if (isVision) "$PROXY_BASE/ai/vision" else "$PROXY_BASE/ai/text"
+        val endpoint = endpointFor(message, isVision)
         val resolved = resolveModelAndProvider(model, provider, isVision)
         val resolvedModel = resolved.first
         val resolvedProvider = resolved.second
@@ -403,7 +424,6 @@ class AiRepository {
                 useCaches = false
             }
             val body = buildWorkerBody(message, history, imageBase64, translation, biblePassage, currentRef, resolvedModel, resolvedProvider)
-            // Old path: Worker returns one JSON. Keep stream=false here so old Worker ignores SSE.
             body.put("stream", false)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
@@ -427,7 +447,6 @@ class AiRepository {
         }
     }
 
-    // UPDATE 1: Real SSE - emits text as it arrives, falls back to old JSON if Worker does not stream yet.
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -442,10 +461,8 @@ class AiRepository {
         val resolved = resolveModelAndProvider(model, provider, imageBase64 != null)
         selectedModel = resolved.first
         selectedProvider = resolved.second
-
-        // Try SSE first. If Worker returns plain JSON (old behaviour), fall back below.
         val isVision = imageBase64 != null
-        val endpoint = if (question.startsWith("[GENERATE_IMAGE]") || question.startsWith("[EDIT_IMAGE]")) "$PROXY_BASE/ai/image" else if (isVision) "$PROXY_BASE/ai/vision" else "$PROXY_BASE/ai/text"
+        val endpoint = endpointFor(question, isVision)
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -467,26 +484,19 @@ class AiRepository {
             }
             val contentType = (conn.getHeaderField("Content-Type") ?: "").lowercase()
             val isSse = contentType.contains("text/event-stream")
-
             if (!isSse) {
-                // OLD WORKER: one JSON blob. Keep old behaviour.
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 if (text.isBlank()) throw Exception("Worker empty")
-                // Could be SSE-style text even without header - detect it
                 if (text.trimStart().startsWith("data:")) {
-                    // Fall through to SSE parser by re-parsing text lines
                     parseSseText(text) { emit(it) }
                 } else {
                     val json = JSONObject(text)
                     val answer = applyWorkerResult(json, resolved.first, resolved.second)
                     lastProvider = lastProvider.ifBlank { prettyProvider(resolved.second) }
-                    // Emit in one go - ChatViewModel throttles UI updates anyway
                     emit(answer)
                 }
                 return@flow
             }
-
-            // NEW WORKER: SSE stream
             var sawAnyChunk = false
             val reader = conn.inputStream.bufferedReader()
             var line: String?
@@ -498,7 +508,6 @@ class AiRepository {
                 val payload = l.removePrefix("data:").trim()
                 if (payload.isEmpty() || payload == "[DONE]") break
                 val obj = runCatching { JSONObject(payload) }.getOrNull() ?: run {
-                    // Plain text chunk (not JSON)
                     if (payload.isNotBlank()) { sawAnyChunk = true; emit(payload) }
                     continue
                 }
@@ -506,7 +515,6 @@ class AiRepository {
                     finalJson = obj
                     break
                 }
-                // Final metadata packet: { ok, result: { text, provider, imageBase64... } }
                 if (obj.has("result") || (obj.has("ok") && !obj.has("delta") && !obj.has("text"))) {
                     finalJson = obj
                     continue
@@ -518,14 +526,12 @@ class AiRepository {
                     sawAnyChunk = true
                     emit(delta)
                 }
-                // Provider / attachment may arrive in a delta packet
                 val prov = obj.optString("provider", "")
                 if (prov.isNotBlank()) lastProvider = prettyProvider(prov)
             }
             if (finalJson != null) {
                 val result = if (finalJson!!.has("result")) finalJson!!.optJSONObject("result") else finalJson
                 if (result != null) {
-                    // Reuse same parsing for provider / image / file, but don't re-emit text
                     val returnedProvider = result.optString("provider", "").ifBlank { finalJson!!.optString("provider", "") }
                     if (returnedProvider.isNotBlank()) lastProvider = prettyProvider(returnedProvider)
                     val returnedModel = result.optString("model", "").ifBlank { finalJson!!.optString("model", "") }
@@ -533,7 +539,6 @@ class AiRepository {
                         selectedModel = returnedModel
                         selectedProvider = providerForModel(returnedModel)
                     }
-                    // PATCHED: also accept Worker "base64"
                     val img = result.optString("imageBase64", "").takeIf { it.isNotBlank() }
                         ?: result.optString("image", "").takeIf { it.isNotBlank() && it.length > 100 }
                         ?: result.optString("base64", "").takeIf { it.isNotBlank() }
