@@ -283,6 +283,9 @@ fun AiChatScreen(
         else -> AiLogoState.IDLE
     }
 
+    // FIXED: can send with doc attached even if input is blank / no image
+    val canSend = (input.isNotBlank() || selectedImageUri != null || selectedDocName != null) && !state.isLoading
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -586,12 +589,12 @@ fun AiChatScreen(
                         }
                     },
                     modifier = Modifier.size(40.dp),
-                    enabled = (input.isNotBlank() || selectedImageUri != null) && !state.isLoading
+                    enabled = canSend
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if ((input.isNotBlank() || selectedImageUri != null) && !state.isLoading) Gold else Color.Gray
+                        tint = if (canSend) Gold else Color.Gray
                     )
                 }
             }
