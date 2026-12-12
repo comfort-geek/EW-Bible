@@ -141,6 +141,8 @@ fun AiChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDownloadText by remember { mutableStateOf<String?>(null) }
     var pendingDownloadBytes by remember { mutableStateOf<ByteArray?>(null) }
+    // FIX 1: scope must be declared BEFORE the launchers that use it
+    val scope = rememberCoroutineScope()
     val downloadTextLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         val textToSave = pendingDownloadText
         pendingDownloadText = null
@@ -200,7 +202,6 @@ fun AiChatScreen(
         pendingDownloadText = message.text
         downloadTextLauncher.launch("EW-Bible-AI-answer.txt")
     }
-    val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
     val selectedTranslation = if (state.currentTranslation.isNotBlank()) {
@@ -517,7 +518,8 @@ fun AiChatScreen(
 
             if (attachMode != AttachMode.NONE || selectedDocName != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().background(LightGray).padding(horizontal = 12.dp, bottom = 2.dp),
+                    // FIX 2: was .padding(horizontal = 12.dp, bottom = 2.dp) - illegal mix
+                    modifier = Modifier.fillMaxWidth().background(LightGray).padding(horizontal = 12.dp).padding(bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val modeLabel = when (attachMode) {
