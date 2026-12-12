@@ -75,9 +75,6 @@ private val PopupBlue = Color(0xFF1565C0)
 private val PopupBlueDark = Color(0xFF0D47A1)
 private val PopupOnBlue = Color.White
 private val PopupOnBlueVariant = Color(0xFFBBDEFB)
-private val PopupWhite = Color.White
-private val PopupOnWhite = Color(0xFF1A1A1A)
-private val PopupOnWhiteVariant = Color(0xFF5A5A5A)
 
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
@@ -167,24 +164,24 @@ fun OpenEWTab(
         ModalBottomSheet(
             onDismissRequest = { selectedVerse = null },
             sheetState = sheetState,
-            containerColor = PopupWhite,
-            contentColor = PopupOnWhite,
+            containerColor = PopupBlue,
+            contentColor = PopupOnBlue,
             scrimColor = Color.Transparent,
-            dragHandle = { Box(modifier = Modifier.fillMaxWidth().background(PopupWhite).padding(top = 12.dp), contentAlignment = Alignment.Center) { Box(modifier = Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFD0D0D0))) {} } },
+            dragHandle = { Box(modifier = Modifier.fillMaxWidth().background(PopupBlue).padding(top = 12.dp), contentAlignment = Alignment.Center) { Box(modifier = Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(PopupOnBlueVariant)) {} } },
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.5f)
-                    .background(PopupWhite)
+                    .background(PopupBlue)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PopupBlueDark, modifier = Modifier.weight(1f))
+                    Text(text = displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PopupOnBlue, modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectedVerse = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = PopupBlueDark)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = PopupOnBlue)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -194,17 +191,17 @@ fun OpenEWTab(
                         .verticalScroll(rememberScrollState())
                 ) {
                     when {
-                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = PopupOnWhiteVariant)
-                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = PopupOnWhite, fontWeight = FontWeight.Normal)
-                        else -> Text(text = "Verse not found. Tap Open Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = PopupOnWhiteVariant)
+                        popupLoading -> Text("Loading...", fontSize = fontSizeSp.sp, color = PopupOnBlueVariant)
+                        !popupText.isNullOrBlank() -> Text(text = popupText!!, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = PopupOnBlue, fontWeight = FontWeight.Normal)
+                        else -> Text(text = "Verse not found. Tap Open Bible below to read $displayName in full context.", fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.5f).sp, color = PopupOnBlueVariant)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { val toOpen = displayName; selectedVerse = null; onReadBible(toOpen) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PopupBlue, contentColor = PopupWhite)
-                ) { Text("Open Bible", color = PopupWhite, fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = PopupOnBlue, contentColor = PopupBlueDark)
+                ) { Text("Open Bible", color = PopupBlueDark, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -347,7 +344,7 @@ private fun BookPickerDialog(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val drawerWidth = (maxWidth * 0.5f).coerceAtMost(280.dp)
             Box(
-                modifier = Modifier.fillMaxSize().background(Color.Transparent).clickable { onDismiss() },
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)).clickable { onDismiss() },
                 contentAlignment = Alignment.TopStart
             ) {
                 Box(
