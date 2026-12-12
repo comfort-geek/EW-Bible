@@ -49,7 +49,11 @@ data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
     val isUser: Boolean,
-    val provider: String = ""
+    val provider: String = "",
+    val imageBase64: String? = null,
+    val fileBase64: String? = null,
+    val fileName: String = "",
+    val fileMime: String = ""
 )
 data class ChatItem(val id: Int, val title: String, val ref: String)
 
@@ -78,6 +82,59 @@ class ChatViewModel(
     private var hasRestoredLastChat = false
     private var currentCloudId: String = ""
 
+    // Live models from Worker GET /models (GitHub models.json). Companion = FALLBACK only.
+    var liveModelsVersion: Int = MODELS_VERSION
+        private set
+    private var liveGeminiModels: List<String> = GEMINI_MODELS
+    private var liveGroqModels: List<String> = GROQ_MODELS
+    private var liveOpenRouterModels: List<String> = OPENROUTER_MODELS
+    private var liveDefaultGemini: String = DEFAULT_GEMINI
+    private var liveDefaultGroq: String = DEFAULT_GROQ
+    private var liveDefaultOpenRouter: String = DEFAULT_OPENROUTER
+    private var liveTextPriority: List<String> = TEXT_PRIORITY
+    private var liveImagePriority: List<String> = IMAGE_PRIORITY
+
+    private fun jsonStringList(arr: org.json.JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until arr.length()) { val s = arr.optString(i, "").trim(); if (s.isNotEmpty()) out.add(s) }
+        return out
+    }
+    suspend fun refreshModelsFromWorker(): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$WORKER_BASE/models").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json, */*")
+                setRequestProperty("X-App-Id", "ew-bible-v1")
+                connectTimeout = 10000; readTimeout = 8000
+                instanceFollowRedirects = true; useCaches = false
+            }
+            if (conn.responseCode !in 200..299) return false
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (text.isBlank()) return false
+            val json = JSONObject(text)
+            val config = if (json.has("config")) json.optJSONObject("config") else json
+            if (config == null) return false
+            val gemini = jsonStringList(config.optJSONArray("gemini"))
+            val groq = jsonStringList(config.optJSONArray("groq"))
+            val openrouter = jsonStringList(config.optJSONArray("openrouter"))
+            if (gemini.isEmpty() || groq.isEmpty() || openrouter.isEmpty()) return false
+            val defaults = config.optJSONObject("defaults") ?: return false
+            val dGemini = defaults.optString("gemini", "").trim()
+            val dGroq = defaults.optString("groq", "").trim()
+            val dOpenRouter = defaults.optString("openrouter", "").trim()
+            if (dGemini.isEmpty() || dGroq.isEmpty() || dOpenRouter.isEmpty()) return false
+            liveGeminiModels = gemini; liveGroqModels = groq; liveOpenRouterModels = openrouter
+            liveDefaultGemini = dGemini; liveDefaultGroq = dGroq; liveDefaultOpenRouter = dOpenRouter
+            val tp = jsonStringList(config.optJSONArray("textPriority")); if (tp.isNotEmpty()) liveTextPriority = tp
+            val ip = jsonStringList(config.optJSONArray("imagePriority")); if (ip.isNotEmpty()) liveImagePriority = ip
+            val mv = config.optInt("modelsVersion", -1); if (mv > 0) liveModelsVersion = mv
+            true
+        } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
+    }
+
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
 
@@ -95,26 +152,26 @@ class ChatViewModel(
     }
 
     private fun preferredProvider(hasImage: Boolean): String {
-        return if (hasImage) IMAGE_PRIORITY.firstOrNull() ?: "gemini" else TEXT_PRIORITY.firstOrNull() ?: "groq"
+        return if (hasImage) liveImagePriority.firstOrNull() ?: "gemini" else liveTextPriority.firstOrNull() ?: "groq"
     }
 
     private fun defaultModelFor(provider: String): String {
         return when (provider.lowercase()) {
-            "gemini" -> DEFAULT_GEMINI
-            "groq" -> DEFAULT_GROQ
-            "openrouter" -> DEFAULT_OPENROUTER
-            else -> DEFAULT_GROQ
+            "gemini" -> liveDefaultGemini
+            "groq" -> liveDefaultGroq
+            "openrouter" -> liveDefaultOpenRouter
+            else -> liveDefaultGroq
         }
     }
 
     private fun modelFor(provider: String, index: Int): String {
         val list = when (provider.lowercase()) {
-            "gemini" -> GEMINI_MODELS
-            "groq" -> GROQ_MODELS
-            "openrouter" -> OPENROUTER_MODELS
-            else -> GROQ_MODELS
+            "gemini" -> liveGeminiModels
+            "groq" -> liveGroqModels
+            "openrouter" -> liveOpenRouterModels
+            else -> liveGroqModels
         }
-        return list.getOrElse(index) { list.firstOrNull() ?: DEFAULT_GROQ }
+        return list.getOrElse(index) { list.firstOrNull() ?: liveDefaultGroq }
     }
 
     private fun prettyProviderName(provider: String): String {
@@ -132,7 +189,7 @@ class ChatViewModel(
     }
 
     init {
-        viewModelScope.launch { loadChats(); restoreLastChat(); syncChatsFromCloud() }
+        viewModelScope.launch { loadChats(); restoreLastChat(); syncChatsFromCloud(); runCatching { refreshModelsFromWorker() } }
     }
 
     fun syncChatsFromCloud() {
@@ -445,8 +502,11 @@ class ChatViewModel(
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider))
-            _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
+            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider), imageBase64 = aiRepository.lastImageBase64, fileBase64 = aiRepository.lastFileBase64, fileName = aiRepository.lastFileName, fileMime = aiRepository.lastFileMime)
+            val finalAiMsg = if ((q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]")) && aiMsg.imageBase64.isNullOrBlank() && aiMsg.fileBase64.isNullOrBlank() && !aiText.contains("image", ignoreCase = true)) {
+                aiMsg.copy(text = aiText + "\n\n[Note: Worker did not return an image. Worker must implement /ai/image for [GENERATE_IMAGE] / [EDIT_IMAGE].]")
+            } else aiMsg
+            _state.update { it.copy(messages = it.messages + finalAiMsg, isLoading = false, streamingText = "") }
             val aiTs = System.currentTimeMillis()
             runCatching { withContext(Dispatchers.IO) { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) } }
             runCatching { syncManager?.uploadMessage(finalCloudId, CloudMessage(messageId = "a_$aiTs", chatId = finalCloudId, role = "assistant", text = aiText, bibleRef = useRef, timestamp = aiTs)) }
