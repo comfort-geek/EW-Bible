@@ -100,20 +100,6 @@ private const val READ_MORE_LIMIT = 1200
 
 private enum class AiLogoState { IDLE, THINKING, STREAMING }
 
-private fun prettyProviderName(provider: String): String {
-    val lower = provider.lowercase()
-    return when {
-        "gemini" in lower -> "Gemini"
-        "groq" in lower -> "Groq"
-        "openai/gpt-oss" in lower -> "Groq"
-        "qwen" in lower -> "Groq"
-        "gpt-oss" in lower -> "Groq"
-        "openrouter" in lower -> "OpenRouter"
-        "nvidia" in lower -> "OpenRouter"
-        else -> provider
-    }
-}
-
 private enum class AttachMode { NONE, IMAGE, DOCUMENT, GENERATE, EDIT }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -141,7 +127,6 @@ fun AiChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDownloadText by remember { mutableStateOf<String?>(null) }
     var pendingDownloadBytes by remember { mutableStateOf<ByteArray?>(null) }
-    // FIX 1: scope must be declared BEFORE the launchers that use it
     val scope = rememberCoroutineScope()
     val downloadTextLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         val textToSave = pendingDownloadText
@@ -180,7 +165,6 @@ fun AiChatScreen(
         }
     }
     fun downloadMessage(message: com.ewbible.app.ui.viewmodel.ChatMessage) {
-        // Image first (generated / edited photo)
         if (!message.imageBase64.isNullOrBlank()) {
             try {
                 val clean = message.imageBase64.substringAfter(",", message.imageBase64)
@@ -189,7 +173,6 @@ fun AiChatScreen(
                 return
             } catch (_: Exception) { }
         }
-        // Converted document file (base64)
         if (!message.fileBase64.isNullOrBlank()) {
             try {
                 val clean = message.fileBase64.substringAfter(",", message.fileBase64)
@@ -198,7 +181,6 @@ fun AiChatScreen(
                 return
             } catch (_: Exception) { }
         }
-        // Text / converted document as text
         pendingDownloadText = message.text
         downloadTextLauncher.launch("EW-Bible-AI-answer.txt")
     }
@@ -434,7 +416,7 @@ fun AiChatScreen(
                                 }
                                 if (message.provider.isNotBlank()) {
                                     Text(
-                                        text = prettyProviderName(message.provider),
+                                        text = message.provider,
                                         color = Color.Gray,
                                         fontSize = 11.sp
                                     )
@@ -518,7 +500,6 @@ fun AiChatScreen(
 
             if (attachMode != AttachMode.NONE || selectedDocName != null) {
                 Row(
-                    // FIX 2: was .padding(horizontal = 12.dp, bottom = 2.dp) - illegal mix
                     modifier = Modifier.fillMaxWidth().background(LightGray).padding(horizontal = 12.dp).padding(bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
