@@ -82,7 +82,6 @@ class ChatViewModel(
     private var hasRestoredLastChat = false
     private var currentCloudId: String = ""
 
-    // Update 2: single source = AiRepository, no duplicate lists here
     private val liveModelsVersion: Int get() = aiRepository.liveModelsVersion
     private val liveGeminiModels: List<String> get() = aiRepository.liveGeminiModels
     private val liveGroqModels: List<String> get() = aiRepository.liveGroqModels
@@ -93,7 +92,6 @@ class ChatViewModel(
     private val liveTextPriority: List<String> get() = aiRepository.liveTextPriority
     private val liveImagePriority: List<String> get() = aiRepository.liveImagePriority
 
-    // Update 2: delegate to AiRepository, no duplicate GET /models here
     suspend fun refreshModelsFromWorker(): Boolean {
         return aiRepository.fetchRemoteModels()
     }
@@ -484,6 +482,7 @@ class ChatViewModel(
         return if (found in ASKABLE_TRANSLATIONS) found else null
     }
 
+    // FIXED: Worker /bible/chapter returns { data: { verses } }, not { result: { verses } }
     private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
         try {
             val bookName = BookCatalog.name(bookId)
@@ -504,16 +503,19 @@ class ChatViewModel(
             if (text.isBlank()) return@withContext emptyList()
             val json = JSONObject(text)
             val result = if (json.has("result")) json.optJSONObject("result") else json
+            val dataObj = json.optJSONObject("data") ?: result
             val arr = when {
                 result?.has("verses") == true -> result.optJSONArray("verses")
+                dataObj?.has("verses") == true -> dataObj.optJSONArray("verses")
+                dataObj?.has("content") == true -> dataObj.optJSONArray("content")
                 json.has("verses") -> json.optJSONArray("verses")
                 else -> null
             } ?: return@withContext emptyList()
             val out = ArrayList<BibleTranslationEntity>(arr.length())
             for (i in 0 until arr.length()) {
                 val v = arr.optJSONObject(i) ?: continue
-                val verseNum = v.optInt("verse", v.optInt("verseNumber", i + 1))
-                val verseText = v.optString("text", v.optString("verseText", "")).trim()
+                val verseNum = v.optInt("verse", v.optInt("verseNumber", v.optInt("verse_number", i + 1)))
+                val verseText = v.optString("text", v.optString("verseText", v.optString("content", v.optString("verse_text", "")))).trim()
                 if (verseNum <= 0 || verseText.isBlank()) continue
                 out.add(BibleTranslationEntity(translation = translation, bookId = bookId, chapter = chapter, verse = verseNum, text = verseText))
             }
