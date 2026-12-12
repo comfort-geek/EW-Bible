@@ -253,6 +253,118 @@ class AiRepository {
         }
     }
 
+    private fun buildWorkerBody(
+        message: String,
+        history: List<MessageEntity>,
+        imageBase64: String?,
+        translation: String,
+        biblePassage: String,
+        currentRef: String,
+        model: String,
+        provider: String
+    ): JSONObject {
+        val isVision = !imageBase64.isNullOrBlank()
+        val trans = translation.ifBlank { "NKJV" }.uppercase()
+        val trimmedMessage = message.take(MAX_PROMPT_CHARS)
+        val hasBible = biblePassage.isNotBlank()
+        val fullPrompt = if (hasBible) {
+            "Bible passage ($trans, for context):\n${biblePassage.take(MAX_PROMPT_CHARS)}\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $trimmedMessage"
+        } else {
+            trimmedMessage
+        }
+        val action = when {
+            trimmedMessage.startsWith("[GENERATE_IMAGE]") -> "generate_image"
+            trimmedMessage.startsWith("[EDIT_IMAGE]") -> "edit_image"
+            trimmedMessage.startsWith("[CONVERT_DOCUMENT]") -> "convert_document"
+            else -> if (isVision) "vision" else "text"
+        }
+        val messagesJson = JSONArray()
+        val tail = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size) else history
+        for (item in tail) {
+            if (item.text.isBlank()) continue
+            messagesJson.put(
+                JSONObject()
+                    .put("role", if (item.isUser) "user" else "assistant")
+                    .put("content", item.text.take(MAX_HISTORY_CHARS))
+            )
+        }
+        messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
+        val body = JSONObject()
+            .put("appId", PROXY_VALUE)
+            .put("message", trimmedMessage)
+            .put("prompt", fullPrompt)
+            .put("messages", messagesJson)
+            .put("translation", trans)
+            .put("allowWeb", true)
+            .put("model", model)
+            .put("provider", provider)
+            .put("modelsVersion", liveModelsVersion)
+            .put("mode", if (hasBible) "bible" else "general")
+            .put("action", action)
+            .put("imageAction", action)
+            .put("stream", true)
+            .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
+        if (hasBible) {
+            body.put(
+                "bible", JSONObject()
+                    .put("text", biblePassage.trim().take(MAX_PROMPT_CHARS))
+                    .put("translation", trans)
+                    .put("references", JSONArray().put(currentRef))
+            )
+        }
+        googleUserJson()?.let { body.put("user", it) }
+        if (isVision) {
+            body.put("imageBase64", imageBase64)
+            body.put("imageMime", "image/jpeg")
+            body.put("mimeType", "image/jpeg")
+            body.put("image", imageBase64)
+        }
+        return body
+    }
+
+    private fun applyWorkerResult(json: JSONObject, resolvedModel: String, resolvedProvider: String): String {
+        if (!json.optBoolean("ok", json.optBoolean("success", false))) {
+            throw Exception(json.optString("error", json.optString("message", "Worker failed")))
+        }
+        val result = if (json.has("result")) json.optJSONObject("result") else json
+        val answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
+            ?: json.optString("answer", "")
+        if (answer.isBlank()) throw Exception("Worker empty answer")
+        val returnedProvider = result?.optString("provider", "")?.takeIf { it.isNotBlank() }
+            ?: json.optString("provider", "")
+        val returnedModel = result?.optString("model", "") ?: json.optString("model", "")
+        val fallback = result?.optString("fallback", "") ?: ""
+        if (fallback.isNotBlank()) Log.d("EW_AI", "Worker fallback used: $fallback provider=$returnedProvider model=$returnedModel")
+        val rawProvider = returnedProvider.ifBlank { returnedModel.ifBlank { resolvedProvider } }
+        val displayProvider = if (rawProvider.isNotBlank()) prettyProvider(rawProvider) else prettyProvider(resolvedProvider)
+        lastProvider = displayProvider
+        selectedModel = if (returnedModel.isNotBlank()) returnedModel else resolvedModel
+        selectedProvider = providerForModel(selectedModel).takeIf { it.isNotBlank() } ?: resolvedProvider
+        if (returnedProvider.isNotBlank()) {
+            val normalized = returnedProvider.lowercase()
+            if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
+        }
+        lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
+        val img = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
+            ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+        if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
+        val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("convertedBase64", "")?.takeIf { it.isNotBlank() }
+        if (fb != null) {
+            lastFileBase64 = fb
+            lastFileName = result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("file_name", "")?.takeIf { it.isNotBlank() }
+                ?: "converted-document.txt"
+            lastFileMime = result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("mimeType", "")?.takeIf { it.isNotBlank() }
+                ?: "text/plain"
+        }
+        return answer
+    }
+
     private suspend fun callWorker(
         message: String,
         history: List<MessageEntity>,
@@ -279,60 +391,9 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            val trans = translation.ifBlank { "NKJV" }.uppercase()
-            val trimmedMessage = message.take(MAX_PROMPT_CHARS)
-            val hasBible = biblePassage.isNotBlank()
-            val fullPrompt = if (hasBible) {
-                "Bible passage ($trans, for context):\n${biblePassage.take(MAX_PROMPT_CHARS)}\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $trimmedMessage"
-            } else {
-                trimmedMessage
-            }
-            val action = when {
-                trimmedMessage.startsWith("[GENERATE_IMAGE]") -> "generate_image"
-                trimmedMessage.startsWith("[EDIT_IMAGE]") -> "edit_image"
-                trimmedMessage.startsWith("[CONVERT_DOCUMENT]") -> "convert_document"
-                else -> if (isVision) "vision" else "text"
-            }
-            val messagesJson = JSONArray()
-            val tail = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size) else history
-            for (item in tail) {
-                if (item.text.isBlank()) continue
-                messagesJson.put(
-                    JSONObject()
-                        .put("role", if (item.isUser) "user" else "assistant")
-                        .put("content", item.text.take(MAX_HISTORY_CHARS))
-                )
-            }
-            messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
-            val body = JSONObject()
-                .put("appId", PROXY_VALUE)
-                .put("message", trimmedMessage)
-                .put("prompt", fullPrompt)
-                .put("messages", messagesJson)
-                .put("translation", trans)
-                .put("allowWeb", true)
-                .put("model", resolvedModel)
-                .put("provider", resolvedProvider)
-                .put("modelsVersion", liveModelsVersion)
-                .put("mode", if (hasBible) "bible" else "general")
-                .put("action", action)
-                .put("imageAction", action)
-                .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
-            if (hasBible) {
-                body.put(
-                    "bible", JSONObject()
-                        .put("text", biblePassage.trim().take(MAX_PROMPT_CHARS))
-                        .put("translation", trans)
-                        .put("references", JSONArray().put(currentRef))
-                )
-            }
-            googleUserJson()?.let { body.put("user", it) }
-            if (isVision) {
-                body.put("imageBase64", imageBase64)
-                body.put("imageMime", "image/jpeg")
-                body.put("mimeType", "image/jpeg")
-                body.put("image", imageBase64)
-            }
+            val body = buildWorkerBody(message, history, imageBase64, translation, biblePassage, currentRef, resolvedModel, resolvedProvider)
+            // Old path: Worker returns one JSON. Keep stream=false here so old Worker ignores SSE.
+            body.put("stream", false)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val text = if (code in 200..299) {
@@ -348,53 +409,14 @@ class AiRepository {
             }
             if (text.isBlank()) throw Exception("Worker empty")
             val json = JSONObject(text)
-            if (!json.optBoolean("ok", json.optBoolean("success", false))) {
-                throw Exception(json.optString("error", json.optString("message", "Worker failed")))
-            }
-            val result = if (json.has("result")) json.optJSONObject("result") else json
-            val answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
-                ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
-                ?: json.optString("answer", "")
-            if (answer.isBlank()) throw Exception("Worker empty answer")
-            val returnedProvider = result?.optString("provider", "")?.takeIf { it.isNotBlank() }
-                ?: json.optString("provider", "")
-            val returnedModel = result?.optString("model", "") ?: json.optString("model", "")
-            val fallback = result?.optString("fallback", "") ?: ""
-            if (fallback.isNotBlank()) Log.d("EW_AI", "Worker fallback used: $fallback provider=$returnedProvider model=$returnedModel")
-            val rawProvider = returnedProvider.ifBlank { returnedModel.ifBlank { resolvedProvider } }
-            val displayProvider = if (rawProvider.isNotBlank()) prettyProvider(rawProvider) else prettyProvider(resolvedProvider)
-            lastProvider = displayProvider
-            selectedModel = if (returnedModel.isNotBlank()) returnedModel else resolvedModel
-            selectedProvider = providerForModel(selectedModel).takeIf { it.isNotBlank() } ?: resolvedProvider
-            if (returnedProvider.isNotBlank()) {
-                val normalized = returnedProvider.lowercase()
-                if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
-            }
-            // --- Attachment returned by Worker: generated image / converted document ---
-            lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
-            val img = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-                ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
-                ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-            if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
-            val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
-                ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
-                ?: result?.optString("convertedBase64", "")?.takeIf { it.isNotBlank() }
-            if (fb != null) {
-                lastFileBase64 = fb
-                lastFileName = result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
-                    ?: result?.optString("file_name", "")?.takeIf { it.isNotBlank() }
-                    ?: "converted-document.txt"
-                lastFileMime = result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
-                    ?: result?.optString("mimeType", "")?.takeIf { it.isNotBlank() }
-                    ?: "text/plain"
-            }
-            // If Worker returned a document as plain text under convert_document, keep it in answer text (already there) - download will save it as .txt
-            return answer to displayProvider
+            val answer = applyWorkerResult(json, resolvedModel, resolvedProvider)
+            return answer to lastProvider
         } finally {
             runCatching { conn?.disconnect() }
         }
     }
 
+    // UPDATE 1: Real SSE - emits text as it arrives, falls back to old JSON if Worker does not stream yet.
     fun askStreaming(
         question: String,
         currentRef: String,
@@ -409,19 +431,130 @@ class AiRepository {
         val resolved = resolveModelAndProvider(model, provider, imageBase64 != null)
         selectedModel = resolved.first
         selectedProvider = resolved.second
-        val (answer, returnedProvider) = withTimeoutOrNull(TIMEOUT_MS) {
-            callWorker(question, history, imageBase64, translation, biblePassage, currentRef, resolved.first, resolved.second)
-        } ?: throw Exception("Timeout")
-        lastProvider = returnedProvider
-        val cleaned = answer.trim()
-        if (cleaned.isEmpty()) return@flow
-        var i = 0
-        while (i < cleaned.length) {
-            val end = minOf(i + STREAM_CHUNK_SIZE, cleaned.length)
-            emit(cleaned.substring(i, end))
-            i = end
+
+        // Try SSE first. If Worker returns plain JSON (old behaviour), fall back below.
+        val isVision = imageBase64 != null
+        val endpoint = if (question.startsWith("[GENERATE_IMAGE]") || question.startsWith("[EDIT_IMAGE]")) "$PROXY_BASE/ai/image" else if (isVision) "$PROXY_BASE/ai/vision" else "$PROXY_BASE/ai/text"
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                applyWorkerHeaders()
+                setRequestProperty("Accept", "text/event-stream")
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = TIMEOUT_MS.toInt()
+                doOutput = true
+                instanceFollowRedirects = true
+                useCaches = false
+            }
+            val body = buildWorkerBody(question, history, imageBase64, translation, biblePassage, currentRef, resolved.first, resolved.second)
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                throw Exception("Worker $code $err")
+            }
+            val contentType = (conn.getHeaderField("Content-Type") ?: "").lowercase()
+            val isSse = contentType.contains("text/event-stream")
+
+            if (!isSse) {
+                // OLD WORKER: one JSON blob. Keep old behaviour.
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                if (text.isBlank()) throw Exception("Worker empty")
+                // Could be SSE-style text even without header - detect it
+                if (text.trimStart().startsWith("data:")) {
+                    // Fall through to SSE parser by re-parsing text lines
+                    parseSseText(text) { emit(it) }
+                } else {
+                    val json = JSONObject(text)
+                    val answer = applyWorkerResult(json, resolved.first, resolved.second)
+                    lastProvider = lastProvider.ifBlank { prettyProvider(resolved.second) }
+                    // Emit in one go - ChatViewModel throttles UI updates anyway
+                    emit(answer)
+                }
+                return@flow
+            }
+
+            // NEW WORKER: SSE stream
+            var sawAnyChunk = false
+            val reader = conn.inputStream.bufferedReader()
+            var line: String?
+            var finalJson: JSONObject? = null
+            while (reader.readLine().also { line = it } != null) {
+                val l = line!!.trim()
+                if (l.isEmpty() || l.startsWith(":")) continue
+                if (!l.startsWith("data:")) continue
+                val payload = l.removePrefix("data:").trim()
+                if (payload.isEmpty() || payload == "[DONE]") break
+                val obj = runCatching { JSONObject(payload) }.getOrNull() ?: run {
+                    // Plain text chunk (not JSON)
+                    if (payload.isNotBlank()) { sawAnyChunk = true; emit(payload) }
+                    continue
+                }
+                if (obj.optBoolean("done", false)) {
+                    finalJson = obj
+                    break
+                }
+                // Final metadata packet: { ok, result: { text, provider, imageBase64... } }
+                if (obj.has("result") || (obj.has("ok") && !obj.has("delta") && !obj.has("text"))) {
+                    finalJson = obj
+                    continue
+                }
+                val delta = obj.optString("delta", "")
+                    .ifBlank { obj.optString("text", "") }
+                    .ifBlank { obj.optString("content", "") }
+                if (delta.isNotBlank()) {
+                    sawAnyChunk = true
+                    emit(delta)
+                }
+                // Provider / attachment may arrive in a delta packet
+                val prov = obj.optString("provider", "")
+                if (prov.isNotBlank()) lastProvider = prettyProvider(prov)
+            }
+            if (finalJson != null) {
+                val result = if (finalJson!!.has("result")) finalJson!!.optJSONObject("result") else finalJson
+                if (result != null) {
+                    // Reuse same parsing for provider / image / file, but don't re-emit text
+                    val returnedProvider = result.optString("provider", "").ifBlank { finalJson!!.optString("provider", "") }
+                    if (returnedProvider.isNotBlank()) lastProvider = prettyProvider(returnedProvider)
+                    val returnedModel = result.optString("model", "").ifBlank { finalJson!!.optString("model", "") }
+                    if (returnedModel.isNotBlank()) {
+                        selectedModel = returnedModel
+                        selectedProvider = providerForModel(returnedModel)
+                    }
+                    val img = result.optString("imageBase64", "").takeIf { it.isNotBlank() }
+                        ?: result.optString("image", "").takeIf { it.isNotBlank() && it.length > 100 }
+                    if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
+                    val fb = result.optString("fileBase64", "").takeIf { it.isNotBlank() }
+                        ?: result.optString("documentBase64", "").takeIf { it.isNotBlank() }
+                    if (fb != null) {
+                        lastFileBase64 = fb
+                        lastFileName = result.optString("fileName", "").ifBlank { "converted-document.txt" }
+                        lastFileMime = result.optString("fileMime", "").ifBlank { "text/plain" }
+                    }
+                }
+            }
+            if (!sawAnyChunk && finalJson == null) throw Exception("Worker empty stream")
+        } finally {
+            runCatching { conn?.disconnect() }
         }
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun parseSseText(text: String, onChunk: suspend (String) -> Unit) {
+        for (rawLine in text.lines()) {
+            val l = rawLine.trim()
+            if (!l.startsWith("data:")) continue
+            val payload = l.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") continue
+            val obj = runCatching { JSONObject(payload) }.getOrNull()
+            if (obj == null) {
+                if (payload.isNotBlank()) onChunk(payload)
+                continue
+            }
+            val delta = obj.optString("delta", "").ifBlank { obj.optString("text", "") }
+            if (delta.isNotBlank()) onChunk(delta)
+        }
+    }
 
     suspend fun askQuestion(prompt: String, image: Bitmap? = null, model: String = "", provider: String = ""): Result<String> {
         return try {
