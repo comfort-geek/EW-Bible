@@ -6,7 +6,6 @@ composeBom = "2026.06.01"
 compileSdk = "36"
 minSdk = "24"
 targetSdk = "35"
-composeBom = "2025.09.00"
 room = "2.7.1"
 credentials = "1.6.0"
 googleid = "1.1.1"
@@ -16,7 +15,8 @@ activityCompose = "1.11.0"
 navigation = "2.9.3"
 firebase = "33.7.0"
 datastore = "1.1.4"
-
+googleServices = "4.4.2"
+ 
 [libraries]
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -39,7 +39,7 @@ androidx-material-icons-extended = { group = "androidx.compose.material", name =
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
-
+ 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
