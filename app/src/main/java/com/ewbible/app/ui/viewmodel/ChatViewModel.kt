@@ -82,57 +82,20 @@ class ChatViewModel(
     private var hasRestoredLastChat = false
     private var currentCloudId: String = ""
 
-    // Live models from Worker GET /models (GitHub models.json). Companion = FALLBACK only.
-    var liveModelsVersion: Int = MODELS_VERSION
-        private set
-    private var liveGeminiModels: List<String> = GEMINI_MODELS
-    private var liveGroqModels: List<String> = GROQ_MODELS
-    private var liveOpenRouterModels: List<String> = OPENROUTER_MODELS
-    private var liveDefaultGemini: String = DEFAULT_GEMINI
-    private var liveDefaultGroq: String = DEFAULT_GROQ
-    private var liveDefaultOpenRouter: String = DEFAULT_OPENROUTER
-    private var liveTextPriority: List<String> = TEXT_PRIORITY
-    private var liveImagePriority: List<String> = IMAGE_PRIORITY
+    // Update 2: single source = AiRepository, no duplicate lists here
+    private val liveModelsVersion: Int get() = aiRepository.liveModelsVersion
+    private val liveGeminiModels: List<String> get() = aiRepository.liveGeminiModels
+    private val liveGroqModels: List<String> get() = aiRepository.liveGroqModels
+    private val liveOpenRouterModels: List<String> get() = aiRepository.liveOpenRouterModels
+    private val liveDefaultGemini: String get() = aiRepository.liveDefaultGemini
+    private val liveDefaultGroq: String get() = aiRepository.liveDefaultGroq
+    private val liveDefaultOpenRouter: String get() = aiRepository.liveDefaultOpenRouter
+    private val liveTextPriority: List<String> get() = aiRepository.liveTextPriority
+    private val liveImagePriority: List<String> get() = aiRepository.liveImagePriority
 
-    private fun jsonStringList(arr: org.json.JSONArray?): List<String> {
-        if (arr == null) return emptyList()
-        val out = ArrayList<String>()
-        for (i in 0 until arr.length()) { val s = arr.optString(i, "").trim(); if (s.isNotEmpty()) out.add(s) }
-        return out
-    }
+    // Update 2: delegate to AiRepository, no duplicate GET /models here
     suspend fun refreshModelsFromWorker(): Boolean {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL("$WORKER_BASE/models").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json, */*")
-                setRequestProperty("X-App-Id", "ew-bible-v1")
-                connectTimeout = 10000; readTimeout = 8000
-                instanceFollowRedirects = true; useCaches = false
-            }
-            if (conn.responseCode !in 200..299) return false
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            if (text.isBlank()) return false
-            val json = JSONObject(text)
-            val config = if (json.has("config")) json.optJSONObject("config") else json
-            if (config == null) return false
-            val gemini = jsonStringList(config.optJSONArray("gemini"))
-            val groq = jsonStringList(config.optJSONArray("groq"))
-            val openrouter = jsonStringList(config.optJSONArray("openrouter"))
-            if (gemini.isEmpty() || groq.isEmpty() || openrouter.isEmpty()) return false
-            val defaults = config.optJSONObject("defaults") ?: return false
-            val dGemini = defaults.optString("gemini", "").trim()
-            val dGroq = defaults.optString("groq", "").trim()
-            val dOpenRouter = defaults.optString("openrouter", "").trim()
-            if (dGemini.isEmpty() || dGroq.isEmpty() || dOpenRouter.isEmpty()) return false
-            liveGeminiModels = gemini; liveGroqModels = groq; liveOpenRouterModels = openrouter
-            liveDefaultGemini = dGemini; liveDefaultGroq = dGroq; liveDefaultOpenRouter = dOpenRouter
-            val tp = jsonStringList(config.optJSONArray("textPriority")); if (tp.isNotEmpty()) liveTextPriority = tp
-            val ip = jsonStringList(config.optJSONArray("imagePriority")); if (ip.isNotEmpty()) liveImagePriority = ip
-            val mv = config.optInt("modelsVersion", -1); if (mv > 0) liveModelsVersion = mv
-            true
-        } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
+        return aiRepository.fetchRemoteModels()
     }
 
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
