@@ -21,6 +21,15 @@ class AiRepository {
 
     var lastProvider: String = ""
         private set
+    // Last AI attachment (image / converted document) - read by ChatViewModel after streaming finishes.
+    var lastImageBase64: String? = null
+        private set
+    var lastFileBase64: String? = null
+        private set
+    var lastFileName: String = ""
+        private set
+    var lastFileMime: String = ""
+        private set
 
     var availableModels: List<String> = listOf("Auto")
         private set
@@ -30,6 +39,83 @@ class AiRepository {
 
     var selectedProvider: String = ""
         private set
+
+    // Live models from Worker GET /models (which reads GitHub models.json).
+    // Companion constants below are FALLBACK only, used until the first fetch succeeds.
+    var liveModelsVersion: Int = MODELS_VERSION
+        private set
+    var liveGeminiModels: List<String> = GEMINI_MODELS
+        private set
+    var liveGroqModels: List<String> = GROQ_MODELS
+        private set
+    var liveOpenRouterModels: List<String> = OPENROUTER_MODELS
+        private set
+    var liveDefaultGemini: String = DEFAULT_GEMINI
+        private set
+    var liveDefaultGroq: String = DEFAULT_GROQ
+        private set
+    var liveDefaultOpenRouter: String = DEFAULT_OPENROUTER
+        private set
+    var liveTextPriority: List<String> = TEXT_PRIORITY
+        private set
+    var liveImagePriority: List<String> = IMAGE_PRIORITY
+        private set
+    var liveWebSearchPriority: List<String> = WEB_SEARCH_PRIORITY
+        private set
+
+    fun liveModelsFor(provider: String): List<String> = when (provider.lowercase()) {
+        "gemini" -> liveGeminiModels
+        "groq" -> liveGroqModels
+        "openrouter" -> liveOpenRouterModels
+        else -> liveGroqModels
+    }
+    fun liveDefaultFor(provider: String): String = when (provider.lowercase()) {
+        "gemini" -> liveDefaultGemini
+        "openrouter" -> liveDefaultOpenRouter
+        else -> liveDefaultGroq
+    }
+    private fun jsonStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until arr.length()) { val s = arr.optString(i, "").trim(); if (s.isNotEmpty()) out.add(s) }
+        return out
+    }
+    private fun applyRemoteConfig(config: JSONObject): Boolean {
+        val gemini = jsonStringList(config.optJSONArray("gemini"))
+        val groq = jsonStringList(config.optJSONArray("groq"))
+        val openrouter = jsonStringList(config.optJSONArray("openrouter"))
+        if (gemini.isEmpty() || groq.isEmpty() || openrouter.isEmpty()) return false
+        val defaults = config.optJSONObject("defaults") ?: return false
+        val dGemini = defaults.optString("gemini", "").trim()
+        val dGroq = defaults.optString("groq", "").trim()
+        val dOpenRouter = defaults.optString("openrouter", "").trim()
+        if (dGemini.isEmpty() || dGroq.isEmpty() || dOpenRouter.isEmpty()) return false
+        liveGeminiModels = gemini; liveGroqModels = groq; liveOpenRouterModels = openrouter
+        liveDefaultGemini = dGemini; liveDefaultGroq = dGroq; liveDefaultOpenRouter = dOpenRouter
+        val tp = jsonStringList(config.optJSONArray("textPriority")); if (tp.isNotEmpty()) liveTextPriority = tp
+        val ip = jsonStringList(config.optJSONArray("imagePriority")); if (ip.isNotEmpty()) liveImagePriority = ip
+        val wp = jsonStringList(config.optJSONArray("webSearchPriority")); if (wp.isNotEmpty()) liveWebSearchPriority = wp
+        val mv = config.optInt("modelsVersion", -1); if (mv > 0) liveModelsVersion = mv
+        availableModels = listOf("Auto") + liveGroqModels + liveGeminiModels + liveOpenRouterModels
+        return true
+    }
+    suspend fun fetchRemoteModels(): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$PROXY_BASE/models").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; applyWorkerHeaders()
+                connectTimeout = CONNECT_TIMEOUT_MS; readTimeout = 8000
+                instanceFollowRedirects = true; useCaches = false
+            }
+            if (conn.responseCode !in 200..299) return false
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (text.isBlank()) return false
+            val json = JSONObject(text)
+            val config = if (json.has("config")) json.optJSONObject("config") else json
+            if (config == null) return false
+            applyRemoteConfig(config)
+        } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
+    }
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev"
     private val PROXY_HEADER = "X-App-Id"
@@ -86,9 +172,9 @@ class AiRepository {
     private fun providerForModel(model: String): String {
         val lower = model.lowercase()
         return when {
-            model in GEMINI_MODELS || "gemini" in lower -> "gemini"
-            model in GROQ_MODELS || "gpt-oss" in lower || "qwen" in lower -> "groq"
-            model in OPENROUTER_MODELS || "nemotron" in lower || "openrouter" in lower -> "openrouter"
+            model in liveGeminiModels || "gemini" in lower -> "gemini"
+            model in liveGroqModels || "gpt-oss" in lower || "qwen" in lower -> "groq"
+            model in liveOpenRouterModels || "nemotron" in lower || "openrouter" in lower -> "openrouter"
             else -> "groq"
         }
     }
@@ -99,11 +185,11 @@ class AiRepository {
             val p = if (provider.isNotBlank()) provider.lowercase() else providerForModel(cleanModel)
             return cleanModel to p
         }
-        val p = if (provider.isNotBlank()) provider.lowercase() else if (hasImage) IMAGE_PRIORITY.firstOrNull() ?: "gemini" else TEXT_PRIORITY.firstOrNull() ?: "groq"
+        val p = if (provider.isNotBlank()) provider.lowercase() else if (hasImage) liveImagePriority.firstOrNull() ?: "gemini" else liveTextPriority.firstOrNull() ?: "groq"
         val m = when (p) {
-            "gemini" -> DEFAULT_GEMINI
-            "openrouter" -> DEFAULT_OPENROUTER
-            else -> DEFAULT_GROQ
+            "gemini" -> liveDefaultGemini
+            "openrouter" -> liveDefaultOpenRouter
+            else -> liveDefaultGroq
         }
         return m to p
     }
@@ -125,7 +211,8 @@ class AiRepository {
         }.getOrNull()
         val savedModel = prefs?.getString(KEY_MODEL, null).orEmpty()
         val savedProvider = prefs?.getString(KEY_PROVIDER, null).orEmpty()
-        availableModels = listOf("Auto") + GROQ_MODELS + GEMINI_MODELS + OPENROUTER_MODELS
+        runCatching { withTimeoutOrNull(8000L) { fetchRemoteModels() } }
+        availableModels = listOf("Auto") + liveGroqModels + liveGeminiModels + liveOpenRouterModels
         if (savedModel.isNotBlank() && !savedModel.equals("Auto", ignoreCase = true)) {
             selectedModel = savedModel
             selectedProvider = if (savedProvider.isNotBlank()) savedProvider.lowercase() else providerForModel(savedModel)
@@ -177,7 +264,7 @@ class AiRepository {
         provider: String = ""
     ): Pair<String, String> {
         val isVision = !imageBase64.isNullOrBlank()
-        val endpoint = if (isVision) "$PROXY_BASE/ai/vision" else "$PROXY_BASE/ai/text"
+        val endpoint = if (message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]")) "$PROXY_BASE/ai/image" else if (isVision) "$PROXY_BASE/ai/vision" else "$PROXY_BASE/ai/text"
         val resolved = resolveModelAndProvider(model, provider, isVision)
         val resolvedModel = resolved.first
         val resolvedProvider = resolved.second
@@ -200,6 +287,12 @@ class AiRepository {
             } else {
                 trimmedMessage
             }
+            val action = when {
+                trimmedMessage.startsWith("[GENERATE_IMAGE]") -> "generate_image"
+                trimmedMessage.startsWith("[EDIT_IMAGE]") -> "edit_image"
+                trimmedMessage.startsWith("[CONVERT_DOCUMENT]") -> "convert_document"
+                else -> if (isVision) "vision" else "text"
+            }
             val messagesJson = JSONArray()
             val tail = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size) else history
             for (item in tail) {
@@ -220,8 +313,10 @@ class AiRepository {
                 .put("allowWeb", true)
                 .put("model", resolvedModel)
                 .put("provider", resolvedProvider)
-                .put("modelsVersion", MODELS_VERSION)
+                .put("modelsVersion", liveModelsVersion)
                 .put("mode", if (hasBible) "bible" else "general")
+                .put("action", action)
+                .put("imageAction", action)
                 .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
             if (hasBible) {
                 body.put(
@@ -275,6 +370,25 @@ class AiRepository {
                 val normalized = returnedProvider.lowercase()
                 if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
             }
+            // --- Attachment returned by Worker: generated image / converted document ---
+            lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
+            val img = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
+                ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
+            val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("convertedBase64", "")?.takeIf { it.isNotBlank() }
+            if (fb != null) {
+                lastFileBase64 = fb
+                lastFileName = result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
+                    ?: result?.optString("file_name", "")?.takeIf { it.isNotBlank() }
+                    ?: "converted-document.txt"
+                lastFileMime = result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
+                    ?: result?.optString("mimeType", "")?.takeIf { it.isNotBlank() }
+                    ?: "text/plain"
+            }
+            // If Worker returned a document as plain text under convert_document, keep it in answer text (already there) - download will save it as .txt
             return answer to displayProvider
         } finally {
             runCatching { conn?.disconnect() }
