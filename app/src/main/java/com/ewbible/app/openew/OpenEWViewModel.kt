@@ -27,7 +27,7 @@ data class OpenEWState(
     val chapter: Int = 1,
     val totalChapters: Int = 50,
     val html: String = "",
-    val isLoading: Boolean = true,
+    val isLoading: Boolean = false,
     val error: String? = null
 )
 
@@ -340,12 +340,8 @@ class OpenEWViewModel(
             return
         }
 
-        if (current.bookId == bookId &&
-            current.chapter == chapter &&
-            current.isLoading
-        ) {
-            return
-        }
+        // FIXED: removed the guard that returned early when isLoading=true
+        // on the initial Genesis 1 state. That guard caused the infinite spinner.
 
         val seq = loadSeq.incrementAndGet()
 
