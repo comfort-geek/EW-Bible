@@ -32,7 +32,7 @@ import java.io.FileOutputStream
         ReadingPlanProgressEntity::class,
         BibleTranslationEntity::class
     ],
-    version = 5, // 4 -> 5 for chats.cloudId
+    version = 6, // 5 -> 6 for indices only, no column changes
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -56,12 +56,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        // Migration 4 -> 5: add cloudId to chats for sync - fixes ID collision
-        // Phone 1 id=5 + Phone 2 id=5 -> different cloudId (UUID), no merge
-        // Old chats get "" -> ChatViewModel generates UUID on first sync
+        // Migration 4 -> 5: add cloudId to chats for sync
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `chats` ADD COLUMN `cloudId` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        // Migration 5 -> 6: add indices only - no data loss
+        // Matches your new Entity indices exactly:
+        // books.key, chats.createdAt, messages(chatId, timestamp),
+        // notes(book_id, chapter, verse, timestamp)
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_books_key` ON `books` (`key`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chats_createdAt` ON `chats` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_messages_chatId_timestamp` ON `messages` (`chatId`, `timestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_book_id_chapter_verse_timestamp` ON `notes` (`book_id`, `chapter`, `verse`, `timestamp`)")
             }
         }
 
@@ -79,10 +90,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
-                    // REMOVED: .fallbackToDestructiveMigration(true)
-                    // That would wipe chats/notes/highlights if a migration is missing.
-                    // If you need a fresh DB in dev, uninstall the app instead.
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    // NO fallbackToDestructiveMigration - would wipe chats/notes/highlights
                     .build()
 
                 try {
