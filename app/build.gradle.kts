@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.ewbible.app"
-    compileSdk = 36
+    compileSdk = 37
 
     signingConfigs {
         getByName("debug") {
@@ -21,7 +21,7 @@ android {
     defaultConfig {
         applicationId = "com.ewbible.app"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 3
         versionName = "1.2"
     }
