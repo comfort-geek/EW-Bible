@@ -17,6 +17,9 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+private val VERIFY_REGEX_REPO = Regex("""(?i)\b(verify|fact.?check|debunk|is this true|is this real|confirm this|is it true)\b""")
+private val IMAGE_GEN_REGEX = Regex("""(?i)\b(generate an image|create an image|make an image|draw an image|generate image|edit this image|edit the image|edit my image)\b""")
+
 class AiRepository {
 
     var lastProvider: String = ""
@@ -109,8 +112,6 @@ class AiRepository {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             if (text.isBlank()) return false
             val json = JSONObject(text)
-            // FIX: Worker returns { ok, version, source, models: {...} }
-            // Old code read `config` directly and always failed.
             val config = json.optJSONObject("models")
                 ?: json.optJSONObject("config")
                 ?: json
@@ -194,9 +195,14 @@ class AiRepository {
     }
 
     private fun endpointFor(message: String, hasImage: Boolean, hasFile: Boolean = false): String {
+        val lower = message.lowercase()
+        val isVerify = VERIFY_REGEX_REPO.containsMatchIn(message) &&
+            !lower.contains("latest news") && !lower.contains("what is the latest")
         return when {
-            message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]") -> "$PROXY_BASE/ai/image"
+            message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]") ||
+                IMAGE_GEN_REGEX.containsMatchIn(message) -> "$PROXY_BASE/ai/image"
             hasFile || message.startsWith("[CONVERT_DOCUMENT]") -> "$PROXY_BASE/ai/file"
+            isVerify -> "$PROXY_BASE/ai/verify"
             hasImage -> "$PROXY_BASE/ai/vision"
             else -> "$PROXY_BASE/ai/text"
         }
@@ -310,11 +316,13 @@ class AiRepository {
         val endpoint = endpointFor(message, isVision, hasFile)
         val body = JSONObject()
 
-        // --- ROUTE-SPECIFIC BODIES - must match Worker exactly ---
         when {
+            endpoint.endsWith("/ai/verify") -> {
+                body.put("text", cleanMessage)
+                body.put("query", cleanMessage)
+                return body
+            }
             endpoint.endsWith("/ai/file") -> {
-                // Worker processUploadedFile: fileBase64, fileName, fileMime, prompt/question
-                // FIX: always send file fields when hasFile, not only when prefix present
                 body.put("fileBase64", fileBase64 ?: "")
                 body.put("fileName", fileName.ifBlank { "attachment" })
                 body.put("fileMime", fileMime.ifBlank { "application/octet-stream" })
@@ -324,7 +332,6 @@ class AiRepository {
                 return body
             }
             endpoint.endsWith("/ai/image") -> {
-                // Worker generateImage: prompt, image (data URL), imageSize, aspectRatio
                 body.put("prompt", cleanMessage)
                 if (isVision) {
                     body.put("image", "data:image/jpeg;base64,$imageBase64")
@@ -332,13 +339,11 @@ class AiRepository {
                 return body
             }
             endpoint.endsWith("/ai/vision") -> {
-                // Worker /ai/vision: image (data URL), prompt
                 body.put("image", "data:image/jpeg;base64,$imageBase64")
                 body.put("prompt", cleanMessage.ifBlank { "Describe the image accurately." })
                 return body
             }
             else -> {
-                // Worker /ai/text: messages, mode (optional), book/chapter/translation
                 body.put("message", cleanMessage)
                 body.put("prompt", fullPrompt)
                 body.put("messages", messagesJson)
@@ -374,7 +379,6 @@ class AiRepository {
             ?: root?.optString("base64", "")?.takeIf { it.isNotBlank() }
         if (direct != null) {
             val mime = result?.optString("mimeType", "")?.takeIf { it.isNotBlank() } ?: "image/png"
-            // Strip data: prefix if present
             val clean = if (direct.startsWith("data:")) direct.substringAfter(",", direct) else direct
             return clean to mime
         }
@@ -399,6 +403,24 @@ class AiRepository {
         var answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
             ?: json.optString("answer", "")
+        // Verify returns verdict + results, not text - format it here if Repository is used directly
+        if (answer.isBlank() && json.has("verdict")) {
+            val overall = json.optString("verdict", "Not Confirmed")
+            val results = json.optJSONArray("results")
+            val sb = StringBuilder()
+            sb.append("**Verdict: $overall**\n\n")
+            if (results != null) {
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val claim = item.optString("claim", "")
+                    val verdict = item.optString("verdict", "")
+                    val assess = item.optString("assessment", "")
+                    if (claim.isNotBlank()) sb.append("**$claim — $verdict**\n\n${assess.take(600)}\n\n")
+                }
+            }
+            if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
+            answer = sb.toString().trim()
+        }
         if (answer.isBlank() && imgEarly != null) {
             answer = "Image generated"
         }
@@ -438,7 +460,6 @@ class AiRepository {
         if (json.has("fileName") && lastFileName.isBlank()) {
             lastFileName = json.optString("fileName", "")
         }
-        // Worker /ai/file returns fileName/fileMime at result level
         if (result?.has("fileName") == true && lastFileName.isBlank()) {
             lastFileName = result.optString("fileName", "")
         }
@@ -540,12 +561,9 @@ class AiRepository {
             }
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             if (text.isBlank()) throw Exception("Worker empty")
-            // FIX: Worker returns single JSON, NOT SSE. Parse JSON then fake-stream it in chunks
-            // so AiChatScreen still shows streaming effect.
             val json = JSONObject(text)
             val answer = applyWorkerResult(json, resolved.first, resolved.second)
             lastProvider = lastProvider.ifBlank { prettyProvider(resolved.second) }
-            // Emit in small chunks so UI streams
             var idx = 0
             while (idx < answer.length) {
                 val end = (idx + STREAM_CHUNK_SIZE).coerceAtMost(answer.length)
