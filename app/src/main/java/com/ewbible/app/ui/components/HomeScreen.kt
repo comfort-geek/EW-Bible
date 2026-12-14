@@ -1,6 +1,9 @@
 package com.ewbible.app.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +36,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -78,6 +86,28 @@ fun HomeScreen(
     val currentRef = homeState.currentRef
 
     var showAiChat by rememberSaveable { mutableStateOf(false) }
+
+    // Auto-hide bottom bar
+    var bottomBarVisible by rememberSaveable { mutableStateOf(true) }
+
+    // Always show bar again when you switch tabs / open AI
+    LaunchedEffect(selectedTab, showAiChat) {
+        bottomBarVisible = true
+    }
+
+    // Hide on scroll down, show on scroll up / swipe up from bottom
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -6) {
+                    bottomBarVisible = false
+                } else if (available.y > 6) {
+                    bottomBarVisible = true
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val stateHolder = rememberSaveableStateHolder()
     val bibleListState = rememberLazyListState()
@@ -128,18 +158,24 @@ fun HomeScreen(
     val bg = MaterialTheme.colorScheme.background
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.nestedScroll(nestedScrollConnection),
         containerColor = bg,
         bottomBar = {
-            HomeBottomBar(
-                selectedTab = selectedTab,
-                aiSelected = showAiChat,
-                onSelectBible = onSelectBible,
-                onSelectOpenEW = onSelectOpenEW,
-                onSelectSearch = onSelectSearch,
-                onAskAiClick = onOpenAi,
-                onSelectSettings = onSelectSettings
-            )
+            AnimatedVisibility(
+                visible = bottomBarVisible,
+                enter = slideInVertically(initialOffsetY = { it }),
+                exit = slideOutVertically(targetOffsetY = { it })
+            ) {
+                HomeBottomBar(
+                    selectedTab = selectedTab,
+                    aiSelected = showAiChat,
+                    onSelectBible = onSelectBible,
+                    onSelectOpenEW = onSelectOpenEW,
+                    onSelectSearch = onSelectSearch,
+                    onAskAiClick = onOpenAi,
+                    onSelectSettings = onSelectSettings
+                )
+            }
         }
     ) { padding ->
         Box(
