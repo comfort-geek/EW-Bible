@@ -1,4 +1,3 @@
-
 package com.ewbible.app.openew
 
 import android.graphics.Typeface
