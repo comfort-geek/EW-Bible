@@ -223,10 +223,8 @@ fun SettingsScreen(
         initial = 1
     ) ?: remember { mutableStateOf(1) }
 
-    // Perf: cache themes once, don't recreate array on every recomposition
     val allThemes = remember { AppTheme.values() }
 
-    // Perf: plan count only recomputes when doneSet / planId changes
     val planDoneCount by remember(doneSet, readingPlanId) {
         derivedStateOf { doneSet.count { it.startsWith("${readingPlanId}_") } }
     }
@@ -636,10 +634,12 @@ fun SettingsScreen(
                             color = SettingsBlue
                         )
 
-                        // FIXED: Small thumb, thin track, no big bar
+                        // FIXED: Default Slider only - no custom thumb/track.
+                        // Custom thumb/track breaks in Material3 1.5 (Cannot infer type / @Composable).
+                        // Default thumb is already small circle.
                         Slider(
                             value = sliderFontSize,
-                            onValueChange = { newValue ->
+                            onValueChange = { newValue: Float ->
                                 isDraggingSlider = true
                                 sliderFontSize = newValue
                             },
@@ -664,32 +664,7 @@ fun SettingsScreen(
                                 inactiveTrackColor = SettingsBlue.copy(
                                     alpha = 0.25f
                                 )
-                            ),
-                            thumb = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(SettingsBlue)
-                                        .border(
-                                            2.dp,
-                                            Color.White,
-                                            CircleShape
-                                        )
-                                )
-                            },
-                            track = { sliderState ->
-                                SliderDefaults.Track(
-                                    sliderState = sliderState,
-                                    modifier = Modifier.height(6.dp),
-                                    colors = SliderDefaults.colors(
-                                        activeTrackColor = SettingsBlue,
-                                        inactiveTrackColor = SettingsBlue.copy(
-                                            alpha = 0.25f
-                                        )
-                                    )
-                                )
-                            }
+                            )
                         )
 
                         Text(
@@ -1068,7 +1043,6 @@ fun ReadingPlansScreen(
         it.id == readingPlanId
     } ?: plans.first()
 
-    // Perf: counts only recompute when doneSet changes
     val doneCounts by remember(doneSet, plans) {
         derivedStateOf {
             plans.associate { it.id to doneSet.count { d -> d.startsWith("${it.id}_") } }
