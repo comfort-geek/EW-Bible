@@ -92,7 +92,8 @@ class AiRepository {
         val tp = jsonStringList(config.optJSONArray("textPriority")); if (tp.isNotEmpty()) liveTextPriority = tp
         val ip = jsonStringList(config.optJSONArray("imagePriority")); if (ip.isNotEmpty()) liveImagePriority = ip
         val wp = jsonStringList(config.optJSONArray("webSearchPriority")); if (wp.isNotEmpty()) liveWebSearchPriority = wp
-        val mv = config.optInt("modelsVersion", -1); if (mv > 0) liveModelsVersion = mv
+        val mv = config.optInt("modelsVersion", config.optInt("version", MODELS_VERSION))
+        if (mv > 0) liveModelsVersion = mv
         availableModels = listOf("Auto") + liveGroqModels + liveGeminiModels + liveOpenRouterModels
         return true
     }
@@ -115,8 +116,7 @@ class AiRepository {
     }
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev"
-    private val PROXY_HEADER = "X-App-Id"
-    private val PROXY_VALUE = "ew-bible-v1"
+    // v32.3 does not require an app-ID header. Do not embed APP_API_KEY in the APK.
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
     private val CONNECT_TIMEOUT_MS = 10000
@@ -145,7 +145,7 @@ class AiRepository {
 
     private fun HttpURLConnection.applyWorkerHeaders() {
         setRequestProperty("Content-Type", "application/json")
-        setRequestProperty(PROXY_HEADER, PROXY_VALUE)
+        // Requests are public unless APP_API_KEY is configured on the Worker.
         setRequestProperty("User-Agent", USER_AGENT)
         setRequestProperty("Accept", "application/json, */*")
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
@@ -193,9 +193,9 @@ class AiRepository {
 
     private fun endpointFor(message: String, hasImage: Boolean): String {
         return when {
-            message.startsWith("[CONVERT_DOCUMENT]") -> "$PROXY_BASE/ai/file"
             message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]") -> "$PROXY_BASE/ai/image"
             hasImage -> "$PROXY_BASE/ai/vision"
+            // v32.3 has no /ai/file route. Extracted document text uses /ai/text.
             else -> "$PROXY_BASE/ai/text"
         }
     }
@@ -272,11 +272,16 @@ class AiRepository {
         val isVision = !imageBase64.isNullOrBlank()
         val trans = translation.ifBlank { "NKJV" }.uppercase()
         val trimmedMessage = message.take(MAX_PROMPT_CHARS)
+        val cleanMessage = trimmedMessage
+            .removePrefix("[GENERATE_IMAGE]")
+            .removePrefix("[EDIT_IMAGE]")
+            .removePrefix("[CONVERT_DOCUMENT]")
+            .trim()
         val hasBible = biblePassage.isNotBlank()
         val fullPrompt = if (hasBible) {
-            "Bible passage ($trans, for context):\n${biblePassage.take(MAX_PROMPT_CHARS)}\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $trimmedMessage"
+            "Bible passage ($trans, for context):\n${biblePassage.take(MAX_PROMPT_CHARS)}\n\nCurrent ref: $currentRef\nTranslation: $trans\n\nQuestion: $cleanMessage"
         } else {
-            trimmedMessage
+            cleanMessage
         }
         val action = when {
             trimmedMessage.startsWith("[GENERATE_IMAGE]") -> "generate_image"
@@ -296,8 +301,7 @@ class AiRepository {
         }
         messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
         val body = JSONObject()
-            .put("appId", PROXY_VALUE)
-            .put("message", trimmedMessage)
+            .put("message", cleanMessage)
             .put("prompt", fullPrompt)
             .put("messages", messagesJson)
             .put("translation", trans)
@@ -305,11 +309,13 @@ class AiRepository {
             .put("model", model)
             .put("provider", provider)
             .put("modelsVersion", liveModelsVersion)
-            .put("mode", if (hasBible) "bible" else "general")
             .put("action", action)
             .put("imageAction", action)
             .put("stream", true)
             .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
+        // Send an explicit Bible mode only when Scripture context is present.
+        // Otherwise omit mode so v32.3 can auto-select general, web, or advanced.
+        if (hasBible) body.put("mode", "bible")
         if (hasBible) {
             body.put(
                 "bible", JSONObject()
@@ -320,25 +326,50 @@ class AiRepository {
         }
         googleUserJson()?.let { body.put("user", it) }
         if (isVision) {
+            // v32.3 expects a data URL in body.image, not raw Base64.
+            body.put("image", "data:image/jpeg;base64,$imageBase64")
             body.put("imageBase64", imageBase64)
             body.put("imageMime", "image/jpeg")
             body.put("mimeType", "image/jpeg")
-            body.put("image", imageBase64)
         }
         if (action == "convert_document") {
+            // Only extracted/plain text can be sent to v32.3. It has no binary /ai/file route.
             body.put("instruction", fullPrompt)
             body.put("question", fullPrompt)
-            body.put("extractText", trimmedMessage)
-            body.put("text", trimmedMessage)
+            body.put("extractText", cleanMessage)
+            body.put("text", cleanMessage)
             body.put("fileName", "document.txt")
             body.put("fileType", "text/plain")
             body.put("output", "answer")
         }
         if (action == "edit_image" && isVision) {
             body.put("inputImageBase64", imageBase64)
-            body.put("inputImage", imageBase64)
+            body.put("inputImage", "data:image/jpeg;base64,$imageBase64")
         }
         return body
+    }
+
+    private fun extractWorkerImage(result: JSONObject?, root: JSONObject? = null): Pair<String, String>? {
+        val direct = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
+            ?: result?.optString("base64", "")?.takeIf { it.isNotBlank() }
+            ?: root?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
+            ?: root?.optString("base64", "")?.takeIf { it.isNotBlank() }
+        if (direct != null) {
+            val mime = result?.optString("mimeType", "")?.takeIf { it.isNotBlank() } ?: "image/png"
+            return direct to mime
+        }
+
+        // v32.3 returns generated images as result.images[].dataUrl.
+        val firstImage = result?.optJSONArray("images")?.optJSONObject(0) ?: return null
+        val dataUrl = firstImage.optString("dataUrl", "").takeIf { it.isNotBlank() } ?: return null
+        val comma = dataUrl.indexOf(',')
+        val base64 = if (dataUrl.startsWith("data:") && comma >= 0) dataUrl.substring(comma + 1) else dataUrl
+        if (base64.isBlank()) return null
+        val mime = firstImage.optString("mimeType", "").ifBlank {
+            dataUrl.substringAfter("data:", "").substringBefore(";").ifBlank { "image/png" }
+        }
+        return base64 to mime
     }
 
     private fun applyWorkerResult(json: JSONObject, resolvedModel: String, resolvedProvider: String): String {
@@ -346,11 +377,8 @@ class AiRepository {
             throw Exception(json.optString("error", json.optString("message", "Worker failed")))
         }
         val result = if (json.has("result")) json.optJSONObject("result") else json
-        val imgEarly = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-            ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
-            ?: result?.optString("base64", "")?.takeIf { it.isNotBlank() }
-            ?: json.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
-            ?: json.optString("base64", "")?.takeIf { it.isNotBlank() }
+        val imagePayload = extractWorkerImage(result, json)
+        val imgEarly = imagePayload?.first
         var answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
             ?: json.optString("answer", "")
@@ -373,10 +401,9 @@ class AiRepository {
             if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
         }
         lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
-        val img = imgEarly
-        if (img != null) {
-            lastImageBase64 = img
-            lastFileMime = result?.optString("mimeType", "")?.takeIf { it.isNotBlank() } ?: "image/png"
+        if (imagePayload != null) {
+            lastImageBase64 = imagePayload.first
+            lastFileMime = imagePayload.second
         }
         val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
@@ -539,10 +566,11 @@ class AiRepository {
                         selectedModel = returnedModel
                         selectedProvider = providerForModel(returnedModel)
                     }
-                    val img = result.optString("imageBase64", "").takeIf { it.isNotBlank() }
-                        ?: result.optString("image", "").takeIf { it.isNotBlank() && it.length > 100 }
-                        ?: result.optString("base64", "").takeIf { it.isNotBlank() }
-                    if (img != null) { lastImageBase64 = img; lastFileMime = "image/png" }
+                    val imagePayload = extractWorkerImage(result, finalJson)
+                    if (imagePayload != null) {
+                        lastImageBase64 = imagePayload.first
+                        lastFileMime = imagePayload.second
+                    }
                     val fb = result.optString("fileBase64", "").takeIf { it.isNotBlank() }
                         ?: result.optString("documentBase64", "").takeIf { it.isNotBlank() }
                     if (fb != null) {
