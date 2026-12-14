@@ -116,7 +116,7 @@ class AiRepository {
     }
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev"
-    // v32.3 does not require an app-ID header. Do not embed APP_API_KEY in the APK.
+    // v32.4 does not require an app-ID header. Do not embed APP_API_KEY in the APK.
     private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
     private val CONNECT_TIMEOUT_MS = 10000
@@ -191,11 +191,11 @@ class AiRepository {
         return m to p
     }
 
-    private fun endpointFor(message: String, hasImage: Boolean): String {
+    private fun endpointFor(message: String, hasImage: Boolean, hasFile: Boolean = false): String {
         return when {
             message.startsWith("[GENERATE_IMAGE]") || message.startsWith("[EDIT_IMAGE]") -> "$PROXY_BASE/ai/image"
+            hasFile || message.startsWith("[CONVERT_DOCUMENT]") -> "$PROXY_BASE/ai/file"
             hasImage -> "$PROXY_BASE/ai/vision"
-            // v32.3 has no /ai/file route. Extracted document text uses /ai/text.
             else -> "$PROXY_BASE/ai/text"
         }
     }
@@ -267,7 +267,10 @@ class AiRepository {
         biblePassage: String,
         currentRef: String,
         model: String,
-        provider: String
+        provider: String,
+        fileBase64: String? = null,
+        fileName: String = "",
+        fileMime: String = ""
     ): JSONObject {
         val isVision = !imageBase64.isNullOrBlank()
         val trans = translation.ifBlank { "NKJV" }.uppercase()
@@ -314,7 +317,7 @@ class AiRepository {
             .put("stream", true)
             .put("context", if (hasBible) biblePassage.trim().take(MAX_PROMPT_CHARS) else "")
         // Send an explicit Bible mode only when Scripture context is present.
-        // Otherwise omit mode so v32.3 can auto-select general, web, or advanced.
+        // Otherwise omit mode so v32.4 can auto-select general, web, or advanced.
         if (hasBible) body.put("mode", "bible")
         if (hasBible) {
             body.put(
@@ -326,21 +329,18 @@ class AiRepository {
         }
         googleUserJson()?.let { body.put("user", it) }
         if (isVision) {
-            // v32.3 expects a data URL in body.image, not raw Base64.
+            // v32.4 expects a data URL in body.image, not raw Base64.
             body.put("image", "data:image/jpeg;base64,$imageBase64")
             body.put("imageBase64", imageBase64)
             body.put("imageMime", "image/jpeg")
             body.put("mimeType", "image/jpeg")
         }
-        if (action == "convert_document") {
-            // Only extracted/plain text can be sent to v32.3. It has no binary /ai/file route.
-            body.put("instruction", fullPrompt)
-            body.put("question", fullPrompt)
-            body.put("extractText", cleanMessage)
-            body.put("text", cleanMessage)
-            body.put("fileName", "document.txt")
-            body.put("fileType", "text/plain")
-            body.put("output", "answer")
+        if (action == "convert_document" && !fileBase64.isNullOrBlank()) {
+            body.put("fileBase64", fileBase64)
+            body.put("fileName", fileName.ifBlank { "attachment" })
+            body.put("fileMime", fileMime.ifBlank { "application/octet-stream" })
+            body.put("prompt", cleanMessage.ifBlank { "Summarize this document and explain its important points." })
+            body.put("question", cleanMessage)
         }
         if (action == "edit_image" && isVision) {
             body.put("inputImageBase64", imageBase64)
@@ -360,7 +360,7 @@ class AiRepository {
             return direct to mime
         }
 
-        // v32.3 returns generated images as result.images[].dataUrl.
+        // v32.4 returns generated images as result.images[].dataUrl.
         val firstImage = result?.optJSONArray("images")?.optJSONObject(0) ?: return null
         val dataUrl = firstImage.optString("dataUrl", "").takeIf { it.isNotBlank() } ?: return null
         val comma = dataUrl.indexOf(',')
@@ -432,10 +432,14 @@ class AiRepository {
         biblePassage: String,
         currentRef: String,
         model: String = "",
-        provider: String = ""
+        provider: String = "",
+        fileBase64: String? = null,
+        fileName: String = "",
+        fileMime: String = ""
     ): Pair<String, String> {
         val isVision = !imageBase64.isNullOrBlank()
-        val endpoint = endpointFor(message, isVision)
+        val hasFile = !fileBase64.isNullOrBlank()
+        val endpoint = endpointFor(message, isVision, hasFile)
         val resolved = resolveModelAndProvider(model, provider, isVision)
         val resolvedModel = resolved.first
         val resolvedProvider = resolved.second
@@ -450,7 +454,7 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            val body = buildWorkerBody(message, history, imageBase64, translation, biblePassage, currentRef, resolvedModel, resolvedProvider)
+            val body = buildWorkerBody(message, history, imageBase64, translation, biblePassage, currentRef, resolvedModel, resolvedProvider, fileBase64, fileName, fileMime)
             body.put("stream", false)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
@@ -482,14 +486,18 @@ class AiRepository {
         biblePassage: String,
         translation: String = "NKJV",
         model: String = "",
-        provider: String = ""
+        provider: String = "",
+        fileBase64: String? = null,
+        fileName: String = "",
+        fileMime: String = ""
     ): Flow<String> = flow {
         val imageBase64 = bitmapToBase64(image)
+        val hasFile = !fileBase64.isNullOrBlank()
         val resolved = resolveModelAndProvider(model, provider, imageBase64 != null)
         selectedModel = resolved.first
         selectedProvider = resolved.second
         val isVision = imageBase64 != null
-        val endpoint = endpointFor(question, isVision)
+        val endpoint = endpointFor(question, isVision, hasFile)
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -502,7 +510,7 @@ class AiRepository {
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            val body = buildWorkerBody(question, history, imageBase64, translation, biblePassage, currentRef, resolved.first, resolved.second)
+            val body = buildWorkerBody(question, history, imageBase64, translation, biblePassage, currentRef, resolved.first, resolved.second, fileBase64, fileName, fileMime)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code !in 200..299) {
