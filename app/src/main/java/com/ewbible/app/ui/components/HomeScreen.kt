@@ -1,9 +1,9 @@
-
 package com.ewbible.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,11 +12,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -28,11 +33,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,21 +81,41 @@ fun HomeScreen(
     val selectedTab = homeState.selectedTab
     val currentRef = homeState.currentRef
 
-    var showAiChat by remember { mutableStateOf(false) }
+    var showAiChat by rememberSaveable { mutableStateOf(false) }
 
+    val stateHolder = rememberSaveableStateHolder()
     val bibleListState = rememberLazyListState()
 
+    BackHandler(enabled = showAiChat) {
+        showAiChat = false
+    }
+
     val onSelectBible = remember(homeViewModel) {
-        { homeViewModel.selectTab(HomeTab.BIBLE) }
+        {
+            showAiChat = false
+            homeViewModel.selectTab(HomeTab.BIBLE)
+        }
     }
+
     val onSelectOpenEW = remember(homeViewModel) {
-        { homeViewModel.selectTab(HomeTab.OPEN_EW) }
+        {
+            showAiChat = false
+            homeViewModel.selectTab(HomeTab.OPEN_EW)
+        }
     }
+
     val onSelectSearch = remember(homeViewModel) {
-        { homeViewModel.selectTab(HomeTab.SEARCH) }
+        {
+            showAiChat = false
+            homeViewModel.selectTab(HomeTab.SEARCH)
+        }
     }
+
     val onSelectSettings = remember(homeViewModel) {
-        { homeViewModel.selectTab(HomeTab.SETTINGS) }
+        {
+            showAiChat = false
+            homeViewModel.selectTab(HomeTab.SETTINGS)
+        }
     }
 
     val onOpenAi = remember(onAskAiClick) {
@@ -97,16 +129,6 @@ fun HomeScreen(
         { showAiChat = false }
     }
 
-    if (showAiChat) {
-        AiChatScreen(
-            viewModel = chatViewModel,
-            onBack = onBackFromAi,
-            currentRef = currentRef,
-            translation = "NKJV"
-        )
-        return
-    }
-
     val bg = MaterialTheme.colorScheme.background
 
     Scaffold(
@@ -115,6 +137,7 @@ fun HomeScreen(
         bottomBar = {
             HomeBottomBar(
                 selectedTab = selectedTab,
+                aiSelected = showAiChat,
                 onSelectBible = onSelectBible,
                 onSelectOpenEW = onSelectOpenEW,
                 onSelectSearch = onSelectSearch,
@@ -129,18 +152,30 @@ fun HomeScreen(
                 .padding(padding)
                 .background(bg)
         ) {
-            HomeContent(
-                selectedTab = selectedTab,
-                homeViewModel = homeViewModel,
-                bibleViewModel = bibleViewModel,
-                openEWViewModel = openEWViewModel,
-                bibleListState = bibleListState,
-                preferences = preferences,
-                dao = dao,
-                googleAuth = googleAuth,
-                syncManager = syncManager,
-                onAskAiClick = onOpenAi
-            )
+            if (showAiChat) {
+                stateHolder.SaveableStateProvider("ask_a_z") {
+                    AiChatScreen(
+                        viewModel = chatViewModel,
+                        onBack = onBackFromAi,
+                        currentRef = currentRef,
+                        translation = "NKJV"
+                    )
+                }
+            } else {
+                stateHolder.SaveableStateProvider("tab_${selectedTab.name}") {
+                    HomeContent(
+                        selectedTab = selectedTab,
+                        homeViewModel = homeViewModel,
+                        bibleViewModel = bibleViewModel,
+                        openEWViewModel = openEWViewModel,
+                        bibleListState = bibleListState,
+                        preferences = preferences,
+                        dao = dao,
+                        googleAuth = googleAuth,
+                        syncManager = syncManager
+                    )
+                }
+            }
         }
     }
 }
@@ -155,8 +190,7 @@ private fun HomeContent(
     preferences: AppPreferences?,
     dao: BibleDao?,
     googleAuth: GoogleAuth?,
-    syncManager: SyncManager?,
-    onAskAiClick: () -> Unit
+    syncManager: SyncManager?
 ) {
     val fontSizeFlow = remember(preferences) {
         preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE)
@@ -170,9 +204,10 @@ private fun HomeContent(
         { ref: String -> homeViewModel.openVerseRef(ref) }
     }
 
-    val onSearch: suspend (String) -> List<BibleEntity> = remember(homeViewModel) {
-        { query: String -> homeViewModel.searchVerses(query) }
-    }
+    val onSearch: suspend (String) -> List<BibleEntity> =
+        remember(homeViewModel) {
+            { query: String -> homeViewModel.searchVerses(query) }
+        }
 
     val onResultClick = remember(homeViewModel) {
         { verse: BibleEntity -> homeViewModel.openVerse(verse) }
@@ -223,6 +258,7 @@ private fun HomeContent(
 @Composable
 private fun HomeBottomBar(
     selectedTab: HomeTab,
+    aiSelected: Boolean,
     onSelectBible: () -> Unit,
     onSelectOpenEW: () -> Unit,
     onSelectSearch: () -> Unit,
@@ -230,84 +266,86 @@ private fun HomeBottomBar(
     onSelectSettings: () -> Unit
 ) {
     val surface = MaterialTheme.colorScheme.surface
-    val dividerColor = MaterialTheme.colorScheme.surfaceVariant
-
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(surface)
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(dividerColor)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.7.dp)
+                .background(dividerColor)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomTab(
+                title = "Bible",
+                icon = Icons.Filled.MenuBook,
+                selected = selectedTab == HomeTab.BIBLE && !aiSelected,
+                onClick = onSelectBible
             )
 
-            Row(
+            BottomTab(
+                title = "Open EW",
+                icon = Icons.Filled.AutoStories,
+                selected = selectedTab == HomeTab.OPEN_EW && !aiSelected,
+                onClick = onSelectOpenEW
+            )
+
+            BottomTab(
+                title = "Search",
+                icon = Icons.Filled.Search,
+                selected = selectedTab == HomeTab.SEARCH && !aiSelected,
+                onClick = onSelectSearch
+            )
+
+            BottomTab(
+                title = "Ask A-Z",
+                icon = Icons.Filled.ChatBubbleOutline,
+                selected = aiSelected,
+                onClick = onAskAiClick
+            )
+
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .padding(horizontal = 5.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .width(44.dp),
+                contentAlignment = Alignment.Center
             ) {
-                BottomTab(
-                    title = "Bible",
-                    selected = selectedTab == HomeTab.BIBLE,
-                    onClick = onSelectBible
-                )
-
-                BottomTab(
-                    title = "Open EW",
-                    selected = selectedTab == HomeTab.OPEN_EW,
-                    onClick = onSelectOpenEW
-                )
-
-                BottomTab(
-                    title = "Search",
-                    selected = selectedTab == HomeTab.SEARCH,
-                    onClick = onSelectSearch
-                )
-
-                BottomTab(
-                    title = "Ask A-Z",
-                    selected = false,
-                    onClick = onAskAiClick
-                )
-
-                Box(
-                    modifier = Modifier.weight(0.65f),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = { showMoreMenu = true }
                 ) {
-                    IconButton(
-                        onClick = { showMoreMenu = true }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More options",
-                            tint = if (selectedTab == HomeTab.SETTINGS) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More options",
+                        tint = if (selectedTab == HomeTab.SETTINGS && !aiSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
 
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Settings") },
-                            onClick = {
-                                showMoreMenu = false
-                                onSelectSettings()
-                            }
-                        )
-                    }
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Settings") },
+                        onClick = {
+                            showMoreMenu = false
+                            onSelectSettings()
+                        }
+                    )
                 }
             }
         }
@@ -317,36 +355,57 @@ private fun HomeBottomBar(
 @Composable
 private fun RowScope.BottomTab(
     title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = remember { RoundedCornerShape(10.dp) }
+    val shape = remember { RoundedCornerShape(11.dp) }
     val selectedBg = MaterialTheme.colorScheme.primaryContainer
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
     val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
-    val interactionSource = remember { MutableInteractionSource() }
 
-    Box(
+    Column(
         modifier = Modifier
             .weight(1f)
-            .height(44.dp)
+            .height(58.dp)
             .padding(horizontal = 2.dp)
             .clip(shape)
             .background(
                 if (selected) selectedBg else Color.Transparent
             )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) {
-                onClick()
-            },
-        contentAlignment = Alignment.Center
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .semantics {
+                this.selected = selected
+                role = Role.Tab
+            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.height(21.dp),
+            tint = if (selected) {
+                selectedText
+            } else {
+                unselectedText
+            }
+        )
+
         Text(
             text = title,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = if (selected) {
+                FontWeight.Bold
+            } else {
+                FontWeight.Medium
+            },
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
             softWrap = false
