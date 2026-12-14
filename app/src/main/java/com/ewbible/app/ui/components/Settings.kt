@@ -403,13 +403,8 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     color = onBg
                 )
-
-                Text(
-                    text = "Personalise your Bible reading experience",
-                    fontSize = 13.sp,
-                    color = muted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                // REMOVED: "Personalise your Bible reading experience" subtitle
+                // Settings title stays on top alone.
             }
         }
 
