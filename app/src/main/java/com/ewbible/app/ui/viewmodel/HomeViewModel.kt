@@ -1,3 +1,4 @@
+
 package com.ewbible.app.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
@@ -10,6 +11,7 @@ import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.sync.SyncManager
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.openew.OpenEWViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,55 +51,136 @@ class HomeViewModel(
     private val preferences: AppPreferences? = null
 ) : ViewModel() {
 
+    // ---------------------------------------------------------
+    // CHILD VIEWMODELS
+    // ---------------------------------------------------------
+
     val bibleViewModel = BibleViewModel(
         dao = dao,
         preferences = preferences,
         loadInitialChapter = false
     )
 
-    val openEWViewModel = OpenEWViewModel(dao, preferences)
+    val openEWViewModel = OpenEWViewModel(
+        dao = dao,
+        preferences = preferences
+    )
+
+    // ---------------------------------------------------------
+    // HOME STATE
+    // ---------------------------------------------------------
 
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
-    private var openEwLoadedBookId: Int = -1
-    private var openEwLoadedChapter: Int = -1
     private var initialLoadDone = false
     private var pendingDeepLink: Pair<Int, Int>? = null
+
+    // Prevents programmatic Bible navigation from being
+    // processed again as user-originated navigation.
     private var lastPushedToBible: Pair<Int, Int>? = null
-    private var lastSeenFromBible: Pair<Int, Int>? = null
 
     init {
+        observeBiblePosition()
+        restoreReadingPosition()
+    }
+
+    // ---------------------------------------------------------
+    // BIBLE POSITION OBSERVATION
+    // ---------------------------------------------------------
+
+    private fun observeBiblePosition() {
         viewModelScope.launch {
             bibleViewModel.state
                 .map { it.bookId to it.chapter }
                 .distinctUntilChanged()
-                .collect { (bookId, chapter) ->
-                    if (lastPushedToBible == (bookId to chapter) && lastSeenFromBible == (bookId to chapter)) return@collect
-                    lastSeenFromBible = bookId to chapter
-                    val targetVerse = bibleViewModel.state.value.targetVerse
-                    _state.update { cur ->
-                        if (cur.currentBookId == bookId && cur.currentChapter == chapter) cur
-                        else cur.copy(
-                            currentBookId = bookId,
-                            currentBook = BookCatalog.name(bookId),
-                            currentChapter = chapter,
-                            currentVerse = targetVerse ?: cur.currentVerse
-                        )
+                .collect { key ->
+
+                    val (bookId, chapter) = key
+
+                    if (!BookCatalog.isValid(bookId, chapter)) {
+                        return@collect
+                    }
+
+                    // This position was already initiated by HomeViewModel.
+                    if (lastPushedToBible == key) {
+                        lastPushedToBible = null
+                        return@collect
+                    }
+
+                    val targetVerse =
+                        bibleViewModel.state.value.targetVerse
+
+                    _state.update { current ->
+
+                        if (current.currentBookId == bookId &&
+                            current.currentChapter == chapter
+                        ) {
+                            current
+                        } else {
+                            current.copy(
+                                currentBookId = bookId,
+                                currentBook = BookCatalog.name(bookId),
+                                currentChapter = chapter,
+                                currentVerse = targetVerse ?: 1
+                            )
+                        }
                     }
                 }
         }
+    }
+
+    // ---------------------------------------------------------
+    // RESTORE LAST READING POSITION
+    // ---------------------------------------------------------
+
+    private fun restoreReadingPosition() {
         viewModelScope.launch {
-            val lastReading = withContext(Dispatchers.IO) {
-                preferences?.let {
-                    runCatching { it.getLastReading() }.getOrNull()
+
+            val lastReading = try {
+                withContext(Dispatchers.IO) {
+                    preferences?.getLastReading()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
+
+            // A deep link received while preferences were loading
+            // takes priority over the saved reading position.
             val deepLink = pendingDeepLink
-            val bookId = deepLink?.first ?: lastReading?.bookId ?: 1
-            val chapter = deepLink?.second ?: lastReading?.chapter ?: 1
-            val verse = if (deepLink != null) 1 else lastReading?.verse ?: 1
             pendingDeepLink = null
+
+            val requestedBookId =
+                deepLink?.first ?: lastReading?.bookId ?: 1
+
+            val requestedChapter =
+                deepLink?.second ?: lastReading?.chapter ?: 1
+
+            val validPosition = BookCatalog.isValid(
+                requestedBookId,
+                requestedChapter
+            )
+
+            val bookId = if (validPosition) {
+                requestedBookId
+            } else {
+                1
+            }
+
+            val chapter = if (validPosition) {
+                requestedChapter
+            } else {
+                1
+            }
+
+            val verse = if (deepLink != null) {
+                1
+            } else {
+                (lastReading?.verse ?: 1).coerceAtLeast(1)
+            }
+
             _state.update {
                 it.copy(
                     currentBookId = bookId,
@@ -106,113 +189,275 @@ class HomeViewModel(
                     currentVerse = verse
                 )
             }
+
             initialLoadDone = true
-            pushToBible(bookId, chapter, verse)
+
+            pushToBible(
+                bookId = bookId,
+                chapter = chapter,
+                targetVerse = if (verse > 1) verse else null
+            )
         }
     }
 
-    private fun pushToBible(bookId: Int, chapter: Int, targetVerse: Int?) {
+    // ---------------------------------------------------------
+    // BIBLE NAVIGATION
+    // ---------------------------------------------------------
+
+    private fun pushToBible(
+        bookId: Int,
+        chapter: Int,
+        targetVerse: Int?
+    ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
+
         lastPushedToBible = bookId to chapter
-        lastSeenFromBible = bookId to chapter
-        bibleViewModel.loadChapter(bookId = bookId, chapter = chapter, targetVerse = targetVerse)
+
+        bibleViewModel.loadChapter(
+            bookId = bookId,
+            chapter = chapter,
+            targetVerse = targetVerse
+        )
     }
 
-    fun handleDeepLink(bookId: Int, chapter: Int) {
+    // ---------------------------------------------------------
+    // DEEP LINKS
+    // ---------------------------------------------------------
+
+    fun handleDeepLink(
+        bookId: Int,
+        chapter: Int
+    ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
-        val cur = _state.value
-        if (initialLoadDone && cur.currentBookId == bookId && cur.currentChapter == chapter) return
+
         if (!initialLoadDone) {
             pendingDeepLink = bookId to chapter
             return
         }
+
+        val current = _state.value
+
+        if (current.currentBookId == bookId &&
+            current.currentChapter == chapter
+        ) {
+            return
+        }
+
         openChapter(bookId, chapter)
     }
 
-    suspend fun searchVerses(query: String): List<BibleEntity> {
-        return withContext(Dispatchers.IO) {
-            val cleanedQuery = query.trim()
-            if (cleanedQuery.length < 2) {
-                emptyList()
+    // ---------------------------------------------------------
+    // BIBLE SEARCH
+    // ---------------------------------------------------------
+
+    suspend fun searchVerses(
+        query: String
+    ): List<BibleEntity> {
+
+        val cleanedQuery = query.trim()
+
+        if (cleanedQuery.length < 2) {
+            return emptyList()
+        }
+
+        return try {
+            withContext(Dispatchers.IO) {
+                dao.searchVerses(cleanedQuery)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // ---------------------------------------------------------
+    // TAB NAVIGATION
+    // ---------------------------------------------------------
+
+    fun selectTab(tab: HomeTab) {
+
+        var shouldLoadOpenEW = false
+
+        _state.update { current ->
+
+            if (current.selectedTab == tab) {
+                current
             } else {
-                runCatching { dao.searchVerses(cleanedQuery) }.getOrDefault(emptyList())
+                shouldLoadOpenEW = tab == HomeTab.OPEN_EW
+
+                current.copy(
+                    selectedTab = tab
+                )
+            }
+        }
+
+        if (shouldLoadOpenEW) {
+            loadOpenEwForCurrentPosition()
+        }
+    }
+
+    // ---------------------------------------------------------
+    // ONLINE STATUS
+    // ---------------------------------------------------------
+
+    fun setOnline(online: Boolean) {
+        _state.update { current ->
+            if (current.isOnline == online) {
+                current
+            } else {
+                current.copy(isOnline = online)
             }
         }
     }
 
-    fun selectTab(tab: HomeTab) {
-        var shouldLoadOpenEw = false
-        _state.update { cur ->
-            if (cur.selectedTab == tab) cur else cur.copy(selectedTab = tab).also { shouldLoadOpenEw = tab == HomeTab.OPEN_EW }
-        }
-        if (shouldLoadOpenEw) {
-            loadOpenEwForCurrentPosition()
-        }
-    }
+    // ---------------------------------------------------------
+    // CURRENT READING POSITION
+    // ---------------------------------------------------------
 
-    fun setOnline(online: Boolean) {
-        _state.update { cur -> if (cur.isOnline == online) cur else cur.copy(isOnline = online) }
-    }
-
-    fun updateCurrentPosition(bookId: Int, chapter: Int, verse: Int = 1) {
+    fun updateCurrentPosition(
+        bookId: Int,
+        chapter: Int,
+        verse: Int = 1
+    ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
-        var wasOpenEw = false
-        _state.update { cur ->
-            if (cur.currentBookId == bookId && cur.currentChapter == chapter && cur.currentVerse == verse) cur
-            else cur.copy(
-                currentBookId = bookId,
-                currentBook = BookCatalog.name(bookId),
-                currentChapter = chapter,
-                currentVerse = verse.coerceAtLeast(1)
-            ).also { wasOpenEw = cur.selectedTab == HomeTab.OPEN_EW }
+
+        val safeVerse = verse.coerceAtLeast(1)
+
+        var shouldLoadOpenEW = false
+
+        _state.update { current ->
+
+            if (current.currentBookId == bookId &&
+                current.currentChapter == chapter &&
+                current.currentVerse == safeVerse
+            ) {
+                current
+            } else {
+                shouldLoadOpenEW =
+                    current.selectedTab == HomeTab.OPEN_EW &&
+                    (current.currentBookId != bookId ||
+                     current.currentChapter != chapter)
+
+                current.copy(
+                    currentBookId = bookId,
+                    currentBook = BookCatalog.name(bookId),
+                    currentChapter = chapter,
+                    currentVerse = safeVerse
+                )
+            }
         }
-        if (wasOpenEw) {
-            loadOpenEwForCurrentPosition()
+
+        if (shouldLoadOpenEW) {
+            loadOpenEwFor(bookId, chapter)
         }
     }
 
-    private fun openBibleAndOpenEw(bookId: Int, chapter: Int, targetVerse: Int?) {
+    // ---------------------------------------------------------
+    // OPEN BIBLE AND COMMENTARY
+    // ---------------------------------------------------------
+
+    private fun openBibleAndOpenEw(
+        bookId: Int,
+        chapter: Int,
+        targetVerse: Int?
+    ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
-        pushToBible(bookId, chapter, targetVerse)
+
+        val safeVerse = targetVerse?.coerceAtLeast(1) ?: 1
+
+        pushToBible(
+            bookId = bookId,
+            chapter = chapter,
+            targetVerse = targetVerse
+        )
+
         _state.update {
             it.copy(
                 selectedTab = HomeTab.BIBLE,
                 currentBookId = bookId,
                 currentBook = BookCatalog.name(bookId),
                 currentChapter = chapter,
-                currentVerse = targetVerse ?: 1
+                currentVerse = safeVerse
             )
         }
+
         loadOpenEwFor(bookId, chapter)
     }
 
-    fun openChapter(bookId: Int, chapter: Int) {
+    fun openChapter(
+        bookId: Int,
+        chapter: Int
+    ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
-        openBibleAndOpenEw(bookId, chapter, null)
+
+        openBibleAndOpenEw(
+            bookId = bookId,
+            chapter = chapter,
+            targetVerse = null
+        )
     }
 
     fun openVerse(verse: BibleEntity) {
-        if (!BookCatalog.isValid(verse.bookId, verse.chapter)) return
-        openBibleAndOpenEw(verse.bookId, verse.chapter, verse.verse)
+        if (!BookCatalog.isValid(
+                verse.bookId,
+                verse.chapter
+            )
+        ) {
+            return
+        }
+
+        openBibleAndOpenEw(
+            bookId = verse.bookId,
+            chapter = verse.chapter,
+            targetVerse = verse.verse
+        )
     }
 
     fun openVerseRef(ref: String) {
-        val parsed = openEWViewModel.parseVerseRef(ref) ?: return
-        if (!BookCatalog.isValid(parsed.bookId, parsed.chapter)) return
-        openBibleAndOpenEw(parsed.bookId, parsed.chapter, parsed.verseFrom)
+        val parsed = openEWViewModel.parseVerseRef(ref)
+            ?: return
+
+        if (!BookCatalog.isValid(
+                parsed.bookId,
+                parsed.chapter
+            )
+        ) {
+            return
+        }
+
+        openBibleAndOpenEw(
+            bookId = parsed.bookId,
+            chapter = parsed.chapter,
+            targetVerse = parsed.verseFrom
+        )
     }
+
+    // ---------------------------------------------------------
+    // OPEN EW COMMENTARY NAVIGATION
+    // ---------------------------------------------------------
 
     private fun loadOpenEwForCurrentPosition() {
-        val s = _state.value
-        loadOpenEwFor(s.currentBookId, s.currentChapter)
+        val current = _state.value
+
+        loadOpenEwFor(
+            current.currentBookId,
+            current.currentChapter
+        )
     }
 
-    private fun loadOpenEwFor(bookId: Int, chapter: Int) {
-        if (openEwLoadedBookId == bookId && openEwLoadedChapter == chapter) return
-        openEwLoadedBookId = bookId
-        openEwLoadedChapter = chapter
-        viewModelScope.launch {
-            openEWViewModel.loadChapter(bookId = bookId, chapter = chapter)
-        }
+    private fun loadOpenEwFor(
+        bookId: Int,
+        chapter: Int
+    ) {
+        if (!BookCatalog.isValid(bookId, chapter)) return
+
+        // OpenEWViewModel manages its own loading, caching,
+        // duplicate-request prevention and cancellation.
+        // No additional coroutine is needed here.
+        openEWViewModel.loadChapter(
+            bookId = bookId,
+            chapter = chapter
+        )
     }
 }
