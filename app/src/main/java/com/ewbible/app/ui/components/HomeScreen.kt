@@ -1,8 +1,8 @@
+
 package com.ewbible.app.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +18,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -311,14 +311,13 @@ private fun HomeBottomBar(
 
             BottomTab(
                 title = "Ask A-Z",
-                icon = Icons.Filled.ChatBubbleOutline,
+                icon = Icons.Filled.AutoAwesome,
                 selected = aiSelected,
                 onClick = onAskAiClick
             )
 
             Box(
-                modifier = Modifier
-                    .width(44.dp),
+                modifier = Modifier.width(44.dp),
                 contentAlignment = Alignment.Center
             ) {
                 IconButton(
@@ -390,22 +389,14 @@ private fun RowScope.BottomTab(
             imageVector = icon,
             contentDescription = null,
             modifier = Modifier.height(21.dp),
-            tint = if (selected) {
-                selectedText
-            } else {
-                unselectedText
-            }
+            tint = if (selected) selectedText else unselectedText
         )
 
         Text(
             text = title,
             fontSize = 10.sp,
             lineHeight = 12.sp,
-            fontWeight = if (selected) {
-                FontWeight.Bold
-            } else {
-                FontWeight.Medium
-            },
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
             softWrap = false
