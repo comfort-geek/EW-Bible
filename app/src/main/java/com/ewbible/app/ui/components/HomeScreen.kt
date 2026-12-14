@@ -315,7 +315,6 @@ private fun HomeBottomBar(
                 onClick = onAskAiClick
             )
 
-            // More — says "More", same size as others, 1 tap opens Settings directly, no menu
             BottomTab(
                 modifier = Modifier.weight(1f),
                 title = "More",
@@ -380,7 +379,7 @@ private fun BottomTab(
     }
 }
 
-// Gemini-style 4-point sparkle — one big star, not 5-point Star
+// Gemini-style 4-point sparkle — one big star, using lineTo only (cubicTo does not exist here)
 val GeminiSparkle: ImageVector
     get() = ImageVector.Builder(
         name = "GeminiSparkle",
@@ -393,14 +392,13 @@ val GeminiSparkle: ImageVector
             pathFillType = PathFillType.NonZero
         ) {
             moveTo(12f, 2f)
-            cubicTo(12.6f, 6.2f, 14.5f, 8.5f, 17.8f, 10.2f)
-            cubicTo(19.5f, 11f, 21f, 11.5f, 22f, 12f)
-            cubicTo(21f, 12.5f, 19.5f, 13f, 17.8f, 13.8f)
-            cubicTo(14.5f, 15.5f, 12.6f, 17.8f, 12f, 22f)
-            cubicTo(11.4f, 17.8f, 9.5f, 15.5f, 6.2f, 13.8f)
-            cubicTo(4.5f, 13f, 3f, 12.5f, 2f, 12f)
-            cubicTo(3f, 11.5f, 4.5f, 11f, 6.2f, 10.2f)
-            cubicTo(9.5f, 8.5f, 11.4f, 6.2f, 12f, 2f)
+            lineTo(14.2f, 9.8f)
+            lineTo(22f, 12f)
+            lineTo(14.2f, 14.2f)
+            lineTo(12f, 22f)
+            lineTo(9.8f, 14.2f)
+            lineTo(2f, 12f)
+            lineTo(9.8f, 9.8f)
             close()
         }
     }.build()
