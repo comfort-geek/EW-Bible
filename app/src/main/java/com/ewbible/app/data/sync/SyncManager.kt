@@ -1,10 +1,15 @@
+
 package com.ewbible.app.data.sync
 
 import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.logcat.CrashReporter
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
-import com.ewbible.app.logcat.CrashReporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 
 data class CloudNote(
@@ -116,301 +121,32 @@ class SyncManager {
 
     private fun userId(): String? = auth.currentUser?.uid
 
-    private fun logFail(op: String, e: Throwable) {
-        CrashReporter.bibleLog("SYNC FAILED $op: ${e.message}")
-        CrashReporter.recordNonFatal("Sync-$op", e)
-    }
-
-    private fun notLoggedIn(op: String): Result<Nothing> {
-        CrashReporter.breadcrumb("SYNC SKIPPED $op - not logged in")
-        return Result.failure(NotLoggedInException())
-    }
-
-    private fun notesRef(uid: String) = db.collection("users").document(uid).collection("notes")
-    private fun highlightsRef(uid: String) = db.collection("users").document(uid).collection("highlights")
-    private fun progressRef(uid: String) = db.collection("users").document(uid).collection("progress")
-    private fun chatsRef(uid: String) = db.collection("users").document(uid).collection("aiChats")
-    private fun messagesRef(uid: String, chatId: String) =
-        chatsRef(uid).document(chatId).collection("messages")
-    private fun readingPlanRef(uid: String) = db.collection("users").document(uid).collection("settings").document("readingPlan")
-    private fun dailyVerseRef(uid: String, date: String) = db.collection("users").document(uid).collection("dailyVerses").document(date)
-    private fun reminderRef(uid: String) = db.collection("users").document(uid).collection("settings").document("reminder")
-    private fun settingsRef(uid: String) = db.collection("users").document(uid).collection("settings").document("general")
-
-    private fun docId(bookId: Int, chapter: Int, verse: Int) = "${bookId}_${chapter}_${verse}"
-
-    suspend fun uploadNote(bookId: Int, chapter: Int, verse: Int, text: String): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadNote")
-        return runCatching {
-            val note = CloudNote(bookId, chapter, verse, text, System.currentTimeMillis())
-            notesRef(uid).document(docId(bookId, chapter, verse)).set(note, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadNote", it) }
-    }
-
-    suspend fun getNotes(): Result<List<CloudNote>> {
-        val uid = userId() ?: return notLoggedIn("getNotes")
-        return runCatching {
-            notesRef(uid).get().await().toObjects(CloudNote::class.java)
-        }.onFailure { logFail("getNotes", it) }
-    }
-
-    suspend fun deleteNote(bookId: Int, chapter: Int, verse: Int): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("deleteNote")
-        return runCatching {
-            notesRef(uid).document(docId(bookId, chapter, verse)).delete().await()
-            Unit
-        }.onFailure { logFail("deleteNote", it) }
-    }
-
-    suspend fun uploadHighlight(bookId: Int, chapter: Int, verse: Int, color: String): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadHighlight")
-        return runCatching {
-            val highlight = CloudHighlight(bookId, chapter, verse, color)
-            highlightsRef(uid).document(docId(bookId, chapter, verse)).set(highlight, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadHighlight", it) }
-    }
-
-    suspend fun getHighlights(): Result<List<CloudHighlight>> {
-        val uid = userId() ?: return notLoggedIn("getHighlights")
-        return runCatching {
-            highlightsRef(uid).get().await().toObjects(CloudHighlight::class.java)
-        }.onFailure { logFail("getHighlights", it) }
-    }
-
-    suspend fun deleteHighlight(bookId: Int, chapter: Int, verse: Int): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("deleteHighlight")
-        return runCatching {
-            highlightsRef(uid).document(docId(bookId, chapter, verse)).delete().await()
-            Unit
-        }.onFailure { logFail("deleteHighlight", it) }
-    }
-
-    suspend fun uploadProgress(mode: String, book: String, chapter: Int, verse: Int, scrollIndex: Int, scrollOffset: Int): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadProgress")
-        return runCatching {
-            val progress = CloudProgress(mode, book, chapter, verse, scrollIndex, scrollOffset, System.currentTimeMillis())
-            progressRef(uid).document("lastReading").set(progress, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadProgress", it) }
-    }
-
-    suspend fun getProgress(): Result<CloudProgress?> {
-        val uid = userId() ?: return notLoggedIn("getProgress")
-        return runCatching {
-            progressRef(uid).document("lastReading").get().await().toObject(CloudProgress::class.java)
-        }.onFailure { logFail("getProgress", it) }
-    }
-
-    suspend fun uploadReadingPlan(planId: String, currentDay: Int, doneDays: Set<Int>): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadReadingPlan")
-        return runCatching {
-            val data = CloudReadingPlan(planId, currentDay, doneDays.sorted(), System.currentTimeMillis())
-            readingPlanRef(uid).set(data, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadReadingPlan", it) }
-    }
-
-    suspend fun getReadingPlan(): Result<CloudReadingPlan?> {
-        val uid = userId() ?: return notLoggedIn("getReadingPlan")
-        return runCatching {
-            readingPlanRef(uid).get().await().toObject(CloudReadingPlan::class.java)
-        }.onFailure { logFail("getReadingPlan", it) }
-    }
-
-    suspend fun uploadDailyVerse(date: String, bookId: Int, chapter: Int, verse: Int, text: String, ref: String, isRead: Boolean = false, isFavorite: Boolean = false): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadDailyVerse")
-        return runCatching {
-            val data = CloudDailyVerse(date, bookId, chapter, verse, text, ref, isRead, isFavorite, System.currentTimeMillis())
-            dailyVerseRef(uid, date).set(data, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadDailyVerse", it) }
-    }
-
-    suspend fun getDailyVerse(date: String): Result<CloudDailyVerse?> {
-        val uid = userId() ?: return notLoggedIn("getDailyVerse")
-        return runCatching {
-            dailyVerseRef(uid, date).get().await().toObject(CloudDailyVerse::class.java)
-        }.onFailure { logFail("getDailyVerse", it) }
-    }
-
-    suspend fun markDailyVerseRead(date: String, isRead: Boolean): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("markDailyVerseRead")
-        return runCatching {
-            dailyVerseRef(uid, date).set(mapOf("isRead" to isRead, "updatedAt" to System.currentTimeMillis()), SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("markDailyVerseRead", it) }
-    }
-
-    suspend fun uploadReminder(enabled: Boolean, hour: Int, minute: Int): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadReminder")
-        return runCatching {
-            val data = CloudReminder(enabled, hour, minute, System.currentTimeMillis())
-            reminderRef(uid).set(data, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadReminder", it) }
-    }
-
-    suspend fun getReminder(): Result<CloudReminder?> {
-        val uid = userId() ?: return notLoggedIn("getReminder")
-        return runCatching {
-            reminderRef(uid).get().await().toObject(CloudReminder::class.java)
-        }.onFailure { logFail("getReminder", it) }
-    }
-
-    suspend fun uploadSettings(fontSize: Float, theme: String, keepScreenOn: Boolean): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadSettings")
-        return runCatching {
-            val data = CloudSettings(fontSize, theme, keepScreenOn, System.currentTimeMillis())
-            settingsRef(uid).set(data, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("uploadSettings", it) }
-    }
-
-    suspend fun getSettings(): Result<CloudSettings?> {
-        val uid = userId() ?: return notLoggedIn("getSettings")
-        return runCatching {
-            settingsRef(uid).get().await().toObject(CloudSettings::class.java)
-        }.onFailure { logFail("getSettings", it) }
-    }
-
-    suspend fun getSettingsMap(): Result<Map<String, Any>> {
-        return getSettings().map { s ->
-            mapOf<String, Any>(
-                "fontSize" to (s?.fontSize ?: 18f),
-                "theme" to (s?.theme ?: "Light"),
-                "keepScreenOn" to (s?.keepScreenOn ?: false)
-            )
-        }
-    }
-
-    suspend fun createChat(chatId: String, title: String, type: String = "general", context: String = "", bibleRef: String = "", translation: String = ""): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("createChat")
-        return runCatching {
-            val now = System.currentTimeMillis()
-            val chat = CloudChat(chatId, title, type, context, bibleRef, translation, now, now)
-            chatsRef(uid).document(chatId).set(chat, SetOptions.merge()).await()
-            Unit
-        }.onFailure { logFail("createChat", it) }
-    }
-
-    suspend fun uploadMessage(chatId: String, message: CloudMessage): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("uploadMessage")
-        return runCatching {
-            val msgId = message.messageId.ifBlank { messagesRef(uid, chatId).document().id }
-            val toSave = message.copy(messageId = msgId, chatId = chatId, timestamp = if (message.timestamp == 0L) System.currentTimeMillis() else message.timestamp)
-            messagesRef(uid, chatId).document(msgId).set(toSave, SetOptions.merge()).await()
-            chatsRef(uid).document(chatId).update("updatedAt", toSave.timestamp).await()
-            Unit
-        }.onFailure { logFail("uploadMessage", it) }
-    }
-
-    suspend fun getChatList(): Result<List<CloudChat>> {
-        val uid = userId() ?: return notLoggedIn("getChatList")
-        return runCatching {
-            chatsRef(uid).orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING).get().await().toObjects(CloudChat::class.java)
-        }.onFailure { logFail("getChatList", it) }
-    }
-
-    suspend fun getMessages(chatId: String): Result<List<CloudMessage>> {
-        val uid = userId() ?: return notLoggedIn("getMessages")
-        return runCatching {
-            messagesRef(uid, chatId).orderBy("timestamp").get().await().toObjects(CloudMessage::class.java)
-        }.onFailure { logFail("getMessages", it) }
-    }
-
-    suspend fun deleteChat(chatId: String): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("deleteChat")
-        return runCatching {
-            var last: com.google.firebase.firestore.DocumentSnapshot? = null
-            while (true) {
-                var q = messagesRef(uid, chatId).orderBy("timestamp").limit(400)
-                if (last != null) q = q.startAfter(last)
-                val docs = q.get().await().documents
-                if (docs.isEmpty()) break
-                val batch = db.batch()
-                docs.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-                last = docs.last()
-                if (docs.size < 400) break
-            }
-            chatsRef(uid).document(chatId).delete().await()
-            Unit
-        }.onFailure { logFail("deleteChat", it) }
-    }
-
-    suspend fun syncMessages(chatId: String, messages: List<CloudMessage>): Result<Unit> {
-        val uid = userId() ?: return notLoggedIn("syncMessages")
-        return runCatching {
-            messages.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { msg ->
-                    val msgId = msg.messageId.ifBlank { messagesRef(uid, chatId).document().id }
-                    batch.set(messagesRef(uid, chatId).document(msgId), msg.copy(messageId = msgId, chatId = chatId), SetOptions.merge())
-                }
-                batch.commit().await()
-            }
-            Unit
-        }.onFailure { logFail("syncMessages", it) }
-    }
-
-    suspend fun syncAll(local: LocalSyncData = LocalSyncData()): Result<SyncDownloadResult> {
-        val uid = userId() ?: return notLoggedIn("syncAll")
-        return runCatching {
-            if (local.notes.isNotEmpty()) {
-                local.notes.chunked(400).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { n -> batch.set(notesRef(uid).document(docId(n.bookId, n.chapter, n.verse)), n, SetOptions.merge()) }
-                    batch.commit().await()
-                }
-            }
-            if (local.highlights.isNotEmpty()) {
-                local.highlights.chunked(400).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { h -> batch.set(highlightsRef(uid).document(docId(h.bookId, h.chapter, h.verse)), h, SetOptions.merge()) }
-                    batch.commit().await()
-                }
-            }
-            local.progress?.let { progressRef(uid).document("lastReading").set(it, SetOptions.merge()).await() }
-            local.readingPlan?.let { readingPlanRef(uid).set(it, SetOptions.merge()).await() }
-            local.dailyVerse?.let { dailyVerseRef(uid, it.date).set(it, SetOptions.merge()).await() }
-            local.reminder?.let { reminderRef(uid).set(it, SetOptions.merge()).await() }
-            local.settings?.let { settingsRef(uid).set(it, SetOptions.merge()).await() }
-            local.chats.forEach { chat -> chatsRef(uid).document(chat.chatId).set(chat, SetOptions.merge()).await() }
-            local.messagesByChat.forEach { (chatId, msgs) -> syncMessages(chatId, msgs).getOrThrow() }
-
-            SyncDownloadResult(
-                settings = settingsRef(uid).get().await().toObject(CloudSettings::class.java),
-                progress = progressRef(uid).document("lastReading").get().await().toObject(CloudProgress::class.java),
-                readingPlan = readingPlanRef(uid).get().await().toObject(CloudReadingPlan::class.java),
-                reminder = reminderRef(uid).get().await().toObject(CloudReminder::class.java),
-                notes = notesRef(uid).get().await().toObjects(CloudNote::class.java),
-                highlights = highlightsRef(uid).get().await().toObjects(CloudHighlight::class.java)
-            )
-        }.onFailure { logFail("syncAll", it) }
-    }
-
-    suspend fun syncAll(localNotes: List<CloudNote>, localHighlights: List<CloudHighlight>): Result<Unit> {
-        return syncAll(LocalSyncData(notes = localNotes, highlights = localHighlights)).map { }
-    }
-
-    class NotLoggedInException : Exception("Not logged in - sync skipped")
-
     companion object {
+        private const val BATCH_SIZE = 400
+        private const val TAG = "SyncManager"
+
         suspend fun loadSettings(googleAuth: GoogleAuth): Result<Map<String, Any>> {
             return SyncManager().getSettingsMap()
         }
 
-        suspend fun syncNow(googleAuth: GoogleAuth, fontSize: Float, theme: String, keepScreenOn: Boolean): Result<Map<String, Any>> {
-            val mgr = SyncManager()
-            val up = mgr.uploadSettings(fontSize, theme, keepScreenOn)
-            if (up.isFailure) return Result.failure(up.exceptionOrNull() ?: Exception("Upload failed"))
-            return mgr.getSettingsMap()
+        suspend fun syncNow(
+            googleAuth: GoogleAuth,
+            fontSize: Float,
+            theme: String,
+            keepScreenOn: Boolean
+        ): Result<Map<String, Any>> {
+            val manager = SyncManager()
+
+            val upload = manager.uploadSettings(fontSize, theme, keepScreenOn)
+            if (upload.isFailure) {
+                return Result.failure(
+                    upload.exceptionOrNull() ?: Exception("Settings upload failed")
+                )
+            }
+
+            return manager.getSettingsMap()
         }
 
-        // FIXED: now accepts progress + readingPlan - matches SettingsScreen.kt call
-        // Old version had only 4 params, so Settings wouldn't compile and progress was never uploaded.
         suspend fun syncAllFromSettings(
             googleAuth: GoogleAuth,
             fontSize: Float,
@@ -419,14 +155,753 @@ class SyncManager {
             progress: CloudProgress? = null,
             readingPlan: CloudReadingPlan? = null
         ): Result<SyncDownloadResult> {
-            val mgr = SyncManager()
-            return mgr.syncAll(
+            val manager = SyncManager()
+
+            return manager.syncAll(
                 LocalSyncData(
-                    settings = CloudSettings(fontSize, theme, keepScreenOn, System.currentTimeMillis()),
+                    settings = CloudSettings(
+                        fontSize,
+                        theme,
+                        keepScreenOn,
+                        System.currentTimeMillis()
+                    ),
                     progress = progress,
                     readingPlan = readingPlan
                 )
             )
         }
     }
+
+    private fun logFail(op: String, error: Throwable) {
+        CrashReporter.bibleLog("SYNC FAILED $op: ${error.message}")
+        CrashReporter.recordNonFatal("Sync-$op", error)
+    }
+
+    private fun notLoggedIn(op: String): Result<Nothing> {
+        CrashReporter.breadcrumb("SYNC SKIPPED $op - not logged in")
+        return Result.failure(NotLoggedInException())
+    }
+
+    // Preserve coroutine cancellation instead of treating it as a sync failure.
+    private suspend fun <T> executeSync(
+        operation: String,
+        block: suspend () -> T
+    ): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logFail(operation, error)
+            Result.failure(error)
+        }
+    }
+
+    private fun notesRef(uid: String) =
+        db.collection("users").document(uid).collection("notes")
+
+    private fun highlightsRef(uid: String) =
+        db.collection("users").document(uid).collection("highlights")
+
+    private fun progressRef(uid: String) =
+        db.collection("users").document(uid).collection("progress")
+
+    private fun chatsRef(uid: String) =
+        db.collection("users").document(uid).collection("aiChats")
+
+    private fun messagesRef(uid: String, chatId: String) =
+        chatsRef(uid).document(chatId).collection("messages")
+
+    private fun readingPlanRef(uid: String) =
+        db.collection("users").document(uid)
+            .collection("settings").document("readingPlan")
+
+    private fun dailyVerseRef(uid: String, date: String) =
+        db.collection("users").document(uid)
+            .collection("dailyVerses").document(date)
+
+    private fun reminderRef(uid: String) =
+        db.collection("users").document(uid)
+            .collection("settings").document("reminder")
+
+    private fun settingsRef(uid: String) =
+        db.collection("users").document(uid)
+            .collection("settings").document("general")
+
+    private fun docId(bookId: Int, chapter: Int, verse: Int) =
+        "${bookId}_${chapter}_${verse}"
+
+    // ---------------------------------------------------------
+    // NOTES
+    // ---------------------------------------------------------
+
+    suspend fun uploadNote(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        text: String
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadNote")
+
+        return executeSync("uploadNote") {
+            val note = CloudNote(
+                bookId,
+                chapter,
+                verse,
+                text,
+                System.currentTimeMillis()
+            )
+
+            notesRef(uid)
+                .document(docId(bookId, chapter, verse))
+                .set(note, SetOptions.merge())
+                .await()
+
+            Unit
+        }
+    }
+
+    suspend fun getNotes(): Result<List<CloudNote>> {
+        val uid = userId() ?: return notLoggedIn("getNotes")
+
+        return executeSync("getNotes") {
+            notesRef(uid).get().await().toObjects(CloudNote::class.java)
+        }
+    }
+
+    suspend fun deleteNote(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("deleteNote")
+
+        return executeSync("deleteNote") {
+            notesRef(uid)
+                .document(docId(bookId, chapter, verse))
+                .delete()
+                .await()
+
+            Unit
+        }
+    }
+
+    // ---------------------------------------------------------
+    // HIGHLIGHTS
+    // ---------------------------------------------------------
+
+    suspend fun uploadHighlight(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        color: String
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadHighlight")
+
+        return executeSync("uploadHighlight") {
+            val highlight = CloudHighlight(bookId, chapter, verse, color)
+
+            highlightsRef(uid)
+                .document(docId(bookId, chapter, verse))
+                .set(highlight, SetOptions.merge())
+                .await()
+
+            Unit
+        }
+    }
+
+    suspend fun getHighlights(): Result<List<CloudHighlight>> {
+        val uid = userId() ?: return notLoggedIn("getHighlights")
+
+        return executeSync("getHighlights") {
+            highlightsRef(uid).get().await()
+                .toObjects(CloudHighlight::class.java)
+        }
+    }
+
+    suspend fun deleteHighlight(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("deleteHighlight")
+
+        return executeSync("deleteHighlight") {
+            highlightsRef(uid)
+                .document(docId(bookId, chapter, verse))
+                .delete()
+                .await()
+
+            Unit
+        }
+    }
+
+    // ---------------------------------------------------------
+    // READING PROGRESS
+    // ---------------------------------------------------------
+
+    suspend fun uploadProgress(
+        mode: String,
+        book: String,
+        chapter: Int,
+        verse: Int,
+        scrollIndex: Int,
+        scrollOffset: Int
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadProgress")
+
+        return executeSync("uploadProgress") {
+            val progress = CloudProgress(
+                mode,
+                book,
+                chapter,
+                verse,
+                scrollIndex,
+                scrollOffset,
+                System.currentTimeMillis()
+            )
+
+            progressRef(uid)
+                .document("lastReading")
+                .set(progress, SetOptions.merge())
+                .await()
+
+            Unit
+        }
+    }
+
+    suspend fun getProgress(): Result<CloudProgress?> {
+        val uid = userId() ?: return notLoggedIn("getProgress")
+
+        return executeSync("getProgress") {
+            progressRef(uid)
+                .document("lastReading")
+                .get()
+                .await()
+                .toObject(CloudProgress::class.java)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // READING PLAN
+    // ---------------------------------------------------------
+
+    suspend fun uploadReadingPlan(
+        planId: String,
+        currentDay: Int,
+        doneDays: Set<Int>
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadReadingPlan")
+
+        return executeSync("uploadReadingPlan") {
+            val data = CloudReadingPlan(
+                planId,
+                currentDay,
+                doneDays.sorted(),
+                System.currentTimeMillis()
+            )
+
+            readingPlanRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }
+    }
+
+    suspend fun getReadingPlan(): Result<CloudReadingPlan?> {
+        val uid = userId() ?: return notLoggedIn("getReadingPlan")
+
+        return executeSync("getReadingPlan") {
+            readingPlanRef(uid).get().await()
+                .toObject(CloudReadingPlan::class.java)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // DAILY VERSE
+    // ---------------------------------------------------------
+
+    suspend fun uploadDailyVerse(
+        date: String,
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        text: String,
+        ref: String,
+        isRead: Boolean = false,
+        isFavorite: Boolean = false
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadDailyVerse")
+
+        return executeSync("uploadDailyVerse") {
+            val data = CloudDailyVerse(
+                date,
+                bookId,
+                chapter,
+                verse,
+                text,
+                ref,
+                isRead,
+                isFavorite,
+                System.currentTimeMillis()
+            )
+
+            dailyVerseRef(uid, date)
+                .set(data, SetOptions.merge())
+                .await()
+
+            Unit
+        }
+    }
+
+    suspend fun getDailyVerse(date: String): Result<CloudDailyVerse?> {
+        val uid = userId() ?: return notLoggedIn("getDailyVerse")
+
+        return executeSync("getDailyVerse") {
+            dailyVerseRef(uid, date)
+                .get()
+                .await()
+                .toObject(CloudDailyVerse::class.java)
+        }
+    }
+
+    suspend fun markDailyVerseRead(
+        date: String,
+        isRead: Boolean
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("markDailyVerseRead")
+
+        return executeSync("markDailyVerseRead") {
+            dailyVerseRef(uid, date)
+                .set(
+                    mapOf(
+                        "isRead" to isRead,
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+
+            Unit
+        }
+    }
+
+    // ---------------------------------------------------------
+    // REMINDERS
+    // ---------------------------------------------------------
+
+    suspend fun uploadReminder(
+        enabled: Boolean,
+        hour: Int,
+        minute: Int
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadReminder")
+
+        return executeSync("uploadReminder") {
+            val data = CloudReminder(
+                enabled,
+                hour,
+                minute,
+                System.currentTimeMillis()
+            )
+
+            reminderRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }
+    }
+
+    suspend fun getReminder(): Result<CloudReminder?> {
+        val uid = userId() ?: return notLoggedIn("getReminder")
+
+        return executeSync("getReminder") {
+            reminderRef(uid).get().await()
+                .toObject(CloudReminder::class.java)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // SETTINGS
+    // ---------------------------------------------------------
+
+    suspend fun uploadSettings(
+        fontSize: Float,
+        theme: String,
+        keepScreenOn: Boolean
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadSettings")
+
+        return executeSync("uploadSettings") {
+            val data = CloudSettings(
+                fontSize,
+                theme,
+                keepScreenOn,
+                System.currentTimeMillis()
+            )
+
+            settingsRef(uid).set(data, SetOptions.merge()).await()
+            Unit
+        }
+    }
+
+    suspend fun getSettings(): Result<CloudSettings?> {
+        val uid = userId() ?: return notLoggedIn("getSettings")
+
+        return executeSync("getSettings") {
+            settingsRef(uid).get().await()
+                .toObject(CloudSettings::class.java)
+        }
+    }
+
+    suspend fun getSettingsMap(): Result<Map<String, Any>> {
+        return getSettings().map { settings ->
+            mapOf(
+                "fontSize" to (settings?.fontSize ?: 18f),
+                "theme" to (settings?.theme ?: "Light"),
+                "keepScreenOn" to (settings?.keepScreenOn ?: false)
+            )
+        }
+    }
+
+    // ---------------------------------------------------------
+    // AI CHATS
+    // ---------------------------------------------------------
+
+    suspend fun createChat(
+        chatId: String,
+        title: String,
+        type: String = "general",
+        context: String = "",
+        bibleRef: String = "",
+        translation: String = ""
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("createChat")
+
+        return executeSync("createChat") {
+            val now = System.currentTimeMillis()
+
+            val chat = CloudChat(
+                chatId,
+                title,
+                type,
+                context,
+                bibleRef,
+                translation,
+                now,
+                now
+            )
+
+            chatsRef(uid)
+                .document(chatId)
+                .set(chat, SetOptions.merge())
+                .await()
+
+            Unit
+        }
+    }
+
+    suspend fun uploadMessage(
+        chatId: String,
+        message: CloudMessage
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("uploadMessage")
+
+        return executeSync("uploadMessage") {
+            val chatRef = chatsRef(uid).document(chatId)
+            val messageCollection = messagesRef(uid, chatId)
+
+            val messageId = message.messageId.ifBlank {
+                messageCollection.document().id
+            }
+
+            val timestamp = if (message.timestamp == 0L) {
+                System.currentTimeMillis()
+            } else {
+                message.timestamp
+            }
+
+            val savedMessage = message.copy(
+                messageId = messageId,
+                chatId = chatId,
+                timestamp = timestamp
+            )
+
+            // Save the message and update the chat atomically.
+            val batch = db.batch()
+
+            batch.set(
+                messageCollection.document(messageId),
+                savedMessage,
+                SetOptions.merge()
+            )
+
+            batch.update(chatRef, "updatedAt", timestamp)
+
+            batch.commit().await()
+
+            Unit
+        }
+    }
+
+    suspend fun getChatList(): Result<List<CloudChat>> {
+        val uid = userId() ?: return notLoggedIn("getChatList")
+
+        return executeSync("getChatList") {
+            chatsRef(uid)
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .get()
+                .await()
+                .toObjects(CloudChat::class.java)
+        }
+    }
+
+    suspend fun getMessages(chatId: String): Result<List<CloudMessage>> {
+        val uid = userId() ?: return notLoggedIn("getMessages")
+
+        return executeSync("getMessages") {
+            messagesRef(uid, chatId)
+                .orderBy("timestamp")
+                .get()
+                .await()
+                .toObjects(CloudMessage::class.java)
+        }
+    }
+
+    private suspend fun syncMessagesInternal(
+        uid: String,
+        chatId: String,
+        messages: List<CloudMessage>
+    ) {
+        val collection = messagesRef(uid, chatId)
+
+        messages.chunked(BATCH_SIZE).forEach { chunk ->
+            val batch = db.batch()
+
+            chunk.forEach { message ->
+                val messageId = message.messageId.ifBlank {
+                    collection.document().id
+                }
+
+                val saved = message.copy(
+                    messageId = messageId,
+                    chatId = chatId
+                )
+
+                batch.set(
+                    collection.document(messageId),
+                    saved,
+                    SetOptions.merge()
+                )
+            }
+
+            batch.commit().await()
+        }
+    }
+
+    suspend fun syncMessages(
+        chatId: String,
+        messages: List<CloudMessage>
+    ): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("syncMessages")
+
+        return executeSync("syncMessages") {
+            syncMessagesInternal(uid, chatId, messages)
+            Unit
+        }
+    }
+
+    suspend fun deleteChat(chatId: String): Result<Unit> {
+        val uid = userId() ?: return notLoggedIn("deleteChat")
+
+        return executeSync("deleteChat") {
+            val collection = messagesRef(uid, chatId)
+
+            // Delete in bounded batches to avoid Firestore write limits.
+            while (true) {
+                val documents = collection
+                    .orderBy("timestamp")
+                    .limit(BATCH_SIZE.toLong())
+                    .get()
+                    .await()
+                    .documents
+
+                if (documents.isEmpty()) break
+
+                val batch = db.batch()
+
+                documents.forEach { document ->
+                    batch.delete(document.reference)
+                }
+
+                batch.commit().await()
+
+                if (documents.size < BATCH_SIZE) break
+            }
+
+            chatsRef(uid)
+                .document(chatId)
+                .delete()
+                .await()
+
+            Unit
+        }
+    }
+
+    // ---------------------------------------------------------
+    // COMPLETE SYNC
+    // ---------------------------------------------------------
+
+    suspend fun syncAll(
+        local: LocalSyncData = LocalSyncData()
+    ): Result<SyncDownloadResult> {
+        val uid = userId() ?: return notLoggedIn("syncAll")
+
+        return executeSync("syncAll") {
+
+            // Upload notes in bounded batches.
+            local.notes.chunked(BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+
+                chunk.forEach { note ->
+                    batch.set(
+                        notesRef(uid).document(
+                            docId(note.bookId, note.chapter, note.verse)
+                        ),
+                        note,
+                        SetOptions.merge()
+                    )
+                }
+
+                batch.commit().await()
+            }
+
+            // Upload highlights in bounded batches.
+            local.highlights.chunked(BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+
+                chunk.forEach { highlight ->
+                    batch.set(
+                        highlightsRef(uid).document(
+                            docId(
+                                highlight.bookId,
+                                highlight.chapter,
+                                highlight.verse
+                            )
+                        ),
+                        highlight,
+                        SetOptions.merge()
+                    )
+                }
+
+                batch.commit().await()
+            }
+
+            // Upload independent settings documents.
+            local.progress?.let {
+                progressRef(uid)
+                    .document("lastReading")
+                    .set(it, SetOptions.merge())
+                    .await()
+            }
+
+            local.readingPlan?.let {
+                readingPlanRef(uid)
+                    .set(it, SetOptions.merge())
+                    .await()
+            }
+
+            local.dailyVerse?.let {
+                dailyVerseRef(uid, it.date)
+                    .set(it, SetOptions.merge())
+                    .await()
+            }
+
+            local.reminder?.let {
+                reminderRef(uid)
+                    .set(it, SetOptions.merge())
+                    .await()
+            }
+
+            local.settings?.let {
+                settingsRef(uid)
+                    .set(it, SetOptions.merge())
+                    .await()
+            }
+
+            // Upload chat metadata.
+            local.chats.chunked(BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+
+                chunk.forEach { chat ->
+                    batch.set(
+                        chatsRef(uid).document(chat.chatId),
+                        chat,
+                        SetOptions.merge()
+                    )
+                }
+
+                batch.commit().await()
+            }
+
+            // Upload message histories.
+            local.messagesByChat.forEach { (chatId, messages) ->
+                syncMessagesInternal(uid, chatId, messages)
+            }
+
+            // Download independent data concurrently.
+            coroutineScope {
+                val settingsTask = async {
+                    settingsRef(uid).get().await()
+                        .toObject(CloudSettings::class.java)
+                }
+
+                val progressTask = async {
+                    progressRef(uid).document("lastReading")
+                        .get().await()
+                        .toObject(CloudProgress::class.java)
+                }
+
+                val planTask = async {
+                    readingPlanRef(uid).get().await()
+                        .toObject(CloudReadingPlan::class.java)
+                }
+
+                val reminderTask = async {
+                    reminderRef(uid).get().await()
+                        .toObject(CloudReminder::class.java)
+                }
+
+                val notesTask = async {
+                    notesRef(uid).get().await()
+                        .toObjects(CloudNote::class.java)
+                }
+
+                val highlightsTask = async {
+                    highlightsRef(uid).get().await()
+                        .toObjects(CloudHighlight::class.java)
+                }
+
+                SyncDownloadResult(
+                    settings = settingsTask.await(),
+                    progress = progressTask.await(),
+                    readingPlan = planTask.await(),
+                    reminder = reminderTask.await(),
+                    notes = notesTask.await(),
+                    highlights = highlightsTask.await()
+                )
+            }
+        }
+    }
+
+    suspend fun syncAll(
+        localNotes: List<CloudNote>,
+        localHighlights: List<CloudHighlight>
+    ): Result<Unit> {
+        return syncAll(
+            LocalSyncData(
+                notes = localNotes,
+                highlights = localHighlights
+            )
+        ).map { Unit }
+    }
+
+    class NotLoggedInException :
+        Exception("Not logged in - sync skipped")
 }
