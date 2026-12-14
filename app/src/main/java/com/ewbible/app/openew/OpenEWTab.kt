@@ -8,6 +8,7 @@ import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -274,7 +275,6 @@ fun OpenEWTab(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp)
             ) {
-                // Simple reference title.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -305,7 +305,6 @@ fun OpenEWTab(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Verse content gets most of the available space.
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -472,17 +471,57 @@ fun OpenEWTab(
                     }
                 }
             } else {
-                // FIXED SHAKING: removed pointerInput + detectHorizontalDragGestures here.
-                // Same as BibleTab - it fought LazyColumn vertical scroll.
-                // Chapter change now only via Book Picker. Vertical scroll is clean.
+                // FIX 2 - SWIPE TO CHANGE CHAPTER, no shaking.
+                // Only fires on drag END + threshold 100px, so vertical scroll is clean.
+                // Swipe LEFT = next chapter, Swipe RIGHT = previous chapter.
+                // Handles book ends: Genesis 50 -> Exodus 1, Exodus 1 -> Genesis 50.
                 Box(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(state.bookId, state.chapter, state.isLoading) {
+                            var totalDrag = 0f
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (state.isLoading) {
+                                        totalDrag = 0f
+                                        return@detectHorizontalDragGestures
+                                    }
+                                    val bookId = state.bookId
+                                    val chapter = state.chapter
+                                    val totalChapters = BookCatalog.books
+                                        .firstOrNull { it.id == bookId }
+                                        ?.chapters ?: 1
+                                    if (totalDrag < -100f) {
+                                        // Swipe LEFT -> next
+                                        if (chapter < totalChapters) {
+                                            viewModel.loadChapter(bookId, chapter + 1)
+                                        } else if (bookId < 66) {
+                                            viewModel.loadChapter(bookId + 1, 1)
+                                        }
+                                    } else if (totalDrag > 100f) {
+                                        // Swipe RIGHT -> previous
+                                        if (chapter > 1) {
+                                            viewModel.loadChapter(bookId, chapter - 1)
+                                        } else if (bookId > 1) {
+                                            val prevTotal = BookCatalog.books
+                                                .firstOrNull { it.id == bookId - 1 }
+                                                ?.chapters ?: 1
+                                            viewModel.loadChapter(bookId - 1, prevTotal)
+                                        }
+                                    }
+                                    totalDrag = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    totalDrag += dragAmount
+                                }
+                            )
+                        }
                 ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp)
+                            .padding(start = 16.dp, end = 16.dp)
                     ) {
                         item(
                             contentType = "commentary",
@@ -492,6 +531,14 @@ fun OpenEWTab(
                                 AndroidView(
                                     factory = { ctx ->
                                         TextView(ctx).apply {
+                                            // FIX 1 - COMMENTARY CUT ON FAR RIGHT END.
+                                            // Was WRAP_CONTENT (default) -> text overflowed past 16.dp padding.
+                                            // Now MATCH_PARENT -> wraps inside screen width.
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.WRAP_CONTENT
+                                            )
+                                            setPadding(0, 0, 0, 0)
                                             textSize = fontSizeSp
 
                                             setLineSpacing(
@@ -703,11 +750,12 @@ private fun BookPickerDialog(
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
+            // FIX 3 - DRAWER: don't waste empty space on right edge.
+            // Was: (maxWidth * 0.76f).coerceAtMost(310.dp) - too wide, white space after 4.
+            // Now: 0.58f / 215.dp - exactly 4 per row, 4 touches edge.
             val drawerWidth =
-                (maxWidth * 0.76f).coerceAtMost(310.dp)
+                (maxWidth * 0.58f).coerceAtMost(215.dp)
 
-            // FIXED SHAKING: removed animateDpAsState + LaunchedEffect drawerVisible + offset.
-            // Drawer now opens at 0.dp, stable. No slide-back on recomposition.
             // Backdrop.
             Box(
                 modifier = Modifier
@@ -753,13 +801,15 @@ private fun BookPickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        // FIX 3b - CUT RIGHT EDGE SPACE in drawer.
+                        // Was: .padding(horizontal = 12.dp) -> 12.dp waste after 4.
+                        // Now: start 12.dp, end 0.dp -> 4 touches drawer edge.
+                        .padding(start = 12.dp, end = 0.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
                         top = 10.dp,
                         bottom = 24.dp
                     )
                 ) {
-                    // First content in drawer.
                     item(contentType = "header") {
                         Text(
                             text = "OLD TESTAMENT",
@@ -903,7 +953,10 @@ private fun BookRow(
                     .fillMaxWidth()
                     .padding(
                         start = 6.dp,
-                        end = 6.dp,
+                        // FIX 3c - CUT RIGHT EDGE SPACE after 4.
+                        // Was: end = 6.dp -> white space after 4.
+                        // Now: end = 0.dp -> 4 touches edge.
+                        end = 0.dp,
                         bottom = 10.dp
                     ),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
