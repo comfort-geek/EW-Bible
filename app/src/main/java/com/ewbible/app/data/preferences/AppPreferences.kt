@@ -1,3 +1,4 @@
+
 package com.ewbible.app.data.preferences
 
 import android.content.Context
@@ -258,9 +259,19 @@ class AppPreferences(context: Context) {
             ?.let { runCatching { BookCatalog.id(it) }.getOrNull() }
             ?.takeIf { it in 1..66 }
 
-        val bookId = storedId?.takeIf { it in 1..66 }
-            ?: bookIdFromName
-            ?: 1
+        val validStoredId = storedId?.takeIf { it in 1..66 }
+
+        // Preserve original behavior: the recognized book name wins
+        // when the saved name and saved ID disagree.
+        val bookId = if (
+            validStoredId != null &&
+            bookIdFromName != null &&
+            validStoredId != bookIdFromName
+        ) {
+            bookIdFromName
+        } else {
+            validStoredId ?: bookIdFromName ?: 1
+        }
 
         val shouldRepairId =
             (storedId != null &&
@@ -272,7 +283,8 @@ class AppPreferences(context: Context) {
             writeMutex.withLock {
                 appContext.dataStore.edit { current ->
                     // Do not overwrite a newer reading-position update.
-                    if (current[LAST_BOOK_ID] == storedId &&
+                    if (
+                        current[LAST_BOOK_ID] == storedId &&
                         current[LAST_BOOK] == storedBook
                     ) {
                         current[LAST_BOOK_ID] = bookId
