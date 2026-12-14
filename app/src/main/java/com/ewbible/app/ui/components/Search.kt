@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.logcat.CrashReporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 enum class SearchFilter(val label: String) {
@@ -53,17 +55,28 @@ enum class SearchFilter(val label: String) {
 
 private fun bookIdsFor(filter: SearchFilter): Set<Int> {
     return when (filter) {
-        SearchFilter.ALL -> BookCatalog.books.map { it.id }.toSet()
-        SearchFilter.OT -> BookCatalog.oldTestament().map { it.id }.toSet()
-        SearchFilter.NT -> BookCatalog.newTestament().map { it.id }.toSet()
-        SearchFilter.GOSPEL -> setOf(40, 41, 42, 43)
-        SearchFilter.PROPHECY -> setOf(23, 24, 25, 26, 27) + (28..39).toSet() + setOf(66)
-        SearchFilter.HISTORICAL -> (6..17).toSet() + setOf(44)
+        SearchFilter.ALL ->
+            BookCatalog.books.map { it.id }.toSet()
+
+        SearchFilter.OT ->
+            BookCatalog.oldTestament().map { it.id }.toSet()
+
+        SearchFilter.NT ->
+            BookCatalog.newTestament().map { it.id }.toSet()
+
+        SearchFilter.GOSPEL ->
+            setOf(40, 41, 42, 43)
+
+        SearchFilter.PROPHECY ->
+            setOf(23, 24, 25, 26, 27) +
+                (28..39).toSet() +
+                setOf(66)
+
+        SearchFilter.HISTORICAL ->
+            (6..17).toSet() + setOf(44)
     }
 }
 
-// Pre-computed once per search, NOT per composition.
-// BookCatalog.name() was being called for every row, every recomposition.
 private data class SearchDisplayItem(
     val key: String,
     val ref: String,
@@ -77,11 +90,21 @@ fun SearchTab(
     onResultClick: (BibleEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Debounced query only - typing does NOT recompose results / filters
-    var debouncedQuery by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(SearchFilter.ALL) }
-    var results by remember { mutableStateOf<List<SearchDisplayItem>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
+    var debouncedQuery by remember {
+        mutableStateOf("")
+    }
+
+    var filter by remember {
+        mutableStateOf(SearchFilter.ALL)
+    }
+
+    var results by remember {
+        mutableStateOf<List<SearchDisplayItem>>(emptyList())
+    }
+
+    var isSearching by remember {
+        mutableStateOf(false)
+    }
 
     val bg = MaterialTheme.colorScheme.background
     val surface = MaterialTheme.colorScheme.surface
@@ -92,19 +115,25 @@ fun SearchTab(
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
 
-    val allowedIds = remember(filter) { bookIdsFor(filter) }
+    val allowedIds = remember(filter) {
+        bookIdsFor(filter)
+    }
 
-    // Search ONLY on debounced query + filter, not on every keystroke
+    // Search only after the query has been debounced.
     LaunchedEffect(debouncedQuery, filter) {
-        val q = debouncedQuery.trim()
-        if (q.length < 2) {
+        val query = debouncedQuery.trim()
+
+        if (query.length < 2) {
             results = emptyList()
             isSearching = false
             return@LaunchedEffect
         }
+
         isSearching = true
+
         try {
-            val found = onSearch(q)
+            val found = onSearch(query)
+
             results = found
                 .filter { it.bookId in allowedIds }
                 .take(100)
@@ -116,28 +145,56 @@ fun SearchTab(
                         entity = it
                     )
                 }
+
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            CrashReporter.bibleLog("SEARCH FAILED query='$q' filter=$filter: ${e.message}")
-            CrashReporter.recordNonFatal("SearchTab", e)
+            CrashReporter.bibleLog(
+                "SEARCH FAILED query='$query' filter=$filter: ${e.message}"
+            )
+
+            CrashReporter.recordNonFatal(
+                "SearchTab",
+                e
+            )
+
             results = emptyList()
+            isSearching = false
         }
+
         isSearching = false
     }
 
-    Column(modifier = modifier.fillMaxSize().background(bg).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        // FIX: Field owns its own text state. Parent only gets debounced query.
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bg)
+            .padding(
+                horizontal = 16.dp,
+                vertical = 12.dp
+            )
+    ) {
+
+        // Search field.
         SearchField(
-            onDebouncedQuery = { debouncedQuery = it },
+            onDebouncedQuery = {
+                debouncedQuery = it
+            },
             surfaceVariant = surfaceVariant,
             onSurfaceVariant = onSurfaceVariant,
             onBg = onBg
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(
+            modifier = Modifier.height(12.dp)
+        )
 
+        // All six categories remain visible.
         SearchFilters(
             filter = filter,
-            onFilterChange = { filter = it },
+            onFilterChange = {
+                filter = it
+            },
             surface = surface,
             surfaceVariant = surfaceVariant,
             primaryContainer = primaryContainer,
@@ -145,39 +202,114 @@ fun SearchTab(
             onSurfaceVariant = onSurfaceVariant
         )
 
+        Spacer(
+            modifier = Modifier.height(10.dp)
+        )
+
+        // Results information.
         if (debouncedQuery.isNotBlank()) {
             Text(
-                if (isSearching) "Searching..." else "${results.size} results",
-                fontSize = 13.sp,
+                text = when {
+                    debouncedQuery.trim().length < 2 ->
+                        "Enter at least 2 characters"
+
+                    isSearching ->
+                        "Searching..."
+
+                    else ->
+                        "${results.size} results"
+                },
+                fontSize = 12.sp,
                 color = onSurfaceVariant,
-                modifier = Modifier.padding(top = 14.dp, bottom = 8.dp)
+                modifier = Modifier.padding(
+                    bottom = 6.dp
+                )
             )
-            LazyColumn {
-                items(results, key = { it.key }, contentType = { "verse" }) { item ->
-                    Column(
+        }
+
+        // Only the results area scrolls.
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            items(
+                results,
+                key = { it.key },
+                contentType = { "verse" }
+            ) { item ->
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            CrashReporter.breadcrumb(
+                                "SEARCH: clicked ${item.ref}"
+                            )
+
+                            onResultClick(item.entity)
+                        }
+                        .padding(
+                            vertical = 11.dp,
+                            horizontal = 2.dp
+                        )
+                ) {
+                    Text(
+                        text = item.ref,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primary
+                    )
+
+                    Spacer(
+                        modifier = Modifier.height(3.dp)
+                    )
+
+                    Text(
+                        text = item.text,
+                        fontSize = 15.sp,
+                        color = onBg,
+                        lineHeight = 22.sp
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(surfaceVariant)
+                )
+            }
+
+            if (
+                debouncedQuery.trim().length >= 2 &&
+                !isSearching &&
+                results.isEmpty()
+            ) {
+                item {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                CrashReporter.breadcrumb("SEARCH: clicked ${item.ref}")
-                                onResultClick(item.entity)
-                            }
-                            .padding(vertical = 12.dp)
+                            .padding(top = 28.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            item.ref,
+                            text = "No matching verses found.",
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primary
+                            color = onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(item.text, fontSize = 15.sp, color = onBg, lineHeight = 22.sp)
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(surfaceVariant))
                 }
             }
         }
     }
 }
+
+// ---------------------------------------------------------
+// SEARCH FIELD
+// ---------------------------------------------------------
 
 @Composable
 private fun SearchField(
@@ -186,39 +318,64 @@ private fun SearchField(
     onSurfaceVariant: Color,
     onBg: Color
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember {
+        mutableStateOf("")
+    }
 
-    // Debounce INSIDE the field - 300ms after last keystroke, notify parent once
+    // Wait 300 ms after the last keystroke.
     LaunchedEffect(query) {
         delay(300)
         onDebouncedQuery(query)
     }
 
     Box(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(surfaceVariant).border(1.dp, surfaceVariant, RoundedCornerShape(14.dp))
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .background(surfaceVariant)
+            .border(
+                width = 1.dp,
+                color = surfaceVariant,
+                shape = RoundedCornerShape(13.dp)
+            )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = 13.dp,
+                    vertical = 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Default.Search,
-                contentDescription = null,
+                contentDescription = "Search",
                 tint = onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-            Box(modifier = Modifier.weight(1f)) {
+
+            Spacer(
+                modifier = Modifier.width(9.dp)
+            )
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 if (query.isEmpty()) {
                     Text(
-                        "Search the Bible...",
+                        text = "Search the Bible...",
                         color = onSurfaceVariant,
                         fontSize = 15.sp
                     )
                 }
+
                 BasicTextField(
                     value = query,
-                    onValueChange = { query = it.take(200) },
+                    onValueChange = {
+                        query = it.take(200)
+                    },
                     singleLine = true,
                     textStyle = LocalTextStyle.current.copy(
                         color = onBg,
@@ -230,6 +387,12 @@ private fun SearchField(
         }
     }
 }
+
+// ---------------------------------------------------------
+// SEARCH FILTERS
+// Two columns, three rows.
+// All categories fit without horizontal scrolling.
+// ---------------------------------------------------------
 
 @Composable
 private fun SearchFilters(
@@ -243,26 +406,116 @@ private fun SearchFilters(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
+
+        // Row 1
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChipBox(SearchFilter.ALL, filter == SearchFilter.ALL, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.ALL) }
-            FilterChipBox(SearchFilter.OT, filter == SearchFilter.OT, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.OT) }
-            FilterChipBox(SearchFilter.GOSPEL, filter == SearchFilter.GOSPEL, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.GOSPEL) }
+            FilterChipBox(
+                filter = SearchFilter.ALL,
+                selected = filter == SearchFilter.ALL,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.ALL)
+                }
+            )
+
+            FilterChipBox(
+                filter = SearchFilter.OT,
+                selected = filter == SearchFilter.OT,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.OT)
+                }
+            )
         }
+
+        // Row 2
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChipBox(SearchFilter.NT, filter == SearchFilter.NT, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.NT) }
-            FilterChipBox(SearchFilter.PROPHECY, filter == SearchFilter.PROPHECY, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.PROPHECY) }
-            FilterChipBox(SearchFilter.HISTORICAL, filter == SearchFilter.HISTORICAL, Modifier.weight(1f), surface, surfaceVariant, primaryContainer, onPrimaryContainer, onSurfaceVariant) { onFilterChange(SearchFilter.HISTORICAL) }
+            FilterChipBox(
+                filter = SearchFilter.NT,
+                selected = filter == SearchFilter.NT,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.NT)
+                }
+            )
+
+            FilterChipBox(
+                filter = SearchFilter.GOSPEL,
+                selected = filter == SearchFilter.GOSPEL,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.GOSPEL)
+                }
+            )
+        }
+
+        // Row 3
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChipBox(
+                filter = SearchFilter.PROPHECY,
+                selected = filter == SearchFilter.PROPHECY,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.PROPHECY)
+                }
+            )
+
+            FilterChipBox(
+                filter = SearchFilter.HISTORICAL,
+                selected = filter == SearchFilter.HISTORICAL,
+                modifier = Modifier.weight(1f),
+                surface = surface,
+                surfaceVariant = surfaceVariant,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                onSurfaceVariant = onSurfaceVariant,
+                onClick = {
+                    onFilterChange(SearchFilter.HISTORICAL)
+                }
+            )
         }
     }
 }
+
+// ---------------------------------------------------------
+// FILTER CHIP
+// ---------------------------------------------------------
 
 @Composable
 private fun FilterChipBox(
@@ -278,19 +531,40 @@ private fun FilterChipBox(
 ) {
     Box(
         modifier = modifier
+            .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) primaryContainer else surface)
-            .border(0.5.dp, if (selected) primaryContainer else surfaceVariant, RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(vertical = 8.dp, horizontal = 2.dp),
+            .background(
+                if (selected) primaryContainer else surface
+            )
+            .border(
+                width = 0.7.dp,
+                color = if (selected) {
+                    primaryContainer
+                } else {
+                    surfaceVariant
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable {
+                onClick()
+            }
+            .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            filter.label,
+            text = filter.label,
             textAlign = TextAlign.Center,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (selected) onPrimaryContainer else onSurfaceVariant,
+            fontSize = 13.sp,
+            fontWeight = if (selected) {
+                FontWeight.Bold
+            } else {
+                FontWeight.Medium
+            },
+            color = if (selected) {
+                onPrimaryContainer
+            } else {
+                onSurfaceVariant
+            },
             maxLines = 1,
             softWrap = false
         )
