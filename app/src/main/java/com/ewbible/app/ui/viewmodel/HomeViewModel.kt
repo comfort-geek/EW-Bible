@@ -1,4 +1,3 @@
-
 package com.ewbible.app.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
