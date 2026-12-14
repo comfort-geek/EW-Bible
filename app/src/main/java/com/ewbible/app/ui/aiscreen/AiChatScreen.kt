@@ -75,10 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -171,16 +167,12 @@ fun AiChatScreen(
             currentRef
         }
 
-    // Direct Android file picker.
-    // Images are recognised automatically.
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-
         if (uri != null) {
             val mime = context.contentResolver.getType(uri)
                 ?: "application/octet-stream"
-
             if (mime.startsWith("image/")) {
                 selectedImageUri = uri
                 selectedDocName = null
@@ -190,45 +182,30 @@ fun AiChatScreen(
             } else {
                 selectedImageUri = null
                 attachMode = AttachMode.DOCUMENT
-
                 var name: String? = null
-
                 try {
                     context.contentResolver.query(
-                        uri,
-                        null,
-                        null,
-                        null,
-                        null
+                        uri, null, null, null, null
                     )?.use { cursor ->
-
                         val index = cursor.getColumnIndex(
                             android.provider.OpenableColumns.DISPLAY_NAME
                         )
-
                         if (cursor.moveToFirst() && index >= 0) {
                             name = cursor.getString(index)
                         }
                     }
                 } catch (_: Exception) {
                 }
-
                 selectedDocName =
                     name ?: uri.lastPathSegment ?: "Document"
-
                 selectedDocMime = mime
-
                 selectedDocBase64 = try {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         val bytes = stream.readBytes()
-
                         if (bytes.size > 8 * 1024 * 1024) {
                             null
                         } else {
-                            Base64.encodeToString(
-                                bytes,
-                                Base64.NO_WRAP
-                            )
+                            Base64.encodeToString(bytes, Base64.NO_WRAP)
                         }
                     }
                 } catch (_: Exception) {
@@ -238,21 +215,17 @@ fun AiChatScreen(
         }
     }
 
-    // Download text.
     val downloadTextLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/plain")
         ) { uri: Uri? ->
-
             val textToSave = pendingDownloadText
             pendingDownloadText = null
-
             if (uri != null && textToSave != null) {
                 try {
                     context.contentResolver.openOutputStream(uri)?.use {
                         it.write(textToSave.toByteArray())
                     }
-
                     scope.launch {
                         snackbarHostState.showSnackbar("Saved")
                     }
@@ -264,21 +237,17 @@ fun AiChatScreen(
             }
         }
 
-    // Download image.
     val downloadImageLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("image/png")
         ) { uri: Uri? ->
-
             val bytes = pendingDownloadBytes
             pendingDownloadBytes = null
-
             if (uri != null && bytes != null) {
                 try {
                     context.contentResolver.openOutputStream(uri)?.use {
                         it.write(bytes)
                     }
-
                     scope.launch {
                         snackbarHostState.showSnackbar("Image saved")
                     }
@@ -290,21 +259,17 @@ fun AiChatScreen(
             }
         }
 
-    // Download document.
     val downloadFileLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("*/*")
         ) { uri: Uri? ->
-
             val bytes = pendingDownloadBytes
             pendingDownloadBytes = null
-
             if (uri != null && bytes != null) {
                 try {
                     context.contentResolver.openOutputStream(uri)?.use {
                         it.write(bytes)
                     }
-
                     scope.launch {
                         snackbarHostState.showSnackbar("File saved")
                     }
@@ -321,53 +286,30 @@ fun AiChatScreen(
     ) {
         if (!message.imageBase64.isNullOrBlank()) {
             try {
-                val clean = message.imageBase64.substringAfter(
-                    ",",
-                    message.imageBase64
-                )
-
-                pendingDownloadBytes = Base64.decode(
-                    clean,
-                    Base64.DEFAULT
-                )
-
+                val clean = message.imageBase64.substringAfter(",", message.imageBase64)
+                pendingDownloadBytes = Base64.decode(clean, Base64.DEFAULT)
                 downloadImageLauncher.launch("EW-Bible-image.png")
                 return
             } catch (_: Exception) {
             }
         }
-
         if (!message.fileBase64.isNullOrBlank()) {
             try {
-                val clean = message.fileBase64.substringAfter(
-                    ",",
-                    message.fileBase64
-                )
-
-                pendingDownloadBytes = Base64.decode(
-                    clean,
-                    Base64.DEFAULT
-                )
-
+                val clean = message.fileBase64.substringAfter(",", message.fileBase64)
+                pendingDownloadBytes = Base64.decode(clean, Base64.DEFAULT)
                 downloadFileLauncher.launch(
-                    if (message.fileName.isNotBlank()) {
-                        message.fileName
-                    } else {
-                        "EW-Bible-document"
-                    }
+                    if (message.fileName.isNotBlank()) message.fileName else "EW-Bible-document"
                 )
                 return
             } catch (_: Exception) {
             }
         }
-
         pendingDownloadText = message.text
         downloadTextLauncher.launch("EW-Bible-AI-answer.txt")
     }
 
     fun copyText(text: String) {
         clipboard.setText(AnnotatedString(text))
-
         scope.launch {
             snackbarHostState.showSnackbar("Copied")
         }
@@ -376,17 +318,11 @@ fun AiChatScreen(
     fun uriToBitmap(uri: Uri): Bitmap? = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(
-                ImageDecoder.createSource(
-                    context.contentResolver,
-                    uri
-                )
+                ImageDecoder.createSource(context.contentResolver, uri)
             )
         } else {
             @Suppress("DEPRECATION")
-            MediaStore.Images.Media.getBitmap(
-                context.contentResolver,
-                uri
-            )
+            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
         }
     } catch (_: Exception) {
         null
@@ -402,12 +338,8 @@ fun AiChatScreen(
 
     LaunchedEffect(currentRef, translation) {
         val cleanRef = currentRef.trim()
-
         if (cleanRef.isNotBlank()) {
-            viewModel.setScreenContext(
-                cleanRef,
-                translation
-            )
+            viewModel.setScreenContext(cleanRef, translation)
         }
     }
 
@@ -417,25 +349,20 @@ fun AiChatScreen(
 
     LaunchedEffect(totalItems) {
         if (totalItems == 0) return@LaunchedEffect
-
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible =
             layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-
         val isNearBottom =
             total == 0 ||
                 lastVisible == -1 ||
                 (total - 1 - lastVisible) <= 2
-
         if (!isNearBottom) return@LaunchedEffect
-
         if (listState.firstVisibleItemIndex != totalItems - 1) {
             listState.scrollToItem(totalItems - 1)
         }
     }
 
-    // Streaming takes priority over the thinking state.
     val logoState = when {
         state.streamingText.isNotBlank() -> AiLogoState.STREAMING
         state.isLoading -> AiLogoState.THINKING
@@ -479,12 +406,9 @@ fun AiChatScreen(
                                 tint = Color.Black
                             )
                         }
-
                         IconButton(
                             onClick = {
-                                viewModel.startNewChatForced(
-                                    ref = effectiveRef
-                                )
+                                viewModel.startNewChatForced(ref = effectiveRef)
                             }
                         ) {
                             Icon(
@@ -493,11 +417,8 @@ fun AiChatScreen(
                                 tint = Color.Black
                             )
                         }
-
                         IconButton(
-                            onClick = {
-                                showRecent = true
-                            }
+                            onClick = { showRecent = true }
                         ) {
                             Icon(
                                 Icons.Filled.History,
@@ -519,185 +440,100 @@ fun AiChatScreen(
         },
         containerColor = LightGray
     ) { innerPadding ->
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-
-            // Conversation.
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
-                contentPadding = PaddingValues(
-                    horizontal = 12.dp,
-                    vertical = 12.dp
-                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-
                 items(
                     items = state.messages,
                     key = { it.id },
-                    contentType = {
-                        if (it.isUser) "user" else "assistant"
-                    }
+                    contentType = { if (it.isUser) "user" else "assistant" }
                 ) { message ->
-
-                    val isExpanded =
-                        expanded[message.id] == true
-
-                    val isLong =
-                        !message.isUser &&
-                            message.text.length > READ_MORE_LIMIT
-
+                    val isExpanded = expanded[message.id] == true
+                    val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
                             message.text.take(READ_MORE_LIMIT) + "…"
                         } else {
                             message.text
                         }
-
-                    val annotated = remember(
-                        message.id,
-                        displayText
-                    ) {
+                    val annotated = remember(message.id, displayText) {
                         markdownToAnnotatedString(displayText)
                     }
-
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment =
-                            if (message.isUser) {
-                                Alignment.End
-                            } else {
-                                Alignment.Start
-                            }
+                            if (message.isUser) Alignment.End else Alignment.Start
                     ) {
-
                         Box(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment =
-                                if (message.isUser) {
-                                    Alignment.CenterEnd
-                                } else {
-                                    Alignment.CenterStart
-                                }
+                                if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
                         ) {
-
                             Card(
                                 shape = RoundedCornerShape(
                                     topStart = 16.dp,
                                     topEnd = 16.dp,
-                                    bottomStart =
-                                        if (message.isUser) 16.dp else 4.dp,
-                                    bottomEnd =
-                                        if (message.isUser) 4.dp else 16.dp
+                                    bottomStart = if (message.isUser) 16.dp else 4.dp,
+                                    bottomEnd = if (message.isUser) 4.dp else 16.dp
                                 ),
                                 colors = CardDefaults.cardColors(
-                                    containerColor =
-                                        if (message.isUser) Gold else White
+                                    containerColor = if (message.isUser) Gold else White
                                 ),
-                                elevation = CardDefaults.cardElevation(
-                                    defaultElevation = 1.dp
-                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 modifier = Modifier
                                     .widthIn(max = 320.dp)
                                     .padding(horizontal = 4.dp)
                                     .combinedClickable(
                                         onClick = {},
-                                        onLongClick = {
-                                            copyText(message.text)
-                                        }
+                                        onLongClick = { copyText(message.text) }
                                     )
                             ) {
-
                                 Column {
-
                                     if (!message.imageBase64.isNullOrBlank()) {
-
-                                        val imgBitmap = remember(
-                                            message.id,
-                                            message.imageBase64
-                                        ) {
+                                        val imgBitmap = remember(message.id, message.imageBase64) {
                                             try {
                                                 val clean =
-                                                    message.imageBase64.substringAfter(
-                                                        ",",
-                                                        message.imageBase64
-                                                    )
-
-                                                val bytes = Base64.decode(
-                                                    clean,
-                                                    Base64.DEFAULT
-                                                )
-
-                                                BitmapFactory.decodeByteArray(
-                                                    bytes,
-                                                    0,
-                                                    bytes.size
-                                                )?.asImageBitmap()
-
+                                                    message.imageBase64.substringAfter(",", message.imageBase64)
+                                                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                                             } catch (_: Exception) {
                                                 null
                                             }
                                         }
-
                                         if (imgBitmap != null) {
                                             Image(
                                                 bitmap = imgBitmap,
                                                 contentDescription = "Generated image",
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(
-                                                        RoundedCornerShape(12.dp)
-                                                    )
-                                                    .padding(
-                                                        horizontal = 10.dp,
-                                                        vertical = 8.dp
-                                                    ),
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                                 contentScale = ContentScale.FillWidth
                                             )
                                         }
                                     }
-
                                     Text(
                                         text = annotated,
-                                        modifier = Modifier.padding(
-                                            horizontal = 14.dp,
-                                            vertical = 12.dp
-                                        ),
-                                        color =
-                                            if (message.isUser) {
-                                                Color.Black
-                                            } else {
-                                                Color(0xFF292929)
-                                            },
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        color = if (message.isUser) Color.Black else Color(0xFF292929),
                                         lineHeight = 23.sp,
                                         fontSize = 15.sp
                                     )
-
                                     if (isLong) {
                                         TextButton(
-                                            onClick = {
-                                                expanded[message.id] =
-                                                    !isExpanded
-                                            },
-                                            modifier = Modifier.padding(
-                                                start = 4.dp,
-                                                bottom = 2.dp
-                                            )
+                                            onClick = { expanded[message.id] = !isExpanded },
+                                            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
                                         ) {
                                             Text(
-                                                text =
-                                                    if (isExpanded) {
-                                                        "Show less"
-                                                    } else {
-                                                        "Read more"
-                                                    },
+                                                text = if (isExpanded) "Show less" else "Read more",
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Color.Black
                                             )
@@ -706,21 +542,13 @@ fun AiChatScreen(
                                 }
                             }
                         }
-
-                        // Keep provider and model names visible.
                         if (!message.isUser) {
                             Row(
-                                modifier = Modifier.padding(
-                                    start = 8.dp,
-                                    top = 3.dp
-                                ),
+                                modifier = Modifier.padding(start = 8.dp, top = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-
                                 IconButton(
-                                    onClick = {
-                                        copyText(message.text)
-                                    },
+                                    onClick = { copyText(message.text) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
@@ -730,11 +558,8 @@ fun AiChatScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-
                                 IconButton(
-                                    onClick = {
-                                        downloadMessage(message)
-                                    },
+                                    onClick = { downloadMessage(message) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
@@ -744,89 +569,53 @@ fun AiChatScreen(
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
-
                                 if (message.provider.isNotBlank()) {
                                     Text(
                                         text = message.provider,
                                         color = Color.Gray,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(
-                                            start = 4.dp
-                                        )
+                                        modifier = Modifier.padding(start = 4.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
-
-                // Thinking indicator.
-                if (
-                    state.isLoading &&
-                    state.streamingText.isBlank()
-                ) {
-                    item(
-                        key = "thinking",
-                        contentType = "thinking"
-                    ) {
+                if (state.isLoading && state.streamingText.isBlank()) {
+                    item(key = "thinking", contentType = "thinking") {
                         Card(
                             shape = RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = 4.dp,
-                                bottomEnd = 16.dp
+                                topStart = 16.dp, topEnd = 16.dp,
+                                bottomStart = 4.dp, bottomEnd = 16.dp
                             ),
-                            colors = CardDefaults.cardColors(
-                                containerColor = White
-                            ),
-                            elevation = CardDefaults.cardElevation(
-                                defaultElevation = 1.dp
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             modifier = Modifier.widthIn(max = 300.dp)
                         ) {
                             Text(
                                 text = "Thinking",
-                                modifier = Modifier.padding(
-                                    horizontal = 14.dp,
-                                    vertical = 12.dp
-                                ),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 color = Color.DarkGray,
                                 fontSize = 14.sp
                             )
                         }
                     }
                 }
-
-                // Live streaming response.
                 if (state.streamingText.isNotBlank()) {
-                    item(
-                        key = "streaming",
-                        contentType = "streaming"
-                    ) {
+                    item(key = "streaming", contentType = "streaming") {
                         Card(
                             shape = RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = 4.dp,
-                                bottomEnd = 16.dp
+                                topStart = 16.dp, topEnd = 16.dp,
+                                bottomStart = 4.dp, bottomEnd = 16.dp
                             ),
-                            colors = CardDefaults.cardColors(
-                                containerColor = White
-                            ),
-                            elevation = CardDefaults.cardElevation(
-                                defaultElevation = 1.dp
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             modifier = Modifier.widthIn(max = 320.dp)
                         ) {
                             Text(
-                                text = markdownToAnnotatedString(
-                                    state.streamingText
-                                ),
-                                modifier = Modifier.padding(
-                                    horizontal = 14.dp,
-                                    vertical = 12.dp
-                                ),
+                                text = markdownToAnnotatedString(state.streamingText),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 color = Color.DarkGray,
                                 lineHeight = 23.sp,
                                 fontSize = 15.sp
@@ -836,27 +625,15 @@ fun AiChatScreen(
                 }
             }
 
-            // Selected document.
-            if (
-                selectedDocName != null &&
-                attachMode == AttachMode.DOCUMENT
-            ) {
+            if (selectedDocName != null && attachMode == AttachMode.DOCUMENT) {
                 Row(
                     modifier = Modifier
-                        .padding(
-                            start = 12.dp,
-                            end = 12.dp,
-                            bottom = 5.dp
-                        )
+                        .padding(start = 12.dp, end = 12.dp, bottom = 5.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(White)
-                        .padding(
-                            horizontal = 12.dp,
-                            vertical = 8.dp
-                        ),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Text(
                         text = selectedDocName ?: "Document",
                         fontSize = 13.sp,
@@ -865,13 +642,11 @@ fun AiChatScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-
                     IconButton(
                         onClick = {
                             selectedDocName = null
                             selectedDocBase64 = null
-                            selectedDocMime =
-                                "application/octet-stream"
+                            selectedDocMime = "application/octet-stream"
                             attachMode = AttachMode.NONE
                         },
                         modifier = Modifier.size(28.dp)
@@ -886,26 +661,16 @@ fun AiChatScreen(
                 }
             }
 
-            // Selected image.
             if (selectedImageUri != null) {
-                Box(
-                    modifier = Modifier.padding(
-                        start = 12.dp,
-                        bottom = 6.dp
-                    )
-                ) {
-
+                Box(modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)) {
                     if (selectedImageBitmap != null) {
                         Image(
                             bitmap = selectedImageBitmap,
                             contentDescription = "Selected image",
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
-
                     IconButton(
                         onClick = {
                             selectedImageUri = null
@@ -914,10 +679,7 @@ fun AiChatScreen(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(24.dp)
-                            .background(
-                                Color.Black.copy(alpha = 0.8f),
-                                CircleShape
-                            )
+                            .background(Color.Black.copy(alpha = 0.8f), CircleShape)
                     ) {
                         Icon(
                             Icons.Filled.Close,
@@ -929,24 +691,16 @@ fun AiChatScreen(
                 }
             }
 
-            // Message input.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(LightGray)
                     .navigationBarsPadding()
-                    .padding(
-                        horizontal = 8.dp,
-                        vertical = 6.dp
-                    ),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-
-                // Opens file manager immediately.
                 IconButton(
-                    onClick = {
-                        filePicker.launch("*/*")
-                    },
+                    onClick = { filePicker.launch("*/*") },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
@@ -955,12 +709,9 @@ fun AiChatScreen(
                         tint = Color.DarkGray
                     )
                 }
-
                 TextField(
                     value = input,
-                    onValueChange = {
-                        input = it
-                    },
+                    onValueChange = { input = it },
                     placeholder = {
                         Text(
                             text = "Message Bible Assistant",
@@ -987,62 +738,37 @@ fun AiChatScreen(
                     maxLines = 4,
                     singleLine = false,
                     shape = RoundedCornerShape(24.dp),
-                    trailingIcon = {
-                        AiChatTriangleLogo(state = logoState)
-                    }
+                    trailingIcon = { AiChatTriangleLogo(state = logoState) }
                 )
-
                 IconButton(
                     onClick = {
-
                         val raw = input.trim()
                         val hasImage = selectedImageUri != null
                         val hasDoc = selectedDocName != null
-
-                        if (
-                            attachMode == AttachMode.DOCUMENT &&
-                            selectedDocBase64.isNullOrBlank()
-                        ) {
+                        if (attachMode == AttachMode.DOCUMENT && selectedDocBase64.isNullOrBlank()) {
                             scope.launch {
                                 snackbarHostState.showSnackbar(
                                     "Unable to read this file or it exceeds the supported size limit."
                                 )
                             }
-
-                        } else if (
-                            raw.isNotBlank() ||
-                            hasImage ||
-                            hasDoc
-                        ) {
-
+                        } else if (raw.isNotBlank() || hasImage || hasDoc) {
                             val question = when (attachMode) {
-
-                                AttachMode.GENERATE ->
-                                    "[GENERATE_IMAGE] $raw"
-
-                                AttachMode.EDIT ->
-                                    "[EDIT_IMAGE] $raw"
-
+                                AttachMode.GENERATE -> "[GENERATE_IMAGE] $raw"
+                                AttachMode.EDIT -> "[EDIT_IMAGE] $raw"
                                 AttachMode.DOCUMENT ->
                                     "[CONVERT_DOCUMENT] ${
                                         raw.ifBlank {
                                             "Summarize this document and explain its important points."
                                         }
                                     }"
-
                                 else -> raw
                             }
-
                             val sendImage =
-                                if (
-                                    attachMode == AttachMode.EDIT ||
-                                    attachMode == AttachMode.IMAGE
-                                ) {
+                                if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) {
                                     selectedBitmap
                                 } else {
                                     null
                                 }
-
                             viewModel.send(
                                 question = question,
                                 ref = state.currentBibleRef,
@@ -1050,39 +776,18 @@ fun AiChatScreen(
                                 translation = selectedTranslation,
                                 model = "Auto",
                                 fileBase64 =
-                                    if (
-                                        attachMode == AttachMode.DOCUMENT
-                                    ) {
-                                        selectedDocBase64
-                                    } else {
-                                        null
-                                    },
+                                    if (attachMode == AttachMode.DOCUMENT) selectedDocBase64 else null,
                                 fileName =
-                                    if (
-                                        attachMode == AttachMode.DOCUMENT
-                                    ) {
-                                        selectedDocName.orEmpty()
-                                    } else {
-                                        ""
-                                    },
+                                    if (attachMode == AttachMode.DOCUMENT) selectedDocName.orEmpty() else "",
                                 fileMime =
-                                    if (
-                                        attachMode == AttachMode.DOCUMENT
-                                    ) {
-                                        selectedDocMime
-                                    } else {
-                                        ""
-                                    }
+                                    if (attachMode == AttachMode.DOCUMENT) selectedDocMime else ""
                             )
-
                             input = ""
                             selectedImageUri = null
                             selectedDocName = null
                             selectedDocBase64 = null
-                            selectedDocMime =
-                                "application/octet-stream"
+                            selectedDocMime = "application/octet-stream"
                             attachMode = AttachMode.NONE
-
                             keyboardController?.hide()
                         }
                     },
@@ -1092,38 +797,26 @@ fun AiChatScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint =
-                            if (canSend) Gold else Color.Gray
+                        tint = if (canSend) Gold else Color.Gray
                     )
                 }
             }
         }
     }
 
-    // Recent conversations.
     if (showRecent) {
         ModalBottomSheet(
-            onDismissRequest = {
-                showRecent = false
-            },
+            onDismissRequest = { showRecent = false },
             sheetState = recentSheetState,
             containerColor = White
         ) {
-
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = 16.dp,
-                        vertical = 8.dp
-                    )
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Text(
                         text = "Recent chats",
                         fontSize = 18.sp,
@@ -1131,107 +824,52 @@ fun AiChatScreen(
                         color = Color.Black,
                         modifier = Modifier.weight(1f)
                     )
-
                     TextButton(
                         onClick = {
-                            viewModel.startNewChatForced(
-                                ref = effectiveRef
-                            )
+                            viewModel.startNewChatForced(ref = effectiveRef)
                             showRecent = false
                         }
                     ) {
-                        Text(
-                            text = "New chat",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black
-                        )
+                        Text(text = "New chat", fontWeight = FontWeight.Bold, color = Color.Black)
                     }
                 }
-
                 Spacer(modifier = Modifier.size(8.dp))
-
                 if (state.chats.isEmpty()) {
-
-                    Text(
-                        text = "No recent chats yet",
-                        fontSize = 14.sp,
-                        color = Color.Gray
-                    )
-
+                    Text(text = "No recent chats yet", fontSize = 14.sp, color = Color.Gray)
                 } else {
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-
-                        items(
-                            items = state.chats,
-                            key = { it.id }
-                        ) { chat ->
-
-                            val isCurrent =
-                                chat.id == state.currentChatId
-
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        items(items = state.chats, key = { it.id }) { chat ->
+                            val isCurrent = chat.id == state.currentChatId
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isCurrent) {
-                                            Color(0xFFFFF3CD)
-                                        } else {
-                                            LightGray
-                                        }
-                                    )
+                                    .background(if (isCurrent) Color(0xFFFFF3CD) else LightGray)
                                     .clickable {
                                         viewModel.openChat(chat.id)
                                         showRecent = false
                                     }
-                                    .padding(
-                                        horizontal = 12.dp,
-                                        vertical = 12.dp
-                                    ),
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-
-                                Column(
-                                    modifier = Modifier.weight(1f)
-                                ) {
-
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = chat.title.ifBlank {
-                                            "New Chat"
-                                        },
+                                        text = chat.title.ifBlank { "New Chat" },
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.Black,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-
                                     if (chat.ref.isNotBlank()) {
-                                        Text(
-                                            text = chat.ref,
-                                            fontSize = 12.sp,
-                                            color = Color.Gray,
-                                            maxLines = 1
-                                        )
+                                        Text(text = chat.ref, fontSize = 12.sp, color = Color.Gray, maxLines = 1)
                                     }
-
                                     if (isCurrent) {
-                                        Text(
-                                            text = "Current",
-                                            fontSize = 11.sp,
-                                            color = Gold,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Text(text = "Current", fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold)
                                     }
                                 }
-
                                 IconButton(
-                                    onClick = {
-                                        viewModel.deleteChat(chat.id)
-                                    },
+                                    onClick = { viewModel.deleteChat(chat.id) },
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
@@ -1242,201 +880,146 @@ fun AiChatScreen(
                                     )
                                 }
                             }
-
                             Spacer(modifier = Modifier.size(8.dp))
                         }
                     }
                 }
-
                 Spacer(modifier = Modifier.size(24.dp))
             }
         }
     }
 }
 
-// EW-Bible three-dot logo.
+// ---------------------------------------------------------
+// FIXED: Glow is now ON the 3 dots, not a round halo behind them
+// ---------------------------------------------------------
 @Composable
-private fun TriangleDots() {
+private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
+    // Each dot pulses with a different phase so it looks like
+    // the triangle is thinking, not a circle breathing behind it.
+    // glow is 0..1 from the infinite transition.
+    // Dot 1 = top green, Dot 2 = bottom-left red, Dot 3 = bottom-right purple
+    val dot1Alpha = if (active) 0.45f + 0.55f * glow else 1f
+    val dot2Alpha = if (active) 0.45f + 0.55f * (1f - glow) else 1f
+    val dot3Alpha = if (active) 0.45f + 0.55f * kotlin.math.abs(glow - 0.5f) * 2f else 1f
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-
         Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(Green)
+            modifier = Modifier.size(8.dp).clip(CircleShape)
+                .background(Green.copy(alpha = dot1Alpha))
         )
-
         Spacer(modifier = Modifier.size(2.dp))
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Red)
+                modifier = Modifier.size(8.dp).clip(CircleShape)
+                    .background(Red.copy(alpha = dot2Alpha))
             )
-
             Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Purple)
+                modifier = Modifier.size(8.dp).clip(CircleShape)
+                    .background(Purple.copy(alpha = dot3Alpha))
             )
         }
     }
 }
 
-// Logo glows while the AI is working.
+// Logo glows while the AI is working - glow is ON the dots.
 @Composable
-private fun AiChatTriangleLogo(
-    state: AiLogoState
-) {
+private fun AiChatTriangleLogo(state: AiLogoState) {
     val active = state != AiLogoState.IDLE
-
-    val transition = rememberInfiniteTransition(
-        label = "EWBibleLogoGlow"
-    )
-
+    val transition = rememberInfiniteTransition(label = "EWBibleLogoGlow")
     val glow by transition.animateFloat(
-        initialValue = 0.2f,
+        initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 850
-            ),
+            animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse
         ),
         label = "logoGlow"
     )
-
-    val intensity = if (active) glow else 0f
-
+    // FIXED: No drawBehind circle, no shadow elevation.
+    // Just the 3 dots, each pulsing. IDLE = solid dots, no animation visible.
     Box(
-        modifier = Modifier
-            .size(36.dp)
-            .drawBehind {
-                if (active) {
-                    drawCircle(
-                        color = Gold.copy(
-                            alpha = 0.32f * intensity
-                        ),
-                        radius = size.minDimension * 0.48f
-                    )
-                }
-            },
+        modifier = Modifier.size(36.dp),
         contentAlignment = Alignment.Center
     ) {
-
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .then(
-                    if (active) {
-                        Modifier.shadow(
-                            elevation = (8f * intensity).dp,
-                            shape = CircleShape,
-                            ambientColor = Gold,
-                            spotColor = Gold
-                        )
-                    } else {
-                        Modifier.alpha(0.85f)
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            TriangleDots()
-        }
+        TriangleDots(
+            glow = if (active) glow else 0f,
+            active = active
+        )
     }
 }
 
-// Lightweight bold formatting for assistant messages.
-private fun markdownToAnnotatedString(
-    markdown: String
-): AnnotatedString = buildAnnotatedString {
-
-    var position = 0
-
-    while (position < markdown.length) {
-
-        val candidates = listOf(
-            "**",
-            "__",
-            "*",
-            "_"
-        ).mapNotNull { marker ->
-
-            markdown.indexOf(
-                marker,
-                position
-            ).takeIf { it >= 0 }?.let {
-                it to marker
-            }
+// ---------------------------------------------------------
+// FIXED: Full markdown - headings, bullets, lists, code, links
+// Before: only **bold** / *italic* -> ###, -, `code`, [link] showed raw
+// ---------------------------------------------------------
+private fun markdownToAnnotatedString(markdown: String): AnnotatedString {
+    // 1. Strip code blocks first, keep them as plain indented text
+    var text = markdown
+    // Remove ``` fences, keep content
+    text = text.replace(Regex("```[a-zA-Z]*\\n?"), "")
+    text = text.replace("```", "")
+    // 2. Handle line-level markdown
+    val lines = text.split("\n")
+    val cleanedLines = lines.map { rawLine ->
+        var line = rawLine
+        // Headings: ### Title -> Title (bold handled below via **, here just strip #)
+        line = line.replace(Regex("^#{1,6}\\s+"), "")
+        // Quotes: > text -> text
+        line = line.replace(Regex("^>\\s?"), "")
+        // Bullets: - / * / + at start -> • 
+        line = line.replace(Regex("^[\\-\\*\\+]\\s+"), "• ")
+        // Numbered list: "1. " kept as-is (already readable)
+        // Horizontal rule: --- / *** -> —
+        if (line.trim() in listOf("---", "***", "___")) line = "—"
+        // Tables: | a | b | -> a | b (strip leading/trailing pipe, keep content)
+        if (line.trim().startsWith("|")) {
+            line = line.trim().trim('|').trim()
+            // Separator row |---|---| -> skip
+            if (line.all { it == '|' || it == '-' || it == ':' || it == ' ' }) line = ""
         }
-
-        val match = candidates.minWithOrNull(
-            compareBy<Pair<Int, String>> {
-                it.first
-            }.thenByDescending {
-                it.second.length
+        line
+    }
+    text = cleanedLines.filter { it != "" || true }.joinToString("\n")
+    // 3. Links: [text](url) -> text  and [text][ref] -> text
+    text = text.replace(Regex("\\[([^\\]]+)\\]\\([^\\)]+\\)"), "$1")
+    text = text.replace(Regex("\\[([^\\]]+)\\]\\[[^\\]]*\\]"), "$1")
+    // 4. Inline code: `code` -> code (no backticks)
+    text = text.replace("`", "")
+    // 5. Bold / italic inline (same as before, now on cleaned text)
+    return buildAnnotatedString {
+        var position = 0
+        while (position < text.length) {
+            val candidates = listOf("**", "__", "*", "_").mapNotNull { marker ->
+                text.indexOf(marker, position).takeIf { it >= 0 }?.let { it to marker }
             }
-        )
-
-        if (match == null) {
-            append(markdown.substring(position))
-            break
-        }
-
-        val (start, marker) = match
-
-        append(
-            markdown.substring(
-                position,
-                start
+            val match = candidates.minWithOrNull(
+                compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length }
             )
-        )
-
-        val end = markdown.indexOf(
-            marker,
-            start + marker.length
-        )
-
-        if (
-            end < 0 ||
-            end == start + marker.length
-        ) {
-            append(marker)
-            position = start + marker.length
-            continue
-        }
-
-        val style =
-            if (marker.length == 2) {
-                SpanStyle(
-                    fontWeight = FontWeight.Bold
-                )
+            if (match == null) {
+                append(text.substring(position))
+                break
+            }
+            val (start, marker) = match
+            append(text.substring(position, start))
+            val end = text.indexOf(marker, start + marker.length)
+            if (end < 0 || end == start + marker.length) {
+                append(marker)
+                position = start + marker.length
+                continue
+            }
+            val style = if (marker.length == 2) {
+                SpanStyle(fontWeight = FontWeight.Bold)
             } else {
-                SpanStyle(
-                    fontWeight = FontWeight.Medium
-                )
+                SpanStyle(fontWeight = FontWeight.Medium)
             }
-
-        pushStyle(style)
-
-        append(
-            markdown.substring(
-                start + marker.length,
-                end
-            )
-        )
-
-        pop()
-
-        position = end + marker.length
+            pushStyle(style)
+            append(text.substring(start + marker.length, end))
+            pop()
+            position = end + marker.length
+        }
     }
 }
