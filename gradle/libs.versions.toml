@@ -2,7 +2,7 @@
 agp = "9.5.0"
 kotlin = "2.5.0"
 ksp = "2.3.15"
-composeBom = "2026.12.01"
+composeBom = "2026.06.01"
 compileSdk = "36"
 minSdk = "24"
 targetSdk = "36"
