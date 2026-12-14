@@ -69,6 +69,10 @@ class MainActivity : ComponentActivity() {
     private var daoForDailyVerse: BibleDao? = null
     private var dailyVerseFired = false
     private var pendingDeepLink by mutableStateOf<Pair<Int, Int>?>(null)
+    // FIX: every app-switch, not once-per-day.
+    // onPause alone = picker / dialog, do NOT fire.
+    // onStop = Home / Recent / Lock / switch app, DO fire on next onStart.
+    private var wasStopped = false
 
     // FIX 1: Plain @Volatile Boolean for splash, NOT Compose MutableState.
     // setKeepOnScreenCondition is checked before every frame, it must be fast.
@@ -88,7 +92,11 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             AppLogger.log("PERMISSION", "Notification permission granted=$granted")
             CrashReporter.breadcrumb(this, "Notification permission granted=$granted")
-            if (granted) fireDailyVerse()
+            if (granted) {
+                // Allow re-fire on this switch, permission just granted.
+                dailyVerseFired = false
+                fireDailyVerse()
+            }
         }
 
     private fun parseDeepLink(intent: Intent?): Pair<Int, Int>? {
@@ -108,6 +116,27 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(KEY_DAILY_VERSE_FIRED, dailyVerseFired)
         super.onSaveInstanceState(outState)
+    }
+
+    // FIX: every switch - onStop marks a real switch, onStart fires again.
+    override fun onStop() {
+        super.onStop()
+        wasStopped = true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!isStartupDone) return
+        if (!wasStopped) return
+        wasStopped = false
+        // Every switch: reset gate so verse pops again, even same day / same minute.
+        dailyVerseFired = false
+        fireDailyVerse()
+        // FIX REMINDER: re-check reminders on every switch, not only onCreate.
+        // If user changed reminder time, or system cleared alarms, this re-schedules it.
+        runCatching { ReminderManager.preload(applicationContext) }.onFailure {
+            AppLogger.log("REMINDER", "Reminder preload on switch failed: ${it.message}")
+        }
     }
 
     private fun fireDailyVerse() {
