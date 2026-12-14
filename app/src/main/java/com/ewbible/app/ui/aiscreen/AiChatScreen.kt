@@ -76,7 +76,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -108,7 +107,10 @@ private val Red = Color(0xFFF44336)
 private val Purple = Color(0xFF9C27B0)
 
 private const val READ_MORE_LIMIT = 1200
-private const val MAX_DOC_BYTES = 4 * 1024 * 1024
+// Worker limits: /ai/file -> decodeFileBase64 max 12M chars (~9MB), PDF max 8MB, text max 1MB
+// /ai/vision + /ai/image -> image data URL max 12M chars. Keep client under worker.
+private const val MAX_DOC_BYTES = 8 * 1024 * 1024
+private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 private enum class AiLogoState {
     IDLE, THINKING, STREAMING
@@ -132,22 +134,24 @@ fun AiChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var input by rememberSaveable { mutableStateOf("") }
-    // FIX 1: survive restart - store Uri as String in Saveable, not Uri in remember
+    // FIX RESTART: Uri as String + rememberSaveable survives picker / recreation.
+    // GetContent() gave no persistable permission, so Uri died after restart.
+    // OpenDocument() + takePersistableUriPermission keeps it alive.
     var selectedImageUriString by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedImageUri: Uri?
-        get() = selectedImageUriString?.let { Uri.parse(it) }
-        set(value) { selectedImageUriString = value?.toString() }
+    var selectedDocUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedImageUri: Uri? = selectedImageUriString?.let { Uri.parse(it) }
+    val selectedDocUri: Uri? = selectedDocUriString?.let { Uri.parse(it) }
+
     var attachMode by rememberSaveable { mutableStateOf(AttachMode.NONE) }
 
-    var selectedDocUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDocName by rememberSaveable { mutableStateOf<String?>(null) }
-    // Base64 is too big for Saveable - keep in memory only, reload from Uri if lost
+    // Base64 is too big for rememberSaveable, keep in memory only, re-read from persisted Uri if lost.
     var selectedDocBase64 by remember { mutableStateOf<String?>(null) }
     var selectedDocMime by rememberSaveable {
         mutableStateOf("application/octet-stream")
     }
-    // FIX 2: block send while file still loading, so we never send empty base64 to worker
-    var isReadingFile by remember { mutableStateOf(false) }
+    var isReadingDoc by remember { mutableStateOf(false) }
+    var docReadError by remember { mutableStateOf<String?>(null) }
 
     var showRecent by remember { mutableStateOf(false) }
 
@@ -184,8 +188,37 @@ fun AiChatScreen(
             currentRef
         }
 
-    // FIX 1 + 2: OpenDocument + persistable permission + read in IO, not UI thread
+    // FIX WORKER ERROR: read file on Dispatchers.IO, not UI thread.
+    // Old code did stream.readBytes() in picker callback -> ANR / null -> worker 422.
+    fun loadDocInBackground(uri: Uri, mime: String, name: String) {
+        isReadingDoc = true
+        docReadError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        if (bytes.size > MAX_DOC_BYTES) {
+                            null to "File is too large. Max 8 MB for PDF / DOCX / XLSX / PPTX."
+                        } else {
+                            Base64.encodeToString(bytes, Base64.NO_WRAP) to null
+                        }
+                    } ?: (null to "Could not read this file.")
+                } catch (e: Exception) {
+                    null to "Could not read this file: ${e.message ?: "unknown error"}"
+                }
+            }
+            selectedDocBase64 = result.first
+            docReadError = result.second
+            isReadingDoc = false
+            if (result.second != null) {
+                snackbarHostState.showSnackbar(result.second!!)
+            }
+        }
+    }
+
     val filePicker = rememberLauncherForActivityResult(
+        // FIX RESTART: OpenDocument gives persistable permission, GetContent does not.
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
@@ -195,20 +228,22 @@ fun AiChatScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {
+                // Some providers do not support persistable permission, continue with temp permission.
             }
             val mime = context.contentResolver.getType(uri)
                 ?: "application/octet-stream"
             if (mime.startsWith("image/")) {
-                selectedImageUri = uri
+                selectedImageUriString = uri.toString()
                 selectedDocUriString = null
                 selectedDocName = null
                 selectedDocBase64 = null
                 selectedDocMime = "application/octet-stream"
+                docReadError = null
                 attachMode = AttachMode.IMAGE
             } else {
-                selectedImageUri = null
-                attachMode = AttachMode.DOCUMENT
+                selectedImageUriString = null
                 selectedDocUriString = uri.toString()
+                attachMode = AttachMode.DOCUMENT
                 var name: String? = null
                 try {
                     context.contentResolver.query(
@@ -226,69 +261,19 @@ fun AiChatScreen(
                 selectedDocName =
                     name ?: uri.lastPathSegment ?: "Document"
                 selectedDocMime = mime
-                // Read in background, not on picker callback (was blocking UI + causing restart)
-                isReadingFile = true
                 selectedDocBase64 = null
-                scope.launch(Dispatchers.IO) {
-                    val base64 = try {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val bytes = stream.readBytes()
-                            if (bytes.size > MAX_DOC_BYTES) {
-                                null
-                            } else {
-                                Base64.encodeToString(bytes, Base64.NO_WRAP)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        null
-                    }
-                    withContext(Dispatchers.Main) {
-                        isReadingFile = false
-                        if (base64 == null) {
-                            selectedDocName = null
-                            selectedDocUriString = null
-                            selectedDocBase64 = null
-                            attachMode = AttachMode.NONE
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "Unable to read this file or it exceeds 4MB."
-                                )
-                            }
-                        } else {
-                            selectedDocBase64 = base64
-                        }
-                    }
-                }
+                loadDocInBackground(uri, mime, selectedDocName ?: "Document")
             }
         }
     }
 
-    // If process died after picking doc but before Base64 loaded, reload it from persisted Uri
+    // If app was recreated, Base64 was lost but Uri survived via rememberSaveable.
+    // Re-read doc from persisted Uri so send still works and does not give worker 422.
     LaunchedEffect(selectedDocUriString) {
-        val uriString = selectedDocUriString
-        if (uriString != null && selectedDocBase64 == null && !isReadingFile && attachMode == AttachMode.DOCUMENT) {
-            isReadingFile = true
-            withContext(Dispatchers.IO) {
-                val base64 = try {
-                    val uri = Uri.parse(uriString)
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val bytes = stream.readBytes()
-                        if (bytes.size > MAX_DOC_BYTES) null
-                        else Base64.encodeToString(bytes, Base64.NO_WRAP)
-                    }
-                } catch (_: Exception) {
-                    null
-                }
-                withContext(Dispatchers.Main) {
-                    isReadingFile = false
-                    if (base64 == null) {
-                        selectedDocName = null
-                        selectedDocUriString = null
-                        attachMode = AttachMode.NONE
-                    } else {
-                        selectedDocBase64 = base64
-                    }
-                }
+        if (selectedDocUriString != null && selectedDocBase64 == null && !isReadingDoc) {
+            val uri = selectedDocUri
+            if (uri != null && attachMode == AttachMode.DOCUMENT) {
+                loadDocInBackground(uri, selectedDocMime, selectedDocName ?: "Document")
             }
         }
     }
@@ -394,10 +379,19 @@ fun AiChatScreen(
     }
 
     fun uriToBitmap(uri: Uri): Bitmap? = try {
+        // Downsample large photos so /ai/vision and /ai/image do not get 12MB+ and fail.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(
                 ImageDecoder.createSource(context.contentResolver, uri)
-            )
+            ) { decoder, info ->
+                val w = info.size.width
+                val h = info.size.height
+                val maxSide = 1280
+                val scale = maxOf(w, h).toFloat() / maxSide.toFloat()
+                if (scale > 1f) {
+                    decoder.setTargetSize((w / scale).toInt(), (h / scale).toInt())
+                }
+            }
         } else {
             @Suppress("DEPRECATION")
             MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
@@ -406,20 +400,24 @@ fun AiChatScreen(
         null
     }
 
-    // FIX 2: downscale image so worker does not reject / OOM on big photos
-    fun downscaleBitmap(src: Bitmap): Bitmap {
-        val maxSide = 1024
-        val w = src.width
-        val h = src.height
-        if (w <= maxSide && h <= maxSide) return src
-        val scale = maxSide.toFloat() / maxOf(w, h)
-        val newW = (w * scale).toInt().coerceAtLeast(1)
-        val newH = (h * scale).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(src, newW, newH, true)
+    fun compressBitmapForWorker(bitmap: Bitmap): Bitmap {
+        // Worker /ai/vision and /ai/image reject >12M Base64 chars. Keep under ~4MB.
+        var current = bitmap
+        var quality = 85
+        while (quality >= 50) {
+            val out = ByteArrayOutputStream()
+            current.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            if (out.size() <= MAX_IMAGE_BYTES) break
+            quality -= 15
+        }
+        val out = ByteArrayOutputStream()
+        current.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        val bytes = out.toByteArray()
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: current
     }
 
-    val selectedBitmap = remember(selectedImageUriString) {
-        selectedImageUri?.let { uriToBitmap(it) }?.let { downscaleBitmap(it) }
+    val selectedBitmap = remember(selectedImageUri) {
+        selectedImageUri?.let { uriToBitmap(it) }
     }
 
     val selectedImageBitmap = remember(selectedBitmap) {
@@ -464,7 +462,7 @@ fun AiChatScreen(
             input.isNotBlank() ||
                 selectedImageUri != null ||
                 selectedDocName != null
-            ) && !state.isLoading && !isReadingFile
+            ) && !state.isLoading && !isReadingDoc
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -725,7 +723,7 @@ fun AiChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isReadingFile) "Loading ${selectedDocName ?: "Document"}..." else (selectedDocName ?: "Document"),
+                        text = if (isReadingDoc) "Reading ${selectedDocName ?: "Document"}..." else (selectedDocName ?: "Document"),
                         fontSize = 13.sp,
                         color = Color.Black,
                         maxLines = 1,
@@ -734,10 +732,11 @@ fun AiChatScreen(
                     )
                     IconButton(
                         onClick = {
-                            selectedDocName = null
                             selectedDocUriString = null
+                            selectedDocName = null
                             selectedDocBase64 = null
                             selectedDocMime = "application/octet-stream"
+                            docReadError = null
                             attachMode = AttachMode.NONE
                         },
                         modifier = Modifier.size(28.dp)
@@ -764,7 +763,7 @@ fun AiChatScreen(
                     }
                     IconButton(
                         onClick = {
-                            selectedImageUri = null
+                            selectedImageUriString = null
                             attachMode = AttachMode.NONE
                         },
                         modifier = Modifier
@@ -836,31 +835,36 @@ fun AiChatScreen(
                         val raw = input.trim()
                         val hasImage = selectedImageUri != null
                         val hasDoc = selectedDocName != null
-                        if (isReadingFile) {
+                        // ROUTES NOTE: Do NOT send "[CONVERT_DOCUMENT]" / "[GENERATE_IMAGE]" prefixes.
+                        // Worker has no such routes. ViewModel must route by payload:
+                        // fileBase64 != null -> POST /ai/file
+                        // image != null + "generate/edit" intent -> POST /ai/image
+                        // image != null + question -> POST /ai/vision
+                        // else -> POST /ai/text (or /ai/verify if verify intent)
+                        if (isReadingDoc) {
                             scope.launch {
-                                snackbarHostState.showSnackbar("Still loading file, please wait...")
+                                snackbarHostState.showSnackbar("Still reading file, please wait...")
                             }
                         } else if (attachMode == AttachMode.DOCUMENT && selectedDocBase64.isNullOrBlank()) {
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    "File not ready yet. Please re-attach it."
+                                    docReadError ?: "Unable to read this file or it exceeds the supported size limit."
                                 )
                             }
                         } else if (raw.isNotBlank() || hasImage || hasDoc) {
+                            // Clean prompt for worker: worker's /ai/file uses prompt/question/instruction,
+                            // /ai/text uses messages. No magic prefix.
                             val question = when (attachMode) {
-                                AttachMode.GENERATE -> "[GENERATE_IMAGE] $raw"
-                                AttachMode.EDIT -> "[EDIT_IMAGE] $raw"
                                 AttachMode.DOCUMENT ->
-                                    "[CONVERT_DOCUMENT] ${
-                                        raw.ifBlank {
-                                            "Summarize this document and explain its important points."
-                                        }
-                                    }"
+                                    raw.ifBlank {
+                                        "Summarize this document and explain its important points."
+                                    }
+                                AttachMode.GENERATE, AttachMode.EDIT -> raw
                                 else -> raw
                             }
                             val sendImage =
                                 if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) {
-                                    selectedBitmap
+                                    selectedBitmap?.let { compressBitmapForWorker(it) }
                                 } else {
                                     null
                                 }
@@ -878,11 +882,12 @@ fun AiChatScreen(
                                     if (attachMode == AttachMode.DOCUMENT) selectedDocMime else ""
                             )
                             input = ""
-                            selectedImageUri = null
-                            selectedDocName = null
+                            selectedImageUriString = null
                             selectedDocUriString = null
+                            selectedDocName = null
                             selectedDocBase64 = null
                             selectedDocMime = "application/octet-stream"
+                            docReadError = null
                             attachMode = AttachMode.NONE
                             keyboardController?.hide()
                         }
@@ -988,6 +993,7 @@ fun AiChatScreen(
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
+    // Idle: solid dots, no glow. Active: subtle glow, 0.70 -> 1.0, not full blink.
     val dot1Alpha = if (active) 0.70f + 0.30f * glow else 1f
     val dot2Alpha = if (active) 0.70f + 0.30f * (1f - glow) else 1f
     val dot3Alpha = if (active) 0.70f + 0.30f * kotlin.math.abs(glow - 0.5f) * 2f else 1f
