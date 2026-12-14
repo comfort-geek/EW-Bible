@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
@@ -39,9 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -86,7 +85,6 @@ fun HomeScreen(
     val selectedTab = homeState.selectedTab
     val currentRef = homeState.currentRef
 
-    // CHANGE 3a: fontSize collected ONCE here, not in HomeContent on every tab switch
     val fontSizeFlow = remember(preferences) {
         preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
@@ -95,16 +93,12 @@ fun HomeScreen(
     )
 
     var showAiChat by rememberSaveable { mutableStateOf(false) }
-
-    // Auto-hide bottom bar
     var bottomBarVisible by rememberSaveable { mutableStateOf(true) }
 
-    // Always show bar again when you switch tabs / open AI
     LaunchedEffect(selectedTab, showAiChat) {
         bottomBarVisible = true
     }
 
-    // Hide on scroll down, show on scroll up / swipe up from bottom
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -126,43 +120,21 @@ fun HomeScreen(
     }
 
     val onSelectBible = remember(homeViewModel) {
-        {
-            showAiChat = false
-            homeViewModel.selectTab(HomeTab.BIBLE)
-        }
+        { showAiChat = false; homeViewModel.selectTab(HomeTab.BIBLE) }
     }
-
     val onSelectOpenEW = remember(homeViewModel) {
-        {
-            showAiChat = false
-            homeViewModel.selectTab(HomeTab.OPEN_EW)
-        }
+        { showAiChat = false; homeViewModel.selectTab(HomeTab.OPEN_EW) }
     }
-
     val onSelectSearch = remember(homeViewModel) {
-        {
-            showAiChat = false
-            homeViewModel.selectTab(HomeTab.SEARCH)
-        }
+        { showAiChat = false; homeViewModel.selectTab(HomeTab.SEARCH) }
     }
-
     val onSelectSettings = remember(homeViewModel) {
-        {
-            showAiChat = false
-            homeViewModel.selectTab(HomeTab.SETTINGS)
-        }
+        { showAiChat = false; homeViewModel.selectTab(HomeTab.SETTINGS) }
     }
-
     val onOpenAi = remember(onAskAiClick) {
-        {
-            showAiChat = true
-            onAskAiClick()
-        }
+        { showAiChat = true; onAskAiClick() }
     }
-
-    val onBackFromAi = remember {
-        { showAiChat = false }
-    }
+    val onBackFromAi = remember { { showAiChat = false } }
 
     val bg = MaterialTheme.colorScheme.background
 
@@ -188,10 +160,7 @@ fun HomeScreen(
         }
     ) { padding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(bg)
+            modifier = Modifier.fillMaxSize().padding(padding).background(bg)
         ) {
             if (showAiChat) {
                 stateHolder.SaveableStateProvider("ask_a_z") {
@@ -235,51 +204,30 @@ private fun HomeContent(
     googleAuth: GoogleAuth?,
     syncManager: SyncManager?
 ) {
-    // CHANGE 3b: fontSize collect REMOVED from here - now passed in as fontSizeSp
-
     val onReadBible = remember(homeViewModel) {
         { ref: String -> homeViewModel.openVerseRef(ref) }
     }
-
     val onSearch: suspend (String) -> List<BibleEntity> =
         remember(homeViewModel) {
             { query: String -> homeViewModel.searchVerses(query) }
         }
-
     val onResultClick = remember(homeViewModel) {
         { verse: BibleEntity -> homeViewModel.openVerse(verse) }
     }
-
     val onOpenChapter = remember(homeViewModel) {
-        { bookId: Int, chapter: Int ->
-            homeViewModel.openChapter(bookId, chapter)
-        }
+        { bookId: Int, chapter: Int -> homeViewModel.openChapter(bookId, chapter) }
     }
 
     when (selectedTab) {
         HomeTab.BIBLE -> {
-            BibleTab(
-                viewModel = bibleViewModel,
-                fontSizeSp = fontSizeSp,
-                listState = bibleListState
-            )
+            BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSizeSp, listState = bibleListState)
         }
-
         HomeTab.OPEN_EW -> {
-            OpenEWTab(
-                viewModel = openEWViewModel,
-                onReadBible = onReadBible,
-                fontSizeSp = fontSizeSp
-            )
+            OpenEWTab(viewModel = openEWViewModel, onReadBible = onReadBible, fontSizeSp = fontSizeSp)
         }
-
         HomeTab.SEARCH -> {
-            SearchTab(
-                onSearch = onSearch,
-                onResultClick = onResultClick
-            )
+            SearchTab(onSearch = onSearch, onResultClick = onResultClick)
         }
-
         HomeTab.SETTINGS -> {
             SettingsScreen(
                 onOpenChapter = onOpenChapter,
@@ -305,64 +253,17 @@ private fun HomeBottomBar(
     val surface = MaterialTheme.colorScheme.surface
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(surface)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.7.dp)
-                .background(dividerColor)
-        )
-
+    Column(modifier = Modifier.fillMaxWidth().background(surface)) {
+        Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(dividerColor))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomTab(
-                modifier = Modifier.weight(1f),
-                title = "Bible",
-                icon = Icons.Filled.MenuBook,
-                selected = selectedTab == HomeTab.BIBLE && !aiSelected,
-                onClick = onSelectBible
-            )
-
-            BottomTab(
-                modifier = Modifier.weight(1f),
-                title = "Open EW",
-                icon = Icons.Filled.AutoStories,
-                selected = selectedTab == HomeTab.OPEN_EW && !aiSelected,
-                onClick = onSelectOpenEW
-            )
-
-            BottomTab(
-                modifier = Modifier.weight(1f),
-                title = "Search",
-                icon = Icons.Filled.Search,
-                selected = selectedTab == HomeTab.SEARCH && !aiSelected,
-                onClick = onSelectSearch
-            )
-
-            BottomTab(
-                modifier = Modifier.weight(1f),
-                title = "Ask A-Z",
-                icon = GeminiSparkle,
-                selected = aiSelected,
-                onClick = onAskAiClick
-            )
-
-            BottomTab(
-                modifier = Modifier.weight(1f),
-                title = "More",
-                icon = Icons.Filled.MoreVert,
-                selected = selectedTab == HomeTab.SETTINGS && !aiSelected,
-                onClick = onSelectSettings
-            )
+            BottomTab(modifier = Modifier.weight(1f), title = "Bible", icon = Icons.Filled.MenuBook, selected = selectedTab == HomeTab.BIBLE && !aiSelected, onClick = onSelectBible)
+            BottomTab(modifier = Modifier.weight(1f), title = "Open EW", icon = Icons.Filled.AutoStories, selected = selectedTab == HomeTab.OPEN_EW && !aiSelected, onClick = onSelectOpenEW)
+            BottomTab(modifier = Modifier.weight(1f), title = "Search", icon = Icons.Filled.Search, selected = selectedTab == HomeTab.SEARCH && !aiSelected, onClick = onSelectSearch)
+            BottomTab(modifier = Modifier.weight(1f), title = "Ask A-Z", icon = Icons.Filled.AutoAwesome, selected = aiSelected, onClick = onAskAiClick)
+            BottomTab(modifier = Modifier.weight(1f), title = "More", icon = Icons.Filled.MoreVert, selected = selectedTab == HomeTab.SETTINGS && !aiSelected, onClick = onSelectSettings)
         }
     }
 }
@@ -371,33 +272,20 @@ private fun HomeBottomBar(
 private fun BottomTab(
     modifier: Modifier = Modifier,
     title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     val shape = remember { RoundedCornerShape(11.dp) }
     val selectedBg = MaterialTheme.colorScheme.primaryContainer
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
-    // CHANGE 1: onSurfaceVariant -> onSurface - same color as others, no more faint grey
     val unselectedText = MaterialTheme.colorScheme.onSurface
 
     Column(
-        modifier = modifier
-            .height(58.dp)
-            .padding(horizontal = 2.dp)
-            .clip(shape)
-            .background(
-                if (selected) selectedBg else Color.Transparent
-            )
-            .selectable(
-                selected = selected,
-                role = Role.Tab,
-                onClick = onClick
-            )
-            .semantics {
-                this.selected = selected
-                role = Role.Tab
-            }
+        modifier = modifier.height(58.dp).padding(horizontal = 2.dp).clip(shape)
+            .background(if (selected) selectedBg else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; role = Role.Tab }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -405,11 +293,9 @@ private fun BottomTab(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            // CHANGE 2: height(21.dp) -> size(24.dp) - Gemini was collapsing to a sliver
             modifier = Modifier.size(24.dp),
             tint = if (selected) selectedText else unselectedText
         )
-
         Text(
             text = title,
             fontSize = 10.sp,
@@ -421,27 +307,3 @@ private fun BottomTab(
         )
     }
 }
-
-// Gemini-style 4-point sparkle — one big star, using lineTo only (cubicTo does not exist here)
-val GeminiSparkle: ImageVector
-    get() = ImageVector.Builder(
-        name = "GeminiSparkle",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(
-            pathFillType = PathFillType.NonZero
-        ) {
-            moveTo(12f, 2f)
-            lineTo(14.2f, 9.8f)
-            lineTo(22f, 12f)
-            lineTo(14.2f, 14.2f)
-            lineTo(12f, 22f)
-            lineTo(9.8f, 14.2f)
-            lineTo(2f, 12f)
-            lineTo(9.8f, 9.8f)
-            close()
-        }
-    }.build()
