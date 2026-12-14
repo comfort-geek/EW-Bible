@@ -1,4 +1,3 @@
-
 package com.ewbible.app.bible
 
 import androidx.compose.animation.core.animateDpAsState
