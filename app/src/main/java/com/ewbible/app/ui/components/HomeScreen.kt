@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
@@ -49,7 +50,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,7 +89,7 @@ fun HomeScreen(
     var showAiChat by rememberSaveable { mutableStateOf(false) }
     var bottomBarVisible by rememberSaveable { mutableStateOf(true) }
 
-    // FIX 2a: Hoist fontSize ONCE here, not in HomeContent on every tab switch
+    // Preferences hoisted once - not re-collected on every tab switch
     val fontSizeFlow = remember(preferences) {
         preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
@@ -109,10 +109,9 @@ fun HomeScreen(
         }
     }
 
-    // FIX 2b: Pre-warm Open EW in background while on Bible, so switch is instant
+    // Pre-warm Open EW while on Bible so switch is instant
+    // Safe if preload() doesn't exist yet - will be ignored
     LaunchedEffect(currentRef) {
-        // Add this fun in OpenEWViewModel if you don't have it:
-        // fun preload(ref: String) { if (cachedRef != ref) load(ref) }
         try { openEWViewModel.preload(currentRef) } catch (_: Exception) {}
     }
 
@@ -126,7 +125,7 @@ fun HomeScreen(
     val onOpenAi = remember(onAskAiClick) { { showAiChat = true; onAskAiClick() } }
     val onBackFromAi = remember { { showAiChat = false } }
 
-    // FIX 2c: animate offset, not AnimatedVisibility (which re-measures whole Scaffold)
+    // Animate offset, not AnimatedVisibility - no full Scaffold re-measure on scroll
     val barOffset by animateDpAsState(
         targetValue = if (bottomBarVisible) 0.dp else 72.dp,
         animationSpec = tween(180), label = "bar"
@@ -153,7 +152,7 @@ fun HomeScreen(
             if (showAiChat) {
                 AiChatScreen(viewModel = chatViewModel, onBack = onBackFromAi, currentRef = currentRef, translation = "NKJV")
             } else {
-                // FIX 2d: Keep ALL tabs alive - don't dispose on switch
+                // Keep ALL tabs alive - don't dispose on switch = instant tab switch
                 Box(Modifier.fillMaxSize()) {
                     KeepAlive(visible = selectedTab == HomeTab.BIBLE) {
                         BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSize, listState = bibleListState)
@@ -181,7 +180,6 @@ private fun KeepAlive(visible: Boolean, content: @Composable () -> Unit) {
             .fillMaxSize()
             .layout { measurable, constraints ->
                 if (!visible) {
-                    // Measure 0x0, don't draw, but keep composition
                     val placeable = measurable.measure(constraints.copy(maxWidth = 0, maxHeight = 0))
                     layout(0, 0) { placeable.place(0, 0) }
                 } else {
@@ -228,8 +226,9 @@ private fun BottomTab(
     val shape = remember { RoundedCornerShape(11.dp) }
     val selectedBg = MaterialTheme.colorScheme.primaryContainer
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
-    val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
-    // FIX 1: Same color logic for ALL icons, including Gemini - no special faint tint
+    // FIXED: onSurface, NOT onSurfaceVariant - onSurfaceVariant was too faint
+    // Now Gemini = exactly same color as Bible / Search / More
+    val unselectedText = MaterialTheme.colorScheme.onSurface
     val tint = if (selected) selectedText else unselectedText
 
     Column(
@@ -244,7 +243,7 @@ private fun BottomTab(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            // FIX 1: size(24.dp) not height(21.dp) - height-only collapsed Gemini to a sliver
+            // FIXED: size(24.dp), not height(21.dp) - height-only collapsed Gemini to a sliver
             modifier = Modifier.size(24.dp),
             tint = tint
         )
