@@ -143,17 +143,9 @@ interface BibleDao {
     """)
     suspend fun getVerseByOffset(offset: Int): BibleEntity?
 
-    @Query("""
-        SELECT * FROM bible
-        ORDER BY book_id ASC, chapter ASC, verse ASC
-        LIMIT 1
-        OFFSET (
-            (
-                (random() % (SELECT COUNT(*) FROM bible))
-                + (SELECT COUNT(*) FROM bible)
-            ) % (SELECT COUNT(*) FROM bible)
-        )
-    """)
+    // FIXED: Reverted from OFFSET(random() % COUNT) - that breaks when bible is empty (random() % 0 = NULL)
+    // ORDER BY RANDOM() is simple, safe on empty DB (returns null), and fine for 31k verses.
+    @Query("SELECT * FROM bible ORDER BY RANDOM() LIMIT 1")
     suspend fun getRandomVerse(): BibleEntity?
 
     @Query("SELECT * FROM books ORDER BY id ASC")
