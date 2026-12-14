@@ -1,7 +1,5 @@
 package com.ewbible.app.bible
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,11 +132,13 @@ fun BibleTab(
 
     val lastJumpKey = remember { mutableStateOf<String?>(null) }
 
+    // FIXED SHAKING: removed state.verses.size from keys.
+    // It re-fired scrollToItem every time verses loaded / changed,
+    // making the list jump / shake. Jump key alone is enough.
     LaunchedEffect(
         state.bookId,
         state.chapter,
-        state.targetVerse,
-        state.verses.size
+        state.targetVerse
     ) {
         val jumpKey =
             "${state.bookId}-${state.chapter}-${state.targetVerse}"
@@ -494,26 +493,13 @@ private fun BibleVerseList(
     onVerseTap: (Int, String?) -> Unit,
     onVerseLong: (Int, String?) -> Unit
 ) {
+    // FIXED SHAKING: removed pointerInput + detectHorizontalDragGestures here.
+    // That detector was fighting LazyColumn vertical scroll.
+    // Diagonal scrolls accumulated as horizontal drag, triggered
+    // previousChapter()/nextChapter() mid-scroll, list jumped -> shake.
+    // Chapter change now only via Book Picker. Vertical scroll is clean.
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(bookId, chapter) {
-                var totalDrag = 0f
-
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (totalDrag > 120f) {
-                            viewModel.previousChapter()
-                        } else if (totalDrag < -120f) {
-                            viewModel.nextChapter()
-                        }
-                        totalDrag = 0f
-                    },
-                    onHorizontalDrag = { _, dragAmount ->
-                        totalDrag += dragAmount
-                    }
-                )
-            }
+        modifier = Modifier.fillMaxSize()
     ) {
         LazyColumn(
             state = listState,
@@ -647,10 +633,6 @@ private fun BookPickerDialog(
         mutableIntStateOf(currentBookId)
     }
 
-    var drawerVisible by remember {
-        mutableStateOf(false)
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -663,16 +645,9 @@ private fun BookPickerDialog(
             val drawerWidth =
                 (maxWidth * 0.76f).coerceAtMost(300.dp)
 
-            val drawerOffset by animateDpAsState(
-                targetValue = if (drawerVisible) 0.dp else -drawerWidth,
-                animationSpec = tween(durationMillis = 240),
-                label = "drawerSlide"
-            )
-
-            LaunchedEffect(Unit) {
-                drawerVisible = true
-            }
-
+            // FIXED SHAKING: removed animateDpAsState + LaunchedEffect drawerVisible.
+            // Drawer width changes during animation -> offset target changes ->
+            // drawer slides back/forth on every recomposition. Now it opens at 0.dp, stable.
             // Outside area closes the drawer.
             Box(
                 modifier = Modifier
@@ -688,7 +663,6 @@ private fun BookPickerDialog(
                 modifier = Modifier
                     .width(drawerWidth)
                     .fillMaxHeight()
-                    .offset(x = drawerOffset)
                     .clip(
                         RoundedCornerShape(
                             topEnd = 16.dp,
