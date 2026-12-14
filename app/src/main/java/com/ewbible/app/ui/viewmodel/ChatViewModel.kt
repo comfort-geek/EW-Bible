@@ -1,6 +1,7 @@
 package com.ewbible.app.ui.viewmodel
 
 import android.graphics.Bitmap
+import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ewbible.app.data.ai.AiRepository
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -44,6 +46,8 @@ private val CHAPTER_WORD_REGEX = Regex("(?i)\\bchapter\\b")
 private val VERSE_WORD_REGEX = Regex("(?i)\\bverse\\b")
 private val ASKABLE_TRANSLATIONS = listOf("NKJV", "KJV", "ESV", "NIV", "CSB", "NLT", "NASB")
 private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""", RegexOption.IGNORE_CASE)
+private val VERIFY_REGEX = Regex("""(?i)\b(verify|fact.?check|debunk|is this true|is this real|confirm this|is it true)\b""")
+private val WEB_REGEX = Regex("""(?i)\b(latest|today|current|breaking|news|price|election|president|minister|government|malawi|lilongwe|blantyre|this week|yesterday|stock|weather|exchange rate|recently|announced)\b""")
 
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
@@ -123,16 +127,6 @@ class ChatViewModel(
             "openrouter" -> liveDefaultOpenRouter
             else -> liveDefaultGroq
         }
-    }
-
-    private fun modelFor(provider: String, index: Int): String {
-        val list = when (provider.lowercase()) {
-            "gemini" -> liveGeminiModels
-            "groq" -> liveGroqModels
-            "openrouter" -> liveOpenRouterModels
-            else -> liveGroqModels
-        }
-        return list.getOrElse(index) { list.firstOrNull() ?: liveDefaultGroq }
     }
 
     private fun prettyProviderName(provider: String): String {
@@ -242,6 +236,7 @@ class ChatViewModel(
             q.contains("provide sources") || q.contains("include sources")
     }
 
+    // Do NOT strip **bold** - Worker format is **Point** then paragraph. Only strip unwanted source/link blocks.
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
@@ -373,6 +368,98 @@ class ChatViewModel(
         }
     }
 
+    // ---- Worker direct calls for non-text routes ----
+    private suspend fun postWorker(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val conn = (URL("$WORKER_BASE$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+            doOutput = true
+            connectTimeout = 15000
+            readTimeout = 90000
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+        if (code !in 200..299) throw Exception(json.optString("error", "Worker $path failed: $code"))
+        json
+    }
+
+    private fun bitmapToDataUrl(bitmap: Bitmap): String {
+        val scaled = if (bitmap.width > 1024 || bitmap.height > 1024) {
+            val ratio = minOf(1024f / bitmap.width, 1024f / bitmap.height)
+            Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
+        } else bitmap
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    // Returns Triple(text, provider, imageBase64)
+    private suspend fun callWorkerRoute(
+        rawQ: String, image: Bitmap?, fileBase64: String?, fileName: String, fileMime: String
+    ): Triple<String, String, String?> {
+        val cleanQ = rawQ.replace("[GENERATE_IMAGE]", "").replace("[EDIT_IMAGE]", "").replace("[CONVERT_DOCUMENT]", "").trim()
+        val prompt = cleanQ.ifBlank { "Summarize this document and explain its important points." }
+        // 1. FILE -> POST /ai/file - Worker expects fileBase64 (raw base64, no data: prefix), fileName, fileMime, prompt
+        if (!fileBase64.isNullOrBlank()) {
+            val res = postWorker("/ai/file", JSONObject().apply {
+                put("fileBase64", fileBase64)
+                put("fileName", fileName)
+                put("fileMime", fileMime)
+                put("prompt", prompt)
+                put("question", prompt)
+            })
+            val r = res.optJSONObject("result") ?: res
+            return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "worker"), null)
+        }
+        // 2. GENERATE / EDIT IMAGE -> POST /ai/image
+        if (rawQ.startsWith("[GENERATE_IMAGE]") || rawQ.startsWith("[EDIT_IMAGE]")) {
+            val body = JSONObject().apply {
+                put("prompt", prompt)
+                if (image != null) put("image", bitmapToDataUrl(image))
+            }
+            val res = postWorker("/ai/image", body)
+            val r = res.optJSONObject("result") ?: res
+            val imgs = r.optJSONArray("images")
+            val first = if (imgs != null && imgs.length() > 0) imgs.optJSONObject(0) else null
+            val dataUrl = first?.optString("dataUrl", "") ?: ""
+            val text = r.optString("text", "").ifBlank { "Here is your image." }
+            return Triple(text, "gemini", dataUrl.ifBlank { null })
+        }
+        // 3. VERIFY -> POST /ai/verify - Worker returns verdict + results, format as bold point + paragraph
+        if (VERIFY_REGEX.containsMatchIn(rawQ)) {
+            val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
+            val overall = res.optString("verdict", "Not Confirmed")
+            val results = res.optJSONArray("results")
+            val sb = StringBuilder()
+            sb.append("**Verdict: $overall**\n\n")
+            if (results != null) {
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val claim = item.optString("claim", "")
+                    val verdict = item.optString("verdict", "")
+                    val assess = item.optString("assessment", "")
+                    if (claim.isNotBlank()) sb.append("**$claim — $verdict**\n\n${assess.take(600)}\n\n")
+                }
+            }
+            if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
+            return Triple(sb.toString().trim(), "worker", null)
+        }
+        // 4. VISION - photo attached + question about it -> POST /ai/vision
+        if (image != null) {
+            val res = postWorker("/ai/vision", JSONObject().apply {
+                put("image", bitmapToDataUrl(image))
+                put("prompt", prompt.ifBlank { "Describe this image accurately." })
+            })
+            val r = res.optJSONObject("result") ?: res
+            return Triple(r.optString("text", "I could not read this image."), "gemini", null)
+        }
+        throw IllegalStateException("Not a direct worker route")
+    }
+
     fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto", fileBase64: String? = null, fileName: String = "", fileMime: String = "") {
         val q = question.trim()
         if (q.isBlank() && image == null && fileBase64.isNullOrBlank()) return
@@ -403,7 +490,14 @@ class ChatViewModel(
             val finalChatId = chatId ?: return@launch
             val finalCloudId = cloudIdForThisChat
             runCatching { syncManager?.createChat(chatId = finalCloudId, title = if (useRef.isNotBlank()) useRef else "New Chat", bibleRef = useRef, translation = askedTrans) }
-            val displayQuestion = if (q.isNotBlank()) q else "Describe this image in detail."
+            // Display: strip magic tags so user never sees [GENERATE_IMAGE] etc.
+            val displayQuestion = when {
+                q.startsWith("[GENERATE_IMAGE]") -> q.removePrefix("[GENERATE_IMAGE]").trim().ifBlank { "Generate an image" }
+                q.startsWith("[EDIT_IMAGE]") -> q.removePrefix("[EDIT_IMAGE]").trim().ifBlank { "Edit this image" }
+                q.startsWith("[CONVERT_DOCUMENT]") -> q.removePrefix("[CONVERT_DOCUMENT]").trim().ifBlank { "Summarize this document" }
+                q.isNotBlank() -> q
+                else -> "Describe this image in detail."
+            }
             val userMsg = ChatMessage(text = displayQuestion, isUser = true)
             _state.update { it.copy(messages = it.messages + userMsg, isLoading = true, streamingText = "") }
             val userTs = System.currentTimeMillis()
@@ -413,14 +507,7 @@ class ChatViewModel(
             val cloudHistory = if (finalCloudId.isNotBlank()) {
                 runCatching { syncManager?.getMessages(finalCloudId)?.getOrNull() ?: emptyList() }
                     .getOrDefault(emptyList())
-                    .map {
-                        MessageEntity(
-                            chatId = finalChatId,
-                            text = it.text,
-                            isUser = it.role == "user",
-                            timestamp = it.timestamp
-                        )
-                    }
+                    .map { MessageEntity(chatId = finalChatId, text = it.text, isUser = it.role == "user", timestamp = it.timestamp) }
             } else emptyList()
             val seen = HashSet<Triple<String, Boolean, Long>>((localHistory.size + cloudHistory.size) * 2)
             val merged = ArrayList<MessageEntity>(localHistory.size + cloudHistory.size)
@@ -441,55 +528,62 @@ class ChatViewModel(
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
             val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
-            // Image generation/editing must use the image provider priority, even
-            // when no source bitmap is attached (generation has no input image).
             val isImageAction = q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]")
-            val isImageRequest = hasImage || isImageAction
-            val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) {
-                preferredProvider(isImageRequest)
-            } else ""
-            val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) {
-                defaultModelFor(resolvedProvider)
-            } else model
+            val isDirectRoute = !fileBase64.isNullOrBlank() || isImageAction || VERIFY_REGEX.containsMatchIn(q) || hasImage
+            val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) preferredProvider(hasImage || isImageAction) else ""
+            val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) defaultModelFor(resolvedProvider) else model
+
             val aiBuilder = StringBuilder(4096)
             var lastEmitAt = 0L
             var lastEmitLen = 0
+            var directImageBase64: String? = null
+            var directProvider = ""
             try {
-                aiRepository.askStreaming(
-                    question = q,
-                    currentRef = activeRef,
-                    history = historyTail,
-                    image = image,
-                    biblePassage = biblePassage,
-                    translation = askedTrans,
-                    model = resolvedModel,
-                    provider = resolvedProvider,
-                    fileBase64 = fileBase64,
-                    fileName = fileName,
-                    fileMime = fileMime
-                ).collect { chunk ->
-                    if (chunk.isEmpty()) return@collect
-                    aiBuilder.append(chunk)
-                    val now = System.currentTimeMillis()
-                    val len = aiBuilder.length
-                    if (now - lastEmitAt >= 90 || len - lastEmitLen >= 400) {
-                        lastEmitAt = now
-                        lastEmitLen = len
-                        val snapshot = aiBuilder.toString()
-                        _state.update { it.copy(streamingText = snapshot) }
+                if (isDirectRoute) {
+                    val (text, provider, img) = callWorkerRoute(q, image, fileBase64, fileName, fileMime)
+                    aiBuilder.append(text)
+                    directProvider = provider
+                    directImageBase64 = img
+                    _state.update { it.copy(streamingText = text) }
+                } else {
+                    aiRepository.askStreaming(
+                        question = q,
+                        currentRef = activeRef,
+                        history = historyTail,
+                        image = null,
+                        biblePassage = biblePassage,
+                        translation = askedTrans,
+                        model = resolvedModel,
+                        provider = resolvedProvider,
+                        fileBase64 = null,
+                        fileName = "",
+                        fileMime = ""
+                    ).collect { chunk ->
+                        if (chunk.isEmpty()) return@collect
+                        aiBuilder.append(chunk)
+                        val now = System.currentTimeMillis()
+                        val len = aiBuilder.length
+                        if (now - lastEmitAt >= 90 || len - lastEmitLen >= 400) {
+                            lastEmitAt = now
+                            lastEmitLen = len
+                            val snapshot = aiBuilder.toString()
+                            _state.update { it.copy(streamingText = snapshot) }
+                        }
                     }
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
             val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
-            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = prettyProviderName(aiRepository.lastProvider), imageBase64 = aiRepository.lastImageBase64, fileBase64 = aiRepository.lastFileBase64, fileName = aiRepository.lastFileName, fileMime = aiRepository.lastFileMime)
-            val finalAiMsg = if ((q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]")) && aiMsg.imageBase64.isNullOrBlank() && aiMsg.fileBase64.isNullOrBlank() && !aiText.contains("image", ignoreCase = true)) {
-                aiMsg.copy(text = aiText + "\n\n[Note: Worker did not return an image. Worker must implement /ai/image for [GENERATE_IMAGE] / [EDIT_IMAGE].]")
-            } else aiMsg
-            _state.update { it.copy(messages = it.messages + finalAiMsg, isLoading = false, streamingText = "") }
+            val providerName = when {
+                directProvider.isNotBlank() -> prettyProviderName(directProvider)
+                else -> prettyProviderName(aiRepository.lastProvider)
+            }
+            val imageOut = directImageBase64 ?: aiRepository.lastImageBase64
+            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = providerName, imageBase64 = imageOut, fileBase64 = aiRepository.lastFileBase64, fileName = aiRepository.lastFileName, fileMime = aiRepository.lastFileMime)
+            _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             val aiTs = System.currentTimeMillis()
             runCatching { withContext(Dispatchers.IO) { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) } }
             runCatching { syncManager?.uploadMessage(finalCloudId, CloudMessage(messageId = "a_$aiTs", chatId = finalCloudId, role = "assistant", text = aiText, bibleRef = useRef, timestamp = aiTs)) }
-            runCatching { val e = withContext(Dispatchers.IO) { bibleDao.getChatById(finalChatId) } ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) withContext(Dispatchers.IO) { bibleDao.updateChat(e.copy(title = q.take(50))) } }
+            runCatching { val e = withContext(Dispatchers.IO) { bibleDao.getChatById(finalChatId) } ?: return@runCatching; if (e.title == "New Chat" || e.title.isBlank()) withContext(Dispatchers.IO) { bibleDao.updateChat(e.copy(title = displayQuestion.take(50))) } }
             loadChats()
         }
     }
@@ -500,12 +594,12 @@ class ChatViewModel(
         return if (found in ASKABLE_TRANSLATIONS) found else null
     }
 
-    // FIXED: Worker /bible/chapter returns { data: { verses } }, not { result: { verses } }
+    // FIXED: Worker /bible/chapter returns { ok, chapterData: { verses / content } }
     private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
         try {
-            val bookName = BookCatalog.name(bookId)
-            val urlStr = "$WORKER_BASE/bible/chapter?book=" + URLEncoder.encode(bookName, "UTF-8") +
-                "&bookId=$bookId&chapter=$chapter&translation=${URLEncoder.encode(translation, "UTF-8")}"
+            val bookCode = BookCatalog.code(bookId) // e.g. JHN, GEN - Worker expects 3-letter code
+            val urlStr = "$WORKER_BASE/bible/chapter?translation=" + URLEncoder.encode(translation, "UTF-8") +
+                "&book=" + URLEncoder.encode(bookCode, "UTF-8") + "&chapter=$chapter"
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
@@ -519,12 +613,11 @@ class ChatViewModel(
             val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else return@withContext emptyList()
             if (text.isBlank()) return@withContext emptyList()
             val json = JSONObject(text)
-            val result = if (json.has("result")) json.optJSONObject("result") else json
-            val dataObj = json.optJSONObject("data") ?: result
+            // Worker shape: { ok, chapterData: { verses: [...] } } OR { chapterData: { content: [...] } }
+            val chapterData = json.optJSONObject("chapterData") ?: json.optJSONObject("data") ?: json
             val arr = when {
-                result?.has("verses") == true -> result.optJSONArray("verses")
-                dataObj?.has("verses") == true -> dataObj.optJSONArray("verses")
-                dataObj?.has("content") == true -> dataObj.optJSONArray("content")
+                chapterData.has("verses") -> chapterData.optJSONArray("verses")
+                chapterData.has("content") -> chapterData.optJSONArray("content")
                 json.has("verses") -> json.optJSONArray("verses")
                 else -> null
             } ?: return@withContext emptyList()
