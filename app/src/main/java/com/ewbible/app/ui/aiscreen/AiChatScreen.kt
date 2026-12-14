@@ -75,6 +75,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -890,15 +892,8 @@ fun AiChatScreen(
     }
 }
 
-// ---------------------------------------------------------
-// FIXED: Glow is now ON the 3 dots, not a round halo behind them
-// ---------------------------------------------------------
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
-    // Each dot pulses with a different phase so it looks like
-    // the triangle is thinking, not a circle breathing behind it.
-    // glow is 0..1 from the infinite transition.
-    // Dot 1 = top green, Dot 2 = bottom-left red, Dot 3 = bottom-right purple
     val dot1Alpha = if (active) 0.45f + 0.55f * glow else 1f
     val dot2Alpha = if (active) 0.45f + 0.55f * (1f - glow) else 1f
     val dot3Alpha = if (active) 0.45f + 0.55f * kotlin.math.abs(glow - 0.5f) * 2f else 1f
@@ -925,7 +920,6 @@ private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     }
 }
 
-// Logo glows while the AI is working - glow is ON the dots.
 @Composable
 private fun AiChatTriangleLogo(state: AiLogoState) {
     val active = state != AiLogoState.IDLE
@@ -939,8 +933,6 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
         ),
         label = "logoGlow"
     )
-    // FIXED: No drawBehind circle, no shadow elevation.
-    // Just the 3 dots, each pulsing. IDLE = solid dots, no animation visible.
     Box(
         modifier = Modifier.size(36.dp),
         contentAlignment = Alignment.Center
@@ -952,44 +944,27 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     }
 }
 
-// ---------------------------------------------------------
-// FIXED: Full markdown - headings, bullets, lists, code, links
-// Before: only **bold** / *italic* -> ###, -, `code`, [link] showed raw
-// ---------------------------------------------------------
 private fun markdownToAnnotatedString(markdown: String): AnnotatedString {
-    // 1. Strip code blocks first, keep them as plain indented text
     var text = markdown
-    // Remove ``` fences, keep content
     text = text.replace(Regex("```[a-zA-Z]*\\n?"), "")
     text = text.replace("```", "")
-    // 2. Handle line-level markdown
     val lines = text.split("\n")
     val cleanedLines = lines.map { rawLine ->
         var line = rawLine
-        // Headings: ### Title -> Title (bold handled below via **, here just strip #)
         line = line.replace(Regex("^#{1,6}\\s+"), "")
-        // Quotes: > text -> text
         line = line.replace(Regex("^>\\s?"), "")
-        // Bullets: - / * / + at start -> • 
         line = line.replace(Regex("^[\\-\\*\\+]\\s+"), "• ")
-        // Numbered list: "1. " kept as-is (already readable)
-        // Horizontal rule: --- / *** -> —
         if (line.trim() in listOf("---", "***", "___")) line = "—"
-        // Tables: | a | b | -> a | b (strip leading/trailing pipe, keep content)
         if (line.trim().startsWith("|")) {
             line = line.trim().trim('|').trim()
-            // Separator row |---|---| -> skip
             if (line.all { it == '|' || it == '-' || it == ':' || it == ' ' }) line = ""
         }
         line
     }
     text = cleanedLines.filter { it != "" || true }.joinToString("\n")
-    // 3. Links: [text](url) -> text  and [text][ref] -> text
     text = text.replace(Regex("\\[([^\\]]+)\\]\\([^\\)]+\\)"), "$1")
     text = text.replace(Regex("\\[([^\\]]+)\\]\\[[^\\]]*\\]"), "$1")
-    // 4. Inline code: `code` -> code (no backticks)
     text = text.replace("`", "")
-    // 5. Bold / italic inline (same as before, now on cleaned text)
     return buildAnnotatedString {
         var position = 0
         while (position < text.length) {
