@@ -410,7 +410,7 @@ class OpenEWViewModel(
 
                 if (loadSeq.get() != seq) return@launch
 
-                if (compressed.isNullOrEmpty()) {
+                if (compressed == null || compressed.isEmpty()) {
                     showMissingCommentary(
                         seq,
                         bookName,
