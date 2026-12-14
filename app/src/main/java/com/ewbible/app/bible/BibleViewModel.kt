@@ -39,7 +39,7 @@ data class BibleChapterState(
     val application: String = "",
     val verses: List<BibleEntity> = emptyList(),
     val targetVerse: Int? = null,
-    val isLoading: Boolean = true,
+    val isLoading: Boolean = false,
     val error: String? = null
 )
 
@@ -287,13 +287,10 @@ class BibleViewModel(
             return
         }
 
-        if (current.bookId == bookId &&
-            current.chapter == chapter &&
-            current.targetVerse == target &&
-            current.isLoading
-        ) {
-            return
-        }
+        // FIX: Removed the second guard that checked `current.isLoading` alone.
+        // That guard blocked the very first load, because the initial state
+        // is Genesis 1 with isLoading=true, so loadChapter() returned early
+        // and never actually loaded anything.
 
         // Every navigation request invalidates older requests.
         val seq = loadSeq.incrementAndGet()
