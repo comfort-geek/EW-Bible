@@ -116,7 +116,8 @@ fun AiChatScreen(
     var showAttachMenu by remember { mutableStateOf(false) }
     var attachMode by remember { mutableStateOf(AttachMode.NONE) }
     var selectedDocName by remember { mutableStateOf<String?>(null) }
-    var selectedDocText by remember { mutableStateOf<String?>(null) }
+    var selectedDocBase64 by remember { mutableStateOf<String?>(null) }
+    var selectedDocMime by remember { mutableStateOf<String>("application/octet-stream") }
     var showRecent by remember { mutableStateOf(false) }
     val recentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -220,10 +221,11 @@ fun AiChatScreen(
                 }
             } catch (_: Exception) { }
             selectedDocName = name ?: uri.lastPathSegment ?: "document"
-            selectedDocText = try {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { bytes ->
-                    val text = String(bytes, Charsets.UTF_8)
-                    if (text.length > 8000) text.take(8000) else text
+            selectedDocMime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            selectedDocBase64 = try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val bytes = stream.readBytes()
+                    if (bytes.size > 8 * 1024 * 1024) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
                 }
             } catch (_: Exception) { null }
         }
@@ -476,7 +478,7 @@ fun AiChatScreen(
                 Box(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
                     Row(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(text = "📄 ${selectedDocName}", fontSize = 13.sp, color = Color.Black, modifier = Modifier.weight(1f, fill = false))
-                        IconButton(onClick = { selectedDocName = null; selectedDocText = null; attachMode = AttachMode.NONE }, modifier = Modifier.size(24.dp)) {
+                        IconButton(onClick = { selectedDocName = null; selectedDocBase64 = null; selectedDocMime = "application/octet-stream"; attachMode = AttachMode.NONE }, modifier = Modifier.size(24.dp)) {
                             Icon(Icons.Filled.Close, "Remove document", tint = Color.Black, modifier = Modifier.size(14.dp))
                         }
                     }
@@ -514,7 +516,7 @@ fun AiChatScreen(
                         AttachMode.NONE -> selectedDocName ?: ""
                     }
                     Text(text = modeLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.weight(1f, fill = false))
-                    TextButton(onClick = { attachMode = AttachMode.NONE; selectedImageUri = null; selectedDocName = null; selectedDocText = null }) {
+                    TextButton(onClick = { attachMode = AttachMode.NONE; selectedImageUri = null; selectedDocName = null; selectedDocBase64 = null; selectedDocMime = "application/octet-stream" }) {
                         Text("Clear", fontSize = 12.sp, color = Color.Gray)
                     }
                 }
@@ -563,14 +565,13 @@ fun AiChatScreen(
                         val raw = input.trim()
                         val hasImage = selectedImageUri != null
                         val hasDoc = selectedDocName != null
-                        if (raw.isNotBlank() || hasImage || hasDoc) {
+                        if (attachMode == AttachMode.DOCUMENT && selectedDocBase64.isNullOrBlank()) {
+                            scope.launch { snackbarHostState.showSnackbar("Unable to read this file or it exceeds the supported size limit.") }
+                        } else if (raw.isNotBlank() || hasImage || hasDoc) {
                             val question = when (attachMode) {
                                 AttachMode.GENERATE -> "[GENERATE_IMAGE] $raw"
                                 AttachMode.EDIT -> "[EDIT_IMAGE] $raw"
-                                AttachMode.DOCUMENT -> {
-                                    val docPart = if (!selectedDocText.isNullOrBlank()) "\n\n--- Attached document: ${selectedDocName} ---\n${selectedDocText}" else "\n\n--- Attached document: ${selectedDocName} (convert / edit this file as asked) ---"
-                                    if (raw.isBlank()) "[CONVERT_DOCUMENT] Please convert / edit the attached document.$docPart" else "$raw$docPart"
-                                }
+                                AttachMode.DOCUMENT -> "[CONVERT_DOCUMENT] ${raw.ifBlank { "Summarize this document and explain its important points." }}"
                                 else -> raw
                             }
                             val sendImage = if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) selectedBitmap else null
@@ -579,12 +580,15 @@ fun AiChatScreen(
                                 ref = state.currentBibleRef,
                                 image = sendImage,
                                 translation = state.currentTranslation,
-                                model = "Auto"
+                                model = "Auto",
+                                fileBase64 = if (attachMode == AttachMode.DOCUMENT) selectedDocBase64 else null,
+                                fileName = if (attachMode == AttachMode.DOCUMENT) selectedDocName.orEmpty() else "",
+                                fileMime = if (attachMode == AttachMode.DOCUMENT) selectedDocMime else ""
                             )
                             input = ""
                             selectedImageUri = null
                             selectedDocName = null
-                            selectedDocText = null
+                            selectedDocBase64 = null; selectedDocMime = "application/octet-stream"
                             attachMode = AttachMode.NONE
                         }
                     },
@@ -612,7 +616,7 @@ fun AiChatScreen(
                 Spacer(modifier = Modifier.size(12.dp))
                 listOf(
                     "Photo - ask about this image" to { attachMode = AttachMode.IMAGE; showAttachMenu = false; imagePicker.launch("image/*") },
-                    "Document - PDF / Word / Text (convert or edit)" to { attachMode = AttachMode.DOCUMENT; showAttachMenu = false; docPicker.launch("*/*") },
+                    "Document - PDF / DOCX / XLSX / PPTX / TXT / MD / CSV / JSON / XML" to { attachMode = AttachMode.DOCUMENT; showAttachMenu = false; docPicker.launch("*/*") },
                     "Generate photo - describe the photo to create" to { attachMode = AttachMode.GENERATE; showAttachMenu = false },
                     "Edit photo - pick a photo, then describe the edit" to { attachMode = AttachMode.EDIT; showAttachMenu = false; imagePicker.launch("image/*") }
                 ).forEach { (label, action) ->
@@ -620,7 +624,7 @@ fun AiChatScreen(
                         Text(text = label, fontSize = 15.sp, color = Color.Black)
                     }
                 }
-                Text(text = "Tip: for Generate / Edit, type your description in the message box, then tap Send. The Worker must handle [GENERATE_IMAGE] / [EDIT_IMAGE] / [CONVERT_DOCUMENT] prefixes.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
+                Text(text = "Documents are uploaded securely to the Worker for reading and analysis. Supported: PDF, DOCX, XLSX, PPTX, TXT, Markdown, CSV, JSON and XML. Office and PDF files: up to 8 MB. Text files: up to 1 MB.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
                 Spacer(modifier = Modifier.size(24.dp))
             }
         }
