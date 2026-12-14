@@ -49,6 +49,29 @@ private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""",
 private val VERIFY_REGEX = Regex("""(?i)\b(verify|fact.?check|debunk|is this true|is this real|confirm this|is it true)\b""")
 private val WEB_REGEX = Regex("""(?i)\b(latest|today|current|breaking|news|price|election|president|minister|government|malawi|lilongwe|blantyre|this week|yesterday|stock|weather|exchange rate|recently|announced)\b""")
 
+// Worker /bible/chapter expects 3-letter code: GEN, EXO, JHN, etc.
+// BookCatalog has no code() - it has name()/key()/id() only, so map id -> code here.
+private val BOOK_CODE_BY_ID = mapOf(
+    1 to "GEN", 2 to "EXO", 3 to "LEV", 4 to "NUM", 5 to "DEU",
+    6 to "JOS", 7 to "JDG", 8 to "RUT", 9 to "1SA", 10 to "2SA",
+    11 to "1KI", 12 to "2KI", 13 to "1CH", 14 to "2CH", 15 to "EZR",
+    16 to "NEH", 17 to "EST", 18 to "JOB", 19 to "PSA", 20 to "PRO",
+    21 to "ECC", 22 to "SNG", 23 to "ISA", 24 to "JER", 25 to "LAM",
+    26 to "EZK", 27 to "DAN", 28 to "HOS", 29 to "JOL", 30 to "AMO",
+    31 to "OBA", 32 to "JON", 33 to "MIC", 34 to "NAM", 35 to "HAB",
+    36 to "ZEP", 37 to "HAG", 38 to "ZEC", 39 to "MAL",
+    40 to "MAT", 41 to "MRK", 42 to "LUK", 43 to "JHN", 44 to "ACT",
+    45 to "ROM", 46 to "1CO", 47 to "2CO", 48 to "GAL", 49 to "EPH",
+    50 to "PHP", 51 to "COL", 52 to "1TH", 53 to "2TH", 54 to "1TI",
+    55 to "2TI", 56 to "TIT", 57 to "PHM", 58 to "HEB", 59 to "JAS",
+    60 to "1PE", 61 to "2PE", 62 to "1JN", 63 to "2JN", 64 to "3JN",
+    65 to "JUD", 66 to "REV"
+)
+
+private fun bookCodeForId(bookId: Int): String {
+    return BOOK_CODE_BY_ID[bookId] ?: BookCatalog.name(bookId).take(3).uppercase()
+}
+
 data class ChatMessage(
     val id: String = System.currentTimeMillis().toString() + "_" + (0..99999).random(),
     val text: String,
@@ -380,10 +403,10 @@ class ChatViewModel(
             readTimeout = 90000
         }
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+        val responseCode = conn.responseCode
+        val text = if (responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
         val json = if (text.isBlank()) JSONObject() else JSONObject(text)
-        if (code !in 200..299) throw Exception(json.optString("error", "Worker $path failed: $code"))
+        if (responseCode !in 200..299) throw Exception(json.optString("error", "Worker $path failed: $responseCode"))
         json
     }
 
@@ -595,9 +618,10 @@ class ChatViewModel(
     }
 
     // FIXED: Worker /bible/chapter returns { ok, chapterData: { verses / content } }
+    // FIXED: BookCatalog has no code() - use bookCodeForId() above.
     private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
         try {
-            val bookCode = BookCatalog.code(bookId) // e.g. JHN, GEN - Worker expects 3-letter code
+            val bookCode = bookCodeForId(bookId) // e.g. JHN, GEN - Worker expects 3-letter code
             val urlStr = "$WORKER_BASE/bible/chapter?translation=" + URLEncoder.encode(translation, "UTF-8") +
                 "&book=" + URLEncoder.encode(bookCode, "UTF-8") + "&chapter=$chapter"
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -609,8 +633,8 @@ class ChatViewModel(
                 instanceFollowRedirects = true
                 useCaches = false
             }
-            val code = conn.responseCode
-            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else return@withContext emptyList()
+            val responseCode = conn.responseCode
+            val text = if (responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else return@withContext emptyList()
             if (text.isBlank()) return@withContext emptyList()
             val json = JSONObject(text)
             // Worker shape: { ok, chapterData: { verses: [...] } } OR { chapterData: { content: [...] } }
