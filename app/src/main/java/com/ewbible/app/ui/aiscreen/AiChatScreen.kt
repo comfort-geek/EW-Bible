@@ -383,7 +383,7 @@ fun AiChatScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(
                 ImageDecoder.createSource(context.contentResolver, uri)
-            ) { decoder, info ->
+            ) { decoder, info, _ ->
                 val w = info.size.width
                 val h = info.size.height
                 val maxSide = 1280
