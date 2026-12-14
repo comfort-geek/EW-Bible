@@ -1,3 +1,4 @@
+
 package com.ewbible.app.ui.components
 
 import androidx.compose.foundation.background
@@ -14,6 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -61,19 +68,35 @@ fun HomeScreen(
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val selectedTab = homeState.selectedTab
     val currentRef = homeState.currentRef
+
     var showAiChat by remember { mutableStateOf(false) }
+
     val bibleListState = rememberLazyListState()
-    val onSelectBible = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.BIBLE) } }
-    val onSelectOpenEW = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.OPEN_EW) } }
-    val onSelectSearch = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SEARCH) } }
-    val onSelectSettings = remember(homeViewModel) { { homeViewModel.selectTab(HomeTab.SETTINGS) } }
-    val onBackFromAi = remember { { showAiChat = false } }
-    val onOpenAiFromSettings = remember(onAskAiClick) {
+
+    val onSelectBible = remember(homeViewModel) {
+        { homeViewModel.selectTab(HomeTab.BIBLE) }
+    }
+    val onSelectOpenEW = remember(homeViewModel) {
+        { homeViewModel.selectTab(HomeTab.OPEN_EW) }
+    }
+    val onSelectSearch = remember(homeViewModel) {
+        { homeViewModel.selectTab(HomeTab.SEARCH) }
+    }
+    val onSelectSettings = remember(homeViewModel) {
+        { homeViewModel.selectTab(HomeTab.SETTINGS) }
+    }
+
+    val onOpenAi = remember(onAskAiClick) {
         {
             showAiChat = true
             onAskAiClick()
         }
     }
+
+    val onBackFromAi = remember {
+        { showAiChat = false }
+    }
+
     if (showAiChat) {
         AiChatScreen(
             viewModel = chatViewModel,
@@ -83,7 +106,9 @@ fun HomeScreen(
         )
         return
     }
+
     val bg = MaterialTheme.colorScheme.background
+
     Scaffold(
         modifier = modifier,
         containerColor = bg,
@@ -93,6 +118,7 @@ fun HomeScreen(
                 onSelectBible = onSelectBible,
                 onSelectOpenEW = onSelectOpenEW,
                 onSelectSearch = onSelectSearch,
+                onAskAiClick = onOpenAi,
                 onSelectSettings = onSelectSettings
             )
         }
@@ -113,7 +139,7 @@ fun HomeScreen(
                 dao = dao,
                 googleAuth = googleAuth,
                 syncManager = syncManager,
-                onAskAiClick = onOpenAiFromSettings
+                onAskAiClick = onOpenAi
             )
         }
     }
@@ -132,14 +158,32 @@ private fun HomeContent(
     syncManager: SyncManager?,
     onAskAiClick: () -> Unit
 ) {
-    val fontSizeFlow = remember(preferences) { preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE) }
-    val fontSize by fontSizeFlow.collectAsStateWithLifecycle(initialValue = AppPreferences.DEFAULT_FONT_SIZE)
-    val onReadBible = remember(homeViewModel) { { ref: String -> homeViewModel.openVerseRef(ref) } }
-    val onSearch: suspend (String) -> List<BibleEntity> = remember(homeViewModel) {
-        { q: String -> homeViewModel.searchVerses(q) }
+    val fontSizeFlow = remember(preferences) {
+        preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
-    val onResultClick = remember(homeViewModel) { { verse: BibleEntity -> homeViewModel.openVerse(verse) } }
-    val onOpenChapter = remember(homeViewModel) { { bookId: Int, chapter: Int -> homeViewModel.openChapter(bookId, chapter) } }
+
+    val fontSize by fontSizeFlow.collectAsStateWithLifecycle(
+        initialValue = AppPreferences.DEFAULT_FONT_SIZE
+    )
+
+    val onReadBible = remember(homeViewModel) {
+        { ref: String -> homeViewModel.openVerseRef(ref) }
+    }
+
+    val onSearch: suspend (String) -> List<BibleEntity> = remember(homeViewModel) {
+        { query: String -> homeViewModel.searchVerses(query) }
+    }
+
+    val onResultClick = remember(homeViewModel) {
+        { verse: BibleEntity -> homeViewModel.openVerse(verse) }
+    }
+
+    val onOpenChapter = remember(homeViewModel) {
+        { bookId: Int, chapter: Int ->
+            homeViewModel.openChapter(bookId, chapter)
+        }
+    }
+
     when (selectedTab) {
         HomeTab.BIBLE -> {
             BibleTab(
@@ -148,6 +192,7 @@ private fun HomeContent(
                 listState = bibleListState
             )
         }
+
         HomeTab.OPEN_EW -> {
             OpenEWTab(
                 viewModel = openEWViewModel,
@@ -155,16 +200,17 @@ private fun HomeContent(
                 fontSizeSp = fontSize
             )
         }
+
         HomeTab.SEARCH -> {
             SearchTab(
                 onSearch = onSearch,
                 onResultClick = onResultClick
             )
         }
+
         HomeTab.SETTINGS -> {
             SettingsScreen(
                 onOpenChapter = onOpenChapter,
-                onAskAiClick = onAskAiClick,
                 preferences = preferences,
                 dao = dao,
                 googleAuth = googleAuth,
@@ -180,21 +226,89 @@ private fun HomeBottomBar(
     onSelectBible: () -> Unit,
     onSelectOpenEW: () -> Unit,
     onSelectSearch: () -> Unit,
+    onAskAiClick: () -> Unit,
     onSelectSettings: () -> Unit
 ) {
     val surface = MaterialTheme.colorScheme.surface
     val dividerColor = MaterialTheme.colorScheme.surfaceVariant
-    Box(modifier = Modifier.fillMaxWidth().background(surface)) {
+
+    var showMoreMenu by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(surface)
+    ) {
         Column {
-            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(dividerColor))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(dividerColor)
+            )
+
             Row(
-                modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .padding(horizontal = 5.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BottomTab("Bible", selectedTab == HomeTab.BIBLE, onSelectBible)
-                BottomTab("Open EW", selectedTab == HomeTab.OPEN_EW, onSelectOpenEW)
-                BottomTab("Search", selectedTab == HomeTab.SEARCH, onSelectSearch)
-                BottomTab("Settings", selectedTab == HomeTab.SETTINGS, onSelectSettings)
+                BottomTab(
+                    title = "Bible",
+                    selected = selectedTab == HomeTab.BIBLE,
+                    onClick = onSelectBible
+                )
+
+                BottomTab(
+                    title = "Open EW",
+                    selected = selectedTab == HomeTab.OPEN_EW,
+                    onClick = onSelectOpenEW
+                )
+
+                BottomTab(
+                    title = "Search",
+                    selected = selectedTab == HomeTab.SEARCH,
+                    onClick = onSelectSearch
+                )
+
+                BottomTab(
+                    title = "Ask A-Z",
+                    selected = false,
+                    onClick = onAskAiClick
+                )
+
+                Box(
+                    modifier = Modifier.weight(0.65f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconButton(
+                        onClick = { showMoreMenu = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options",
+                            tint = if (selectedTab == HomeTab.SETTINGS) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            onClick = {
+                                showMoreMenu = false
+                                onSelectSettings()
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -211,22 +325,27 @@ private fun RowScope.BottomTab(
     val selectedText = MaterialTheme.colorScheme.onPrimaryContainer
     val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
     val interactionSource = remember { MutableInteractionSource() }
+
     Box(
         modifier = Modifier
             .weight(1f)
             .height(44.dp)
             .padding(horizontal = 2.dp)
             .clip(shape)
-            .background(if (selected) selectedBg else Color.Transparent)
+            .background(
+                if (selected) selectedBg else Color.Transparent
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
-            ) { onClick() },
+            ) {
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = if (selected) selectedText else unselectedText,
             maxLines = 1,
@@ -234,4 +353,3 @@ private fun RowScope.BottomTab(
         )
     }
 }
-
