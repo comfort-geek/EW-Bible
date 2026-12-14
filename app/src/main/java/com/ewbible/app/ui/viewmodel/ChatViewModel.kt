@@ -660,4 +660,4 @@ $summaryText""".trimIndent()
         val bookId = runCatching { BookCatalog.id(nameRaw) }.getOrNull() ?: return null
         return ParsedRef(bookId, BookCatalog.name(bookId), chapter, verseFrom, verseTo)
     }
-}d
+}
