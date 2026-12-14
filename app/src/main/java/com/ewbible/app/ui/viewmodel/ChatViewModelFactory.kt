@@ -12,15 +12,21 @@ class ChatViewModelFactory(
     private val syncManager: SyncManager? = null
 ) : ViewModelProvider.Factory {
 
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(ChatViewModel::class.java)) {
-            return ChatViewModel(
-                bibleDao = dao,
-                aiRepository = aiRepository,
-                syncManager = syncManager
-            ) as T
+    override fun <T : ViewModel> create(
+        modelClass: Class<T>
+    ): T {
+        if (modelClass == ChatViewModel::class.java) {
+            return modelClass.cast(
+                ChatViewModel(
+                    bibleDao = dao,
+                    aiRepository = aiRepository,
+                    syncManager = syncManager
+                )
+            )
         }
-        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+
+        throw IllegalArgumentException(
+            "Unknown ViewModel class: ${modelClass.name}"
+        )
     }
 }
