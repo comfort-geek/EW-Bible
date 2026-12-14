@@ -80,7 +80,6 @@ private val PopupCardWhite = Color.White
 private val PopupTextDark = Color(0xFF202124)
 private val PopupTextSecondary = Color(0xFF616161)
 private val PopupButtonBlue = Color(0xFF1565C0)
-private val PopupButtonBlueDark = Color(0xFF0D47A1)
 
 private val VERSE_REGEX: Regex by lazy {
     val names = BookCatalog.allNamesForRegex()
@@ -226,7 +225,7 @@ fun OpenEWTab(
     }
 
     // -----------------------------------------------------
-    // WHITE VERSE POPUP WITH BLUE ACTION BUTTON
+    // COMPACT VERSE POPUP
     // -----------------------------------------------------
 
     if (selectedVerse != null) {
@@ -251,13 +250,13 @@ fun OpenEWTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(PopupCardWhite)
-                        .padding(top = 12.dp),
+                        .padding(top = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(
-                                width = 36.dp,
+                                width = 34.dp,
                                 height = 4.dp
                             )
                             .clip(RoundedCornerShape(2.dp))
@@ -266,68 +265,57 @@ fun OpenEWTab(
                 }
             },
             shape = RoundedCornerShape(
-                topStart = 22.dp,
-                topEnd = 22.dp
+                topStart = 20.dp,
+                topEnd = 20.dp
             )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.60f)
+                    .fillMaxHeight(0.48f)
                     .background(PopupCardWhite)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp)
             ) {
-                // Popup title
+                // Simple reference title.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            "BIBLE REFERENCE",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp,
-                            color = PopupTextSecondary
-                        )
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            text = displayName,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PopupTextDark
-                        )
-                    }
+                    Text(
+                        text = displayName,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PopupTextDark
+                    )
 
                     IconButton(
                         onClick = {
                             selectedVerse = null
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            Icons.Default.Close,
+                            imageVector = Icons.Default.Close,
                             contentDescription = "Close",
                             tint = PopupTextDark
                         )
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Verse content
+                // Verse content gets most of the available space.
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFFF5F5F5))
-                        .padding(14.dp)
+                        .padding(12.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -337,9 +325,9 @@ fun OpenEWTab(
                         when {
                             popupLoading -> {
                                 Text(
-                                    "Loading verse...",
+                                    text = "Loading verse...",
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.5f).sp,
+                                    lineHeight = (fontSizeSp * 1.45f).sp,
                                     color = PopupTextSecondary
                                 )
                             }
@@ -348,7 +336,7 @@ fun OpenEWTab(
                                 Text(
                                     text = popupText!!,
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.5f).sp,
+                                    lineHeight = (fontSizeSp * 1.45f).sp,
                                     color = PopupTextDark,
                                     fontWeight = FontWeight.Normal
                                 )
@@ -358,7 +346,7 @@ fun OpenEWTab(
                                 Text(
                                     text = "Verse not found. Open the Bible to read $displayName in its full context.",
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.5f).sp,
+                                    lineHeight = (fontSizeSp * 1.45f).sp,
                                     color = PopupTextSecondary
                                 )
                             }
@@ -366,9 +354,8 @@ fun OpenEWTab(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // Blue button on white popup
                 Button(
                     onClick = {
                         val toOpen = displayName
@@ -377,18 +364,17 @@ fun OpenEWTab(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PopupButtonBlue,
                         contentColor = Color.White
                     )
                 ) {
                     Text(
-                        "Open Bible",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        text = "Open Bible",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -429,7 +415,6 @@ fun OpenEWTab(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Refined permanent header
             OpenEWHeader(
                 bookName = state.bookName,
                 chapter = state.chapter,
@@ -625,7 +610,7 @@ fun OpenEWTab(
 }
 
 // ---------------------------------------------------------
-// REFINED OPEN EW HEADER
+// SIMPLE OPEN EW HEADER
 // ---------------------------------------------------------
 
 @Composable
@@ -634,56 +619,22 @@ private fun OpenEWHeader(
     chapter: Int,
     onBg: Color
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .padding(
                 horizontal = 20.dp,
-                vertical = 15.dp
-            )
+                vertical = 13.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "OPEN EW COMMENTARY",
-            fontSize = 10.sp,
+            text = "$bookName $chapter",
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            color = MaterialTheme.colorScheme.primary
+            color = onBg
         )
-
-        Spacer(Modifier.height(5.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                bookName,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = onBg
-            )
-
-            Spacer(Modifier.width(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer
-                    )
-                    .padding(
-                        horizontal = 11.dp,
-                        vertical = 5.dp
-                    )
-            ) {
-                Text(
-                    chapter.toString(),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
     }
 }
 
@@ -734,7 +685,7 @@ private fun buildSpanned(
 }
 
 // ---------------------------------------------------------
-// ANIMATED BOOK PICKER DRAWER
+// COMPACT BOOK PICKER DRAWER
 // ---------------------------------------------------------
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -779,7 +730,7 @@ private fun BookPickerDialog(
             modifier = Modifier.fillMaxSize()
         ) {
             val drawerWidth =
-                (maxWidth * 0.82f).coerceAtMost(340.dp)
+                (maxWidth * 0.76f).coerceAtMost(310.dp)
 
             val drawerOffset by animateDpAsState(
                 targetValue = if (drawerVisible) {
@@ -795,7 +746,7 @@ private fun BookPickerDialog(
                 drawerVisible = true
             }
 
-            // Backdrop
+            // Backdrop.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -807,7 +758,7 @@ private fun BookPickerDialog(
                     }
             )
 
-            // Sliding drawer
+            // Sliding drawer.
             Box(
                 modifier = Modifier
                     .width(drawerWidth)
@@ -815,8 +766,8 @@ private fun BookPickerDialog(
                     .offset(x = drawerOffset)
                     .clip(
                         RoundedCornerShape(
-                            topEnd = 22.dp,
-                            bottomEnd = 22.dp
+                            topEnd = 20.dp,
+                            bottomEnd = 20.dp
                         )
                     )
                     .background(surface)
@@ -838,131 +789,94 @@ private fun BookPickerDialog(
                         )
                     }
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize()
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        top = 10.dp,
+                        bottom = 24.dp
+                    )
                 ) {
-                    // Drawer heading
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(surfaceVariant)
-                            .padding(
-                                horizontal = 18.dp,
-                                vertical = 20.dp
-                            )
-                    ) {
+                    // First content in drawer.
+                    item(contentType = "header") {
                         Text(
-                            "HOLY BIBLE",
+                            text = "OLD TESTAMENT",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp,
-                            color = primary
-                        )
-
-                        Spacer(Modifier.height(5.dp))
-
-                        Text(
-                            "Choose a chapter",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = onBg
-                        )
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            "Select a book and chapter to read",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            letterSpacing = 1.1.sp,
+                            color = primary,
+                            modifier = Modifier.padding(
+                                top = 2.dp,
+                                bottom = 8.dp,
+                                start = 4.dp
+                            )
                         )
                     }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        item(contentType = "header") {
-                            Text(
-                                "OLD TESTAMENT",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = primary,
-                                modifier = Modifier.padding(
-                                    top = 18.dp,
-                                    bottom = 8.dp
-                                )
-                            )
-                        }
+                    items(
+                        oldTestament,
+                        key = { it.id },
+                        contentType = { "book" }
+                    ) { book ->
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = {
+                                expandedBookId =
+                                    if (expandedBookId == book.id) {
+                                        -1
+                                    } else {
+                                        book.id
+                                    }
+                            },
+                            onPickChapter = onPickChapter
+                        )
+                    }
 
-                        items(
-                            oldTestament,
-                            key = { it.id },
-                            contentType = { "book" }
-                        ) { book ->
-                            BookRow(
-                                book = book,
-                                expanded = expandedBookId == book.id,
-                                currentBookId = currentBookId,
-                                currentChapter = currentChapter,
-                                onBg = onBg,
-                                surfaceVariant = surfaceVariant,
-                                primary = primary,
-                                onToggle = {
-                                    expandedBookId =
-                                        if (expandedBookId == book.id) {
-                                            -1
-                                        } else {
-                                            book.id
-                                        }
-                                },
-                                onPickChapter = onPickChapter
+                    item(contentType = "header") {
+                        Text(
+                            text = "NEW TESTAMENT",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.1.sp,
+                            color = primary,
+                            modifier = Modifier.padding(
+                                top = 16.dp,
+                                bottom = 8.dp,
+                                start = 4.dp
                             )
-                        }
+                        )
+                    }
 
-                        item(contentType = "header") {
-                            Text(
-                                "NEW TESTAMENT",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = primary,
-                                modifier = Modifier.padding(
-                                    top = 18.dp,
-                                    bottom = 8.dp
-                                )
-                            )
-                        }
-
-                        items(
-                            newTestament,
-                            key = { it.id },
-                            contentType = { "book" }
-                        ) { book ->
-                            BookRow(
-                                book = book,
-                                expanded = expandedBookId == book.id,
-                                currentBookId = currentBookId,
-                                currentChapter = currentChapter,
-                                onBg = onBg,
-                                surfaceVariant = surfaceVariant,
-                                primary = primary,
-                                onToggle = {
-                                    expandedBookId =
-                                        if (expandedBookId == book.id) {
-                                            -1
-                                        } else {
-                                            book.id
-                                        }
-                                },
-                                onPickChapter = onPickChapter
-                            )
-                        }
-
-                        item {
-                            Spacer(Modifier.height(32.dp))
-                        }
+                    items(
+                        newTestament,
+                        key = { it.id },
+                        contentType = { "book" }
+                    ) { book ->
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = {
+                                expandedBookId =
+                                    if (expandedBookId == book.id) {
+                                        -1
+                                    } else {
+                                        book.id
+                                    }
+                            },
+                            onPickChapter = onPickChapter
+                        )
                     }
                 }
             }
@@ -971,7 +885,7 @@ private fun BookPickerDialog(
 }
 
 // ---------------------------------------------------------
-// BOOK ROW AND CHAPTER GRID
+// SIMPLE BOOK ROW AND CHAPTER GRID
 // ---------------------------------------------------------
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -993,28 +907,31 @@ private fun BookRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (expanded) {
+                        primary.copy(alpha = 0.09f)
+                    } else {
+                        Color.Transparent
+                    }
+                )
                 .clickable {
                     onToggle()
                 }
                 .padding(
                     horizontal = 10.dp,
-                    vertical = 13.dp
+                    vertical = 11.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                book.name,
+                text = book.name,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (expanded) primary else onBg,
-                modifier = Modifier.weight(1f)
-            )
-
-            Text(
-                if (expanded) "−" else "+",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (expanded) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.Medium
+                },
                 color = if (expanded) primary else onBg
             )
         }
@@ -1024,12 +941,12 @@ private fun BookRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = 8.dp,
-                        end = 8.dp,
-                        bottom = 12.dp
+                        start = 6.dp,
+                        end = 6.dp,
+                        bottom = 10.dp
                     ),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 for (chap in 1..book.chapters) {
                     val isCurrent =
@@ -1038,10 +955,14 @@ private fun BookRow(
 
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(
-                                if (isCurrent) primary else surfaceVariant
+                                if (isCurrent) {
+                                    primary
+                                } else {
+                                    surfaceVariant
+                                }
                             )
                             .clickable {
                                 onPickChapter(book.id, chap)
@@ -1049,7 +970,7 @@ private fun BookRow(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            chap.toString(),
+                            text = chap.toString(),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isCurrent) {
