@@ -373,9 +373,9 @@ class ChatViewModel(
         }
     }
 
-    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto") {
+    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto", fileBase64: String? = null, fileName: String = "", fileMime: String = "") {
         val q = question.trim()
-        if (q.isBlank() && image == null) return
+        if (q.isBlank() && image == null && fileBase64.isNullOrBlank()) return
         if (_state.value.isLoading) return
         val hasImage = image != null
         val useRef = when { ref.isNotBlank() -> ref.trim(); pendingScreenRef.isNotBlank() -> pendingScreenRef; bibleRef.isNotBlank() -> bibleRef; else -> _state.value.currentBibleRef }.trim()
@@ -441,15 +441,33 @@ class ChatViewModel(
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
             val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
+            // Image generation/editing must use the image provider priority, even
+            // when no source bitmap is attached (generation has no input image).
+            val isImageAction = q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]")
+            val isImageRequest = hasImage || isImageAction
+            val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) {
+                preferredProvider(isImageRequest)
+            } else ""
             val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) {
-                val p = preferredProvider(hasImage)
-                defaultModelFor(p)
+                defaultModelFor(resolvedProvider)
             } else model
             val aiBuilder = StringBuilder(4096)
             var lastEmitAt = 0L
             var lastEmitLen = 0
             try {
-                aiRepository.askStreaming(question = q, currentRef = activeRef, history = historyTail, image = image, biblePassage = biblePassage, translation = askedTrans, model = resolvedModel).collect { chunk ->
+                aiRepository.askStreaming(
+                    question = q,
+                    currentRef = activeRef,
+                    history = historyTail,
+                    image = image,
+                    biblePassage = biblePassage,
+                    translation = askedTrans,
+                    model = resolvedModel,
+                    provider = resolvedProvider,
+                    fileBase64 = fileBase64,
+                    fileName = fileName,
+                    fileMime = fileMime
+                ).collect { chunk ->
                     if (chunk.isEmpty()) return@collect
                     aiBuilder.append(chunk)
                     val now = System.currentTimeMillis()
@@ -492,7 +510,6 @@ class ChatViewModel(
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json, */*")
-                setRequestProperty("X-App-Id", "ew-bible-v1")
                 connectTimeout = 10000
                 readTimeout = 30000
                 instanceFollowRedirects = true
