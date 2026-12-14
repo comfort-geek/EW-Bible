@@ -7,8 +7,12 @@ import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.CommentaryHelper
 import com.ewbible.app.logcat.CrashReporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -35,11 +39,16 @@ data class ParsedVerseRef(
     val verseTo: Int
 ) {
     val displayName: String
-        get() = if (verseFrom == verseTo) "$bookName $chapter:$verseFrom"
-        else "$bookName $chapter:$verseFrom-$verseTo"
+        get() = if (verseFrom == verseTo) {
+            "$bookName $chapter:$verseFrom"
+        } else {
+            "$bookName $chapter:$verseFrom-$verseTo"
+        }
 }
 
-private val VERSE_REF_REGEX = Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
+private val VERSE_REF_REGEX =
+    Regex("""^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$""")
+
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 class OpenEWViewModel(
@@ -52,157 +61,398 @@ class OpenEWViewModel(
 
     private var loadJob: Job? = null
     private val loadSeq = AtomicInteger(0)
+
     private var loadedKey: Pair<Int, Int>? = null
     private var savedKey: Pair<Int, Int>? = null
-    private var preloadJob: Job? = null
 
-    private val verseCache = object : LinkedHashMap<String, String?>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>): Boolean {
-            return size > 500
+    // ---------------------------------------------------------
+    // COMMENTARY CACHE
+    // ---------------------------------------------------------
+
+    private val commentaryCache =
+        object : LinkedHashMap<Pair<Int, Int>, String>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<Pair<Int, Int>, String>
+            ): Boolean = size > 4
+        }
+
+    private val commentaryCacheLock = Any()
+
+    private fun getCachedCommentary(
+        bookId: Int,
+        chapter: Int
+    ): String? {
+        return synchronized(commentaryCacheLock) {
+            commentaryCache[bookId to chapter]
         }
     }
+
+    private fun cacheCommentary(
+        bookId: Int,
+        chapter: Int,
+        html: String
+    ) {
+        synchronized(commentaryCacheLock) {
+            commentaryCache[bookId to chapter] = html
+        }
+    }
+
+    // ---------------------------------------------------------
+    // VERSE CACHE
+    // ---------------------------------------------------------
+
+    private val verseCache =
+        object : LinkedHashMap<String, String?>(128, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, String?>
+            ): Boolean = size > 500
+        }
+
     private val verseCacheLock = Any()
-    private val verseInFlight = HashSet<String>()
+
+    // Shared requests prevent duplicate database queries.
+    private val verseInFlight =
+        HashMap<String, Deferred<String?>>()
 
     init {
         if (preferences == null) {
             loadChapter(1, 1)
         } else {
             viewModelScope.launch {
-                val last = runCatching { preferences.getLastOpenEWReading() }.getOrNull()
-                loadChapter(last?.bookId ?: 1, last?.chapter ?: 1)
+                try {
+                    val last = preferences.getLastOpenEWReading()
+                    loadChapter(
+                        last?.bookId ?: 1,
+                        last?.chapter ?: 1
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    CrashReporter.recordNonFatal(
+                        "Commentary-InitialPosition",
+                        e
+                    )
+                    loadChapter(1, 1)
+                }
             }
         }
     }
 
+    // ---------------------------------------------------------
+    // VERSE REFERENCE PARSING
+    // ---------------------------------------------------------
+
     fun parseVerseRef(ref: String): ParsedVerseRef? {
-        val cleaned = ref.trim().replace(WHITESPACE_REGEX, " ")
-        val match = VERSE_REF_REGEX.find(cleaned) ?: return null
+        val cleaned = ref.trim()
+            .replace(WHITESPACE_REGEX, " ")
+
+        val match = VERSE_REF_REGEX.matchEntire(cleaned)
+            ?: return null
+
         val bookPart = match.groupValues[1].trim()
-        val chapter = match.groupValues[2].toIntOrNull() ?: return null
-        val verseFrom = match.groupValues[3].toIntOrNull() ?: return null
-        val verseTo = match.groupValues[4].toIntOrNull() ?: verseFrom
-        if (verseTo < verseFrom) return null
+        val chapter = match.groupValues[2].toIntOrNull()
+            ?: return null
+        val verseFrom = match.groupValues[3].toIntOrNull()
+            ?: return null
+        val verseTo = match.groupValues[4]
+            .takeIf { it.isNotBlank() }
+            ?.toIntOrNull() ?: verseFrom
+
+        if (chapter < 1 || verseFrom < 1 || verseTo < verseFrom) {
+            return null
+        }
+
         val bookId = resolveBookId(bookPart) ?: return null
-        if (!BookCatalog.isValid(bookId, chapter)) return null
-        val bookName = BookCatalog.name(bookId)
-        return ParsedVerseRef(bookId, bookName, chapter, verseFrom, verseTo)
+
+        if (!BookCatalog.isValid(bookId, chapter)) {
+            return null
+        }
+
+        return ParsedVerseRef(
+            bookId = bookId,
+            bookName = BookCatalog.name(bookId),
+            chapter = chapter,
+            verseFrom = verseFrom,
+            verseTo = verseTo
+        )
     }
 
-    private fun resolveBookId(bookPart: String): Int? = BookCatalog.idOrNull(bookPart)
+    private fun resolveBookId(bookPart: String): Int? {
+        return BookCatalog.idOrNull(bookPart)
+    }
+
+    // ---------------------------------------------------------
+    // VERSE CACHE ACCESS
+    // ---------------------------------------------------------
 
     fun getCachedVerseText(ref: String): String? {
-        synchronized(verseCacheLock) {
-            if (verseCache.containsKey(ref)) return verseCache[ref]
+        return synchronized(verseCacheLock) {
+            verseCache[ref]
         }
-        return null
     }
 
     fun hasCachedVerseText(ref: String): Boolean {
-        synchronized(verseCacheLock) { return verseCache.containsKey(ref) }
+        return synchronized(verseCacheLock) {
+            verseCache.containsKey(ref)
+        }
     }
 
+    /**
+     * Multiple callers requesting the same reference share
+     * one database operation instead of returning null.
+     */
     suspend fun getVerseText(ref: String): String? {
+
+        lateinit var request: Deferred<String?>
+
         synchronized(verseCacheLock) {
-            if (verseCache.containsKey(ref)) return verseCache[ref]
-            if (verseInFlight.contains(ref)) return null
-            verseInFlight.add(ref)
-        }
-        return try {
-            val parsed = parseVerseRef(ref) ?: return null
-            val verses = withContext(Dispatchers.IO) {
-                dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
+
+            if (verseCache.containsKey(ref)) {
+                return verseCache[ref]
             }
-            val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
-            synchronized(verseCacheLock) {
-                verseInFlight.remove(ref)
-                verseCache[ref] = text
+
+            val existing = verseInFlight[ref]
+
+            if (existing != null) {
+                request = existing
+            } else {
+                request = viewModelScope.async(
+                    context = Dispatchers.IO,
+                    start = CoroutineStart.LAZY
+                ) {
+                    try {
+                        val parsed = parseVerseRef(ref)
+                            ?: return@async null
+
+                        val verses = dao.getVerseRange(
+                            parsed.bookId,
+                            parsed.chapter,
+                            parsed.verseFrom,
+                            parsed.verseTo
+                        )
+
+                        val text = if (verses.isEmpty()) {
+                            null
+                        } else {
+                            verses.joinToString(" ") {
+                                "${it.verse}. ${it.text}"
+                            }
+                        }
+
+                        synchronized(verseCacheLock) {
+                            verseCache[ref] = text
+                        }
+
+                        text
+
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        CrashReporter.recordNonFatal(
+                            "Commentary-VersePopup",
+                            e
+                        )
+                        null
+                    } finally {
+                        synchronized(verseCacheLock) {
+                            if (verseInFlight[ref] === request) {
+                                verseInFlight.remove(ref)
+                            }
+                        }
+                    }
+                }
+
+                verseInFlight[ref] = request
             }
-            text
-        } catch (e: Exception) {
-            synchronized(verseCacheLock) { verseInFlight.remove(ref) }
-            CrashReporter.recordNonFatal("Commentary-VersePopup", e)
-            null
         }
+
+        request.start()
+        return request.await()
     }
+
+    // ---------------------------------------------------------
+    // VERSE PRELOADING
+    // ---------------------------------------------------------
 
     fun preloadVerseRefs(refs: List<String>) {
         if (refs.isEmpty()) return
-        preloadJob?.cancel()
-        preloadJob = viewModelScope.launch(Dispatchers.IO) {
-            for (ref in refs.distinct()) {
-                synchronized(verseCacheLock) {
-                    if (verseCache.containsKey(ref) || verseInFlight.contains(ref)) continue
-                    verseInFlight.add(ref)
-                }
-                try {
-                    val parsed = parseVerseRef(ref) ?: continue
-                    val verses = dao.getVerseRange(parsed.bookId, parsed.chapter, parsed.verseFrom, parsed.verseTo)
-                    val text = if (verses.isEmpty()) null else verses.joinToString(" ") { "${it.verse}. ${it.text}" }
-                    synchronized(verseCacheLock) {
-                        verseInFlight.remove(ref)
-                        verseCache[ref] = text
+
+        viewModelScope.launch(Dispatchers.IO) {
+            // Small batches avoid overwhelming Room.
+            refs.distinct().chunked(4).forEach { batch ->
+
+                batch.forEach { ref ->
+                    try {
+                        getVerseText(ref)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A failed preload should not stop other references.
                     }
-                } catch (_: Exception) {
-                    synchronized(verseCacheLock) { verseInFlight.remove(ref) }
                 }
             }
         }
     }
 
+    // ---------------------------------------------------------
+    // COMMENTARY CHAPTER LOADING
+    // ---------------------------------------------------------
+
     fun loadChapter(bookId: Int, chapter: Int) {
+
         if (!BookCatalog.isValid(bookId, chapter)) {
-            val e = IllegalArgumentException("Invalid bookId=$bookId chapter=$chapter")
-            CrashReporter.bibleLog("COMMENTARY LOAD FAILED - INVALID bookId=$bookId chapter=$chapter")
-            CrashReporter.recordNonFatal("CommentaryLoad", e)
-            _state.update { it.copy(isLoading = false, error = "Invalid book/chapter") }
-            return
-        }
-        val key = bookId to chapter
-        val current = _state.value
-        if (loadedKey == key && current.bookId == bookId && current.chapter == chapter && current.html.isNotBlank() && !current.isLoading) return
-        val seq = loadSeq.incrementAndGet()
-        if (savedKey != key) {
-            savedKey = key
-            preferences?.let { prefs ->
-                viewModelScope.launch {
-                    runCatching { prefs.saveOpenEWPosition(bookId, chapter) }
-                }
-            }
-        }
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            val bookName = BookCatalog.name(bookId)
-            val totalChapters = BookCatalog.chapters(bookId)
-            CrashReporter.setState(bookName, chapter, "Commentary", -1)
-            CrashReporter.breadcrumb("COMMENTARY: loading book=$bookName ($bookId) chapter=$chapter")
+            // Invalidate an older request before displaying the error.
+            loadSeq.incrementAndGet()
+            loadJob?.cancel()
+
+            val error = IllegalArgumentException(
+                "Invalid bookId=$bookId chapter=$chapter"
+            )
+
+            CrashReporter.bibleLog(
+                "COMMENTARY LOAD FAILED - INVALID bookId=$bookId chapter=$chapter"
+            )
+
+            CrashReporter.recordNonFatal(
+                "CommentaryLoad",
+                error
+            )
+
             _state.update {
                 it.copy(
-                    bookId = bookId,
-                    bookName = bookName,
-                    chapter = chapter,
-                    totalChapters = totalChapters,
-                    isLoading = true,
-                    error = null
+                    isLoading = false,
+                    error = "Invalid book/chapter"
                 )
             }
+
+            return
+        }
+
+        val key = bookId to chapter
+        val current = _state.value
+
+        if (loadedKey == key &&
+            current.bookId == bookId &&
+            current.chapter == chapter &&
+            current.html.isNotBlank() &&
+            !current.isLoading
+        ) {
+            return
+        }
+
+        if (current.bookId == bookId &&
+            current.chapter == chapter &&
+            current.isLoading
+        ) {
+            return
+        }
+
+        val seq = loadSeq.incrementAndGet()
+
+        // Cancel the previous chapter request.
+        loadJob?.cancel()
+
+        savePosition(bookId, chapter)
+
+        val bookName = BookCatalog.name(bookId)
+        val totalChapters = BookCatalog.chapters(bookId)
+
+        // Cached commentary can be displayed immediately.
+        val cached = getCachedCommentary(bookId, chapter)
+
+        if (!cached.isNullOrBlank()) {
+            loadedKey = key
+
+            _state.value = OpenEWState(
+                bookId = bookId,
+                bookName = bookName,
+                chapter = chapter,
+                totalChapters = totalChapters,
+                html = cached,
+                isLoading = false,
+                error = null
+            )
+
+            preloadNext(bookId, chapter, totalChapters)
+            return
+        }
+
+        loadedKey = null
+
+        CrashReporter.setState(
+            bookName,
+            chapter,
+            "Commentary",
+            -1
+        )
+
+        CrashReporter.breadcrumb(
+            "COMMENTARY: loading book=$bookName ($bookId) chapter=$chapter"
+        )
+
+        _state.value = OpenEWState(
+            bookId = bookId,
+            bookName = bookName,
+            chapter = chapter,
+            totalChapters = totalChapters,
+            html = "",
+            isLoading = true,
+            error = null
+        )
+
+        loadJob = viewModelScope.launch {
+
             try {
-                val html: String? = withContext(Dispatchers.IO) {
-                    val compressed = dao.getCommentaryCompressed(bookId, chapter)
-                    if (compressed == null || compressed.isEmpty()) return@withContext null
-                    val decoded = CommentaryHelper.getHtmlCommentary(bookId, chapter, compressed)
-                    if (decoded.isBlank()) null else decoded
+                // Database retrieval runs on IO.
+                val compressed = withContext(Dispatchers.IO) {
+                    dao.getCommentaryCompressed(bookId, chapter)
                 }
+
                 if (loadSeq.get() != seq) return@launch
-                if (html == null) {
-                    loadedKey = null
-                    _state.update { it.copy(isLoading = false, html = "", error = "No commentary found for $bookName $chapter") }
+
+                if (compressed.isNullOrEmpty()) {
+                    showMissingCommentary(
+                        seq,
+                        bookName,
+                        chapter
+                    )
                     return@launch
                 }
-                CrashReporter.bibleLog("COMMENTARY LOADED book=$bookName chapter=$chapter htmlChars=${html.length}")
+
+                // Decompression / HTML generation runs off the main thread.
+                val html = withContext(Dispatchers.Default) {
+                    CommentaryHelper.getHtmlCommentary(
+                        bookId,
+                        chapter,
+                        compressed
+                    )
+                }
+
+                if (loadSeq.get() != seq) return@launch
+
+                if (html.isBlank()) {
+                    showMissingCommentary(
+                        seq,
+                        bookName,
+                        chapter
+                    )
+                    return@launch
+                }
+
+                cacheCommentary(
+                    bookId,
+                    chapter,
+                    html
+                )
+
                 loadedKey = key
-                _state.update {
-                    it.copy(
+
+                CrashReporter.bibleLog(
+                    "COMMENTARY LOADED book=$bookName chapter=$chapter htmlChars=${html.length}"
+                )
+
+                if (loadSeq.get() == seq) {
+                    _state.value = OpenEWState(
                         bookId = bookId,
                         bookName = bookName,
                         chapter = chapter,
@@ -211,36 +461,151 @@ class OpenEWViewModel(
                         isLoading = false,
                         error = null
                     )
-                }
-                try {
-                    CommentaryHelper.preloadNext(
-                        scope = viewModelScope,
-                        currentBookId = bookId,
-                        currentChapter = chapter,
-                        totalChapters = totalChapters,
-                        loader = { b, c ->
-                            withContext(Dispatchers.IO) { dao.getCommentaryCompressed(b, c) }
-                        }
+
+                    preloadNext(
+                        bookId,
+                        chapter,
+                        totalChapters
                     )
-                } catch (e: Exception) {
-                    CrashReporter.bibleLog("COMMENTARY PRELOAD FAILED book=$bookName chapter=$chapter error=${e.message}")
-                    CrashReporter.recordNonFatal("CommentaryPreload", e)
                 }
+
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (loadSeq.get() != seq) return@launch
-                CrashReporter.bibleLog("COMMENTARY LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}")
-                CrashReporter.recordNonFatal("CommentaryLoad", e)
-                _state.update { it.copy(isLoading = false, html = "", error = "Failed to load commentary: ${e.message}") }
+
+                if (loadSeq.get() != seq) {
+                    return@launch
+                }
+
+                CrashReporter.bibleLog(
+                    "COMMENTARY LOAD FAILED book=$bookName ($bookId) chapter=$chapter error=${e.message}"
+                )
+
+                CrashReporter.recordNonFatal(
+                    "CommentaryLoad",
+                    e
+                )
+
+                _state.update {
+                    if (loadSeq.get() == seq) {
+                        it.copy(
+                            isLoading = false,
+                            html = "",
+                            error = "Failed to load commentary: ${e.message ?: "Unknown error"}"
+                        )
+                    } else {
+                        it
+                    }
+                }
             }
         }
     }
 
+    private fun showMissingCommentary(
+        seq: Int,
+        bookName: String,
+        chapter: Int
+    ) {
+        if (loadSeq.get() != seq) return
+
+        loadedKey = null
+
+        _state.update {
+            if (loadSeq.get() == seq) {
+                it.copy(
+                    isLoading = false,
+                    html = "",
+                    error = "No commentary found for $bookName $chapter"
+                )
+            } else {
+                it
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // NEXT CHAPTER PRELOADING
+    // ---------------------------------------------------------
+
+    private fun preloadNext(
+        bookId: Int,
+        chapter: Int,
+        totalChapters: Int
+    ) {
+        try {
+            CommentaryHelper.preloadNext(
+                scope = viewModelScope,
+                currentBookId = bookId,
+                currentChapter = chapter,
+                totalChapters = totalChapters,
+                loader = { nextBookId, nextChapter ->
+                    withContext(Dispatchers.IO) {
+                        dao.getCommentaryCompressed(
+                            nextBookId,
+                            nextChapter
+                        )
+                    }
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CrashReporter.bibleLog(
+                "COMMENTARY PRELOAD FAILED bookId=$bookId chapter=$chapter error=${e.message}"
+            )
+
+            CrashReporter.recordNonFatal(
+                "CommentaryPreload",
+                e
+            )
+        }
+    }
+
+    // ---------------------------------------------------------
+    // READING POSITION
+    // ---------------------------------------------------------
+
+    private fun savePosition(
+        bookId: Int,
+        chapter: Int
+    ) {
+        val key = bookId to chapter
+
+        if (savedKey == key) return
+
+        savedKey = key
+
+        preferences?.let { prefs ->
+            viewModelScope.launch {
+                try {
+                    prefs.saveOpenEWPosition(
+                        bookId,
+                        chapter
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Position saving should not interrupt reading.
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // CHAPTER NAVIGATION
+    // ---------------------------------------------------------
+
     fun nextChapter() {
-        val s = _state.value
-        if (s.chapter < s.totalChapters) {
-            loadChapter(s.bookId, s.chapter + 1)
+        val current = _state.value
+
+        if (current.chapter < current.totalChapters) {
+            loadChapter(
+                current.bookId,
+                current.chapter + 1
+            )
         } else {
-            val nextBookId = s.bookId + 1
+            val nextBookId = current.bookId + 1
+
             if (nextBookId <= BookCatalog.totalBooks()) {
                 loadChapter(nextBookId, 1)
             }
@@ -248,16 +613,34 @@ class OpenEWViewModel(
     }
 
     fun previousChapter() {
-        val s = _state.value
-        if (s.chapter > 1) {
-            loadChapter(s.bookId, s.chapter - 1)
+        val current = _state.value
+
+        if (current.chapter > 1) {
+            loadChapter(
+                current.bookId,
+                current.chapter - 1
+            )
         } else {
-            val prevBookId = s.bookId - 1
-            if (prevBookId >= 1) {
-                val lastChapter = BookCatalog.chapters(prevBookId)
-                loadChapter(prevBookId, lastChapter)
+            val previousBookId = current.bookId - 1
+
+            if (previousBookId >= 1) {
+                loadChapter(
+                    previousBookId,
+                    BookCatalog.chapters(previousBookId)
+                )
             }
         }
     }
-}
 
+    override fun onCleared() {
+        loadSeq.incrementAndGet()
+        loadJob?.cancel()
+
+        synchronized(verseCacheLock) {
+            verseInFlight.values.forEach { it.cancel() }
+            verseInFlight.clear()
+        }
+
+        super.onCleared()
+    }
+}
