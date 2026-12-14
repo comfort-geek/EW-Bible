@@ -1,7 +1,6 @@
 package com.ewbible.app.data.dao
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -19,86 +18,220 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface BibleDao {
 
-    // --- Bible / Books - NKJV ONLY, original table, NO translation column ---
-    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
+    // --- Bible / Books - NKJV ONLY ---
+
+    @Query("""
+        SELECT * FROM bible
+        WHERE book_id = :bookId AND chapter = :chapter
+        ORDER BY verse ASC
+    """)
     fun getVerses(bookId: Int, chapter: Int): Flow<List<BibleEntity>>
 
-    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
-    suspend fun getVerse(bookId: Int, chapter: Int, verse: Int): BibleEntity?
+    @Query("""
+        SELECT * FROM bible
+        WHERE book_id = :bookId
+          AND chapter = :chapter
+          AND verse = :verse
+        LIMIT 1
+    """)
+    suspend fun getVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): BibleEntity?
 
-    @Query("SELECT * FROM bible WHERE book_id = :bookId AND chapter = :chapter AND verse BETWEEN :from AND :to ORDER BY verse ASC")
-    suspend fun getVerseRange(bookId: Int, chapter: Int, from: Int, to: Int): List<BibleEntity>
+    @Query("""
+        SELECT * FROM bible
+        WHERE book_id = :bookId
+          AND chapter = :chapter
+          AND verse BETWEEN :from AND :to
+        ORDER BY verse ASC
+    """)
+    suspend fun getVerseRange(
+        bookId: Int,
+        chapter: Int,
+        from: Int,
+        to: Int
+    ): List<BibleEntity>
 
-    @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC")
+    @Query("""
+        SELECT * FROM bible
+        ORDER BY book_id ASC, chapter ASC, verse ASC
+    """)
     suspend fun getAllVersesSync(): List<BibleEntity>
 
-    // NEW: Save Worker-fetched NKJV chapter for offline - REPLACE is safe here, NKJV only
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVerses(verses: List<BibleEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVerse(verse: BibleEntity)
 
-    // --- Other translations - SEPARATE table, never touches NKJV table ---
-    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
-    fun getTranslationVerses(translation: String, bookId: Int, chapter: Int): Flow<List<BibleTranslationEntity>>
+    // --- Other translations - separate table ---
 
-    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter ORDER BY verse ASC")
-    suspend fun getTranslationVersesSync(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity>
+    @Query("""
+        SELECT * FROM bible_translations
+        WHERE translation = :translation
+          AND book_id = :bookId
+          AND chapter = :chapter
+        ORDER BY verse ASC
+    """)
+    fun getTranslationVerses(
+        translation: String,
+        bookId: Int,
+        chapter: Int
+    ): Flow<List<BibleTranslationEntity>>
 
-    @Query("SELECT * FROM bible_translations WHERE translation = :translation AND book_id = :bookId AND chapter = :chapter AND verse = :verse LIMIT 1")
-    suspend fun getTranslationVerse(translation: String, bookId: Int, chapter: Int, verse: Int): BibleTranslationEntity?
+    @Query("""
+        SELECT * FROM bible_translations
+        WHERE translation = :translation
+          AND book_id = :bookId
+          AND chapter = :chapter
+        ORDER BY verse ASC
+    """)
+    suspend fun getTranslationVersesSync(
+        translation: String,
+        bookId: Int,
+        chapter: Int
+    ): List<BibleTranslationEntity>
 
-    // NEW: Save Worker-fetched other-translation chapter for offline
+    @Query("""
+        SELECT * FROM bible_translations
+        WHERE translation = :translation
+          AND book_id = :bookId
+          AND chapter = :chapter
+          AND verse = :verse
+        LIMIT 1
+    """)
+    suspend fun getTranslationVerse(
+        translation: String,
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): BibleTranslationEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTranslationVerses(verses: List<BibleTranslationEntity>)
+    suspend fun insertTranslationVerses(
+        verses: List<BibleTranslationEntity>
+    )
 
-    @Query("SELECT DISTINCT translation FROM bible_translations ORDER BY translation ASC")
+    @Query("""
+        SELECT DISTINCT translation
+        FROM bible_translations
+        ORDER BY translation ASC
+    """)
     suspend fun getCachedTranslations(): List<String>
 
-    // --- Search - DAO does filtering, NOT the UI ---
-    @Query("SELECT * FROM bible WHERE text LIKE '%' || :query || '%' ORDER BY book_id ASC, chapter ASC, verse ASC LIMIT 100")
+    // --- Search ---
+
+    @Query("""
+        SELECT * FROM bible
+        WHERE text LIKE '%' || :query || '%'
+        ORDER BY book_id ASC, chapter ASC, verse ASC
+        LIMIT 100
+    """)
     suspend fun searchVerses(query: String): List<BibleEntity>
 
     // --- Daily Verse / Random Verse ---
+
     @Query("SELECT COUNT(*) FROM bible")
     suspend fun getVerseCount(): Int
 
-    @Query("SELECT * FROM bible ORDER BY book_id ASC, chapter ASC, verse ASC LIMIT 1 OFFSET :offset")
+    @Query("""
+        SELECT * FROM bible
+        ORDER BY book_id ASC, chapter ASC, verse ASC
+        LIMIT 1 OFFSET :offset
+    """)
     suspend fun getVerseByOffset(offset: Int): BibleEntity?
 
-    @Query("SELECT * FROM bible ORDER BY RANDOM() LIMIT 1")
+    @Query("""
+        SELECT * FROM bible
+        ORDER BY book_id ASC, chapter ASC, verse ASC
+        LIMIT 1
+        OFFSET (
+            (
+                (random() % (SELECT COUNT(*) FROM bible))
+                + (SELECT COUNT(*) FROM bible)
+            ) % (SELECT COUNT(*) FROM bible)
+        )
+    """)
     suspend fun getRandomVerse(): BibleEntity?
 
     @Query("SELECT * FROM books ORDER BY id ASC")
     fun getAllBooks(): Flow<List<BookEntity>>
 
-    @Query("SELECT * FROM books WHERE `key` = :key LIMIT 1")
+    @Query("""
+        SELECT * FROM books
+        WHERE `key` = :key
+        LIMIT 1
+    """)
     suspend fun getBookByKey(key: String): BookEntity?
 
     @Query("SELECT * FROM books WHERE id = :id LIMIT 1")
     suspend fun getBookById(id: Int): BookEntity?
 
     // --- Commentary ---
-    @Query("SELECT html_compressed FROM commentary WHERE book_id = :bookId AND chapter = :chapter LIMIT 1")
-    suspend fun getCommentaryCompressed(bookId: Int, chapter: Int): ByteArray?
+
+    @Query("""
+        SELECT html_compressed FROM commentary
+        WHERE book_id = :bookId AND chapter = :chapter
+        LIMIT 1
+    """)
+    suspend fun getCommentaryCompressed(
+        bookId: Int,
+        chapter: Int
+    ): ByteArray?
 
     // --- Highlights ---
-    @Query("SELECT * FROM highlights WHERE book_id = :bookId AND chapter = :chapter")
-    fun getHighlightsForChapter(bookId: Int, chapter: Int): Flow<List<HighlightEntity>>
+
+    @Query("""
+        SELECT * FROM highlights
+        WHERE book_id = :bookId AND chapter = :chapter
+    """)
+    fun getHighlightsForChapter(
+        bookId: Int,
+        chapter: Int
+    ): Flow<List<HighlightEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHighlight(h: HighlightEntity)
 
-    @Query("DELETE FROM highlights WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse")
-    suspend fun deleteHighlight(bookId: Int, chapter: Int, verse: Int)
+    @Query("""
+        DELETE FROM highlights
+        WHERE book_id = :bookId
+          AND chapter = :chapter
+          AND verse = :verse
+    """)
+    suspend fun deleteHighlight(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    )
 
     // --- Notes ---
-    @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter AND verse = :verse ORDER BY timestamp DESC")
-    fun getNotesForVerse(bookId: Int, chapter: Int, verse: Int): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE book_id = :bookId AND chapter = :chapter ORDER BY timestamp DESC")
-    fun getNotesForChapter(bookId: Int, chapter: Int): Flow<List<NoteEntity>>
+    @Query("""
+        SELECT * FROM notes
+        WHERE book_id = :bookId
+          AND chapter = :chapter
+          AND verse = :verse
+        ORDER BY timestamp DESC
+    """)
+    fun getNotesForVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): Flow<List<NoteEntity>>
+
+    @Query("""
+        SELECT * FROM notes
+        WHERE book_id = :bookId
+          AND chapter = :chapter
+        ORDER BY timestamp DESC
+    """)
+    fun getNotesForChapter(
+        bookId: Int,
+        chapter: Int
+    ): Flow<List<NoteEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: NoteEntity)
@@ -107,6 +240,7 @@ interface BibleDao {
     suspend fun deleteNote(id: Int)
 
     // --- Chats / Messages ---
+
     @Query("SELECT * FROM chats ORDER BY createdAt DESC")
     fun getAllChats(): Flow<List<ChatEntity>>
 
@@ -125,10 +259,18 @@ interface BibleDao {
     @Query("DELETE FROM chats WHERE id = :id")
     suspend fun deleteChat(id: Int)
 
-    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp ASC")
+    @Query("""
+        SELECT * FROM messages
+        WHERE chatId = :chatId
+        ORDER BY timestamp ASC
+    """)
     fun getMessagesForChat(chatId: Int): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp ASC")
+    @Query("""
+        SELECT * FROM messages
+        WHERE chatId = :chatId
+        ORDER BY timestamp ASC
+    """)
     suspend fun getMessagesForChatSync(chatId: Int): List<MessageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -138,12 +280,22 @@ interface BibleDao {
     suspend fun deleteMessagesForChat(chatId: Int)
 
     // --- Reading Plan ---
-    @Query("SELECT * FROM reading_plan_progress WHERE planId = :planId ORDER BY day ASC")
-    fun getProgressForPlan(planId: String): Flow<List<ReadingPlanProgressEntity>>
+
+    @Query("""
+        SELECT * FROM reading_plan_progress
+        WHERE planId = :planId
+        ORDER BY day ASC
+    """)
+    fun getProgressForPlan(
+        planId: String
+    ): Flow<List<ReadingPlanProgressEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProgress(p: ReadingPlanProgressEntity)
 
-    @Query("DELETE FROM reading_plan_progress WHERE planId = :planId AND day = :day")
+    @Query("""
+        DELETE FROM reading_plan_progress
+        WHERE planId = :planId AND day = :day
+    """)
     suspend fun deleteProgress(planId: String, day: Int)
 }
