@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -138,7 +139,6 @@ fun AiChatScreen(
     val selectedDocUri: Uri? = selectedDocUriString?.let { Uri.parse(it) }
 
     var attachMode by rememberSaveable { mutableStateOf(AttachMode.NONE) }
-    var showAttachSheet by remember { mutableStateOf(false) }
 
     var selectedDocName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDocBase64 by remember { mutableStateOf<String?>(null) }
@@ -151,9 +151,6 @@ fun AiChatScreen(
     var showRecent by remember { mutableStateOf(false) }
 
     val recentSheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true
-    )
-    val attachSheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
 
@@ -213,73 +210,6 @@ fun AiChatScreen(
         }
     }
 
-    // FIX 2 - BITMAP OFF MAIN THREAD.
-    // Old: remember { uriToBitmap(it) } ran ImageDecoder on composition -> jank / null.
-    // New: LaunchedEffect + Dispatchers.IO, bitmap is state.
-    var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isLoadingBitmap by remember { mutableStateOf(false) }
-
-    LaunchedEffect(selectedImageUriString) {
-        val uriString = selectedImageUriString
-        if (uriString == null) {
-            selectedBitmap = null
-            isLoadingBitmap = false
-            return@LaunchedEffect
-        }
-        isLoadingBitmap = true
-        val bitmap = withContext(Dispatchers.IO) {
-            try {
-                val uri = Uri.parse(uriString)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ImageDecoder.decodeBitmap(
-                        ImageDecoder.createSource(context.contentResolver, uri)
-                    ) { decoder, info, _ ->
-                        val w = info.size.width
-                        val h = info.size.height
-                        val maxSide = 1280
-                        val scale = maxOf(w, h).toFloat() / maxSide.toFloat()
-                        if (scale > 1f) {
-                            decoder.setTargetSize((w / scale).toInt(), (h / scale).toInt())
-                        }
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-        selectedBitmap = bitmap
-        isLoadingBitmap = false
-        if (bitmap == null) {
-            snackbarHostState.showSnackbar("Could not read this image.")
-        }
-    }
-
-    fun uriToBitmapSync(uri: Uri): Bitmap? = selectedBitmap
-
-    fun compressBitmapForWorker(bitmap: Bitmap): Bitmap {
-        var quality = 85
-        while (quality >= 50) {
-            val out = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            if (out.size() <= MAX_IMAGE_BYTES) break
-            quality -= 15
-        }
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        val bytes = out.toByteArray()
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: bitmap
-    }
-
-    val selectedImageBitmap = remember(selectedBitmap) {
-        selectedBitmap?.asImageBitmap()
-    }
-
-    // Pending attach choice - what did user pick from attach sheet?
-    var pendingAttachChoice by remember { mutableStateOf<AttachMode?>(null) }
-
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -293,19 +223,20 @@ fun AiChatScreen(
             }
             val mime = context.contentResolver.getType(uri)
                 ?: "application/octet-stream"
-            val choice = pendingAttachChoice ?: AttachMode.NONE
-            pendingAttachChoice = null
             if (mime.startsWith("image/")) {
-                // FIX - If user chose GENERATE, image is for EDIT, not VISION.
-                // If user chose IMAGE / NONE, image is for VISION.
                 selectedImageUriString = uri.toString()
                 selectedDocUriString = null
                 selectedDocName = null
                 selectedDocBase64 = null
                 selectedDocMime = "application/octet-stream"
                 docReadError = null
-                attachMode = if (choice == AttachMode.GENERATE) AttachMode.EDIT else AttachMode.IMAGE
-                // Keep GENERATE mode if no image picked yet - handled in send.
+                // FIX: If user was in GENERATE mode, picking an image means EDIT, not ASK.
+                // If in VERIFY mode, keep VERIFY. Otherwise IMAGE (vision).
+                attachMode = when (attachMode) {
+                    AttachMode.GENERATE -> AttachMode.EDIT
+                    AttachMode.VERIFY -> AttachMode.VERIFY
+                    else -> AttachMode.IMAGE
+                }
             } else {
                 selectedImageUriString = null
                 selectedDocUriString = uri.toString()
@@ -330,8 +261,6 @@ fun AiChatScreen(
                 selectedDocBase64 = null
                 loadDocInBackground(uri, mime, selectedDocName ?: "Document")
             }
-        } else {
-            pendingAttachChoice = null
         }
     }
 
@@ -444,6 +373,59 @@ fun AiChatScreen(
         }
     }
 
+    // FIX 1 - BITMAP ON IO, NOT ON COMPOSITION.
+    // Old: remember(selectedImageUri) { uriToBitmap(it) } ran ImageDecoder on main thread -> null / jank.
+    // New: LaunchedEffect + withContext(IO) + state.
+    var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(selectedImageUri) {
+        val uri = selectedImageUri
+        if (uri == null) {
+            selectedBitmap = null
+        } else {
+            val bmp = withContext(Dispatchers.IO) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        ImageDecoder.decodeBitmap(
+                            ImageDecoder.createSource(context.contentResolver, uri)
+                        ) { decoder, info, _ ->
+                            val w = info.size.width
+                            val h = info.size.height
+                            val maxSide = 1280
+                            val scale = maxOf(w, h).toFloat() / maxSide.toFloat()
+                            if (scale > 1f) {
+                                decoder.setTargetSize((w / scale).toInt(), (h / scale).toInt())
+                            }
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            selectedBitmap = bmp
+        }
+    }
+
+    fun compressBitmapForWorker(bitmap: Bitmap): Bitmap {
+        var quality = 85
+        while (quality >= 50) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            if (out.size() <= MAX_IMAGE_BYTES) break
+            quality -= 15
+        }
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        val bytes = out.toByteArray()
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: bitmap
+    }
+
+    val selectedImageBitmap = remember(selectedBitmap) {
+        selectedBitmap?.asImageBitmap()
+    }
+
     LaunchedEffect(currentRef, translation) {
         val cleanRef = currentRef.trim()
         if (cleanRef.isNotBlank()) {
@@ -477,17 +459,6 @@ fun AiChatScreen(
         else -> AiLogoState.IDLE
     }
 
-    fun clearAttachments() {
-        selectedImageUriString = null
-        selectedDocUriString = null
-        selectedDocName = null
-        selectedDocBase64 = null
-        selectedDocMime = "application/octet-stream"
-        docReadError = null
-        attachMode = AttachMode.NONE
-        selectedBitmap = null
-    }
-
     val canSend =
         (
             input.isNotBlank() ||
@@ -495,7 +466,7 @@ fun AiChatScreen(
                 selectedDocName != null ||
                 attachMode == AttachMode.GENERATE ||
                 attachMode == AttachMode.VERIFY
-            ) && !state.isLoading && !isReadingDoc && !isLoadingBitmap
+            ) && !state.isLoading && !isReadingDoc
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -566,6 +537,39 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
+            // FIX 3 - MODE CHIPS: Ask / Generate Image / Verify.
+            // This is what makes /ai/image and /ai/verify reachable.
+            // No magic [PREFIX] - uses natural language that ChatViewModel keyword detection reads.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = attachMode == AttachMode.NONE || attachMode == AttachMode.IMAGE || attachMode == AttachMode.DOCUMENT,
+                    onClick = {
+                        // Keep attachment, just switch mode to Ask
+                        attachMode = if (selectedDocUri != null) AttachMode.DOCUMENT
+                        else if (selectedImageUri != null) AttachMode.IMAGE
+                        else AttachMode.NONE
+                    },
+                    label = { Text("Ask") }
+                )
+                FilterChip(
+                    selected = attachMode == AttachMode.GENERATE || attachMode == AttachMode.EDIT,
+                    onClick = {
+                        attachMode = if (selectedImageUri != null) AttachMode.EDIT else AttachMode.GENERATE
+                    },
+                    label = { Text("Generate Image") }
+                )
+                FilterChip(
+                    selected = attachMode == AttachMode.VERIFY,
+                    onClick = { attachMode = AttachMode.VERIFY },
+                    label = { Text("Verify") }
+                )
+            }
+
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
@@ -746,31 +750,6 @@ fun AiChatScreen(
                 }
             }
 
-            // Mode chip - shows when GENERATE or VERIFY is active
-            if (attachMode == AttachMode.GENERATE || attachMode == AttachMode.VERIFY) {
-                Row(
-                    modifier = Modifier
-                        .padding(start = 12.dp, end = 12.dp, bottom = 5.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(White)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (attachMode == AttachMode.GENERATE) "Generate image - describe what to create" else "Verify claim - type the claim to fact-check",
-                        fontSize = 13.sp,
-                        color = Color.Black,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { attachMode = AttachMode.NONE },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear mode", tint = Color.Black, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
             if (selectedDocName != null && attachMode == AttachMode.DOCUMENT) {
                 Row(
                     modifier = Modifier
@@ -789,7 +768,14 @@ fun AiChatScreen(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
-                        onClick = { clearAttachments() },
+                        onClick = {
+                            selectedDocUriString = null
+                            selectedDocName = null
+                            selectedDocBase64 = null
+                            selectedDocMime = "application/octet-stream"
+                            docReadError = null
+                            attachMode = AttachMode.NONE
+                        },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
@@ -811,16 +797,12 @@ fun AiChatScreen(
                             modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
-                    } else if (isLoadingBitmap) {
-                        Box(
-                            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(White),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = "...", fontSize = 14.sp, color = Color.Gray)
-                        }
                     }
                     IconButton(
-                        onClick = { clearAttachments() },
+                        onClick = {
+                            selectedImageUriString = null
+                            attachMode = AttachMode.NONE
+                        },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(24.dp)
@@ -845,7 +827,7 @@ fun AiChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { showAttachSheet = true },
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
@@ -860,10 +842,10 @@ fun AiChatScreen(
                     placeholder = {
                         Text(
                             text = when (attachMode) {
-                                AttachMode.GENERATE -> "Describe image to generate..."
-                                AttachMode.VERIFY -> "Type claim to verify..."
+                                AttachMode.GENERATE, AttachMode.EDIT -> "Describe image to generate..."
+                                AttachMode.VERIFY -> "Paste claim to verify..."
                                 AttachMode.DOCUMENT -> "Ask about this document..."
-                                AttachMode.IMAGE, AttachMode.EDIT -> "Ask about this image..."
+                                AttachMode.IMAGE -> "Ask about this image..."
                                 else -> "Message Bible Assistant"
                             },
                             maxLines = 1,
@@ -900,10 +882,6 @@ fun AiChatScreen(
                             scope.launch {
                                 snackbarHostState.showSnackbar("Still reading file, please wait...")
                             }
-                        } else if (isLoadingBitmap) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Still reading image, please wait...")
-                            }
                         } else if (attachMode == AttachMode.DOCUMENT && selectedDocBase64.isNullOrBlank()) {
                             scope.launch {
                                 snackbarHostState.showSnackbar(
@@ -911,71 +889,65 @@ fun AiChatScreen(
                                 )
                             }
                         } else if (raw.isNotBlank() || hasImage || hasDoc || attachMode == AttachMode.GENERATE || attachMode == AttachMode.VERIFY) {
-                            // FIX 1 - IMAGE + NO TEXT.
-                            // Old: question = "" -> Worker /ai/text 400, /ai/vision empty.
-                            // New: default prompt for each mode.
+                            // FIX 2 + FIX 3 - Build question by mode, no magic prefix.
+                            // ChatViewModel keyword detection reads these natural phrases:
+                            // "Generate an image:" -> /ai/image
+                            // "Verify this:" -> /ai/verify
+                            // "Describe this image..." -> /ai/vision
                             val question = when (attachMode) {
                                 AttachMode.DOCUMENT ->
                                     raw.ifBlank {
                                         "Summarize this document and explain its important points."
                                     }
-                                AttachMode.IMAGE ->
-                                    raw.ifBlank {
-                                        "Describe this image accurately. What is in it?"
-                                    }
-                                AttachMode.EDIT ->
-                                    raw.ifBlank {
-                                        "Describe what to change in this image."
-                                    }
                                 AttachMode.GENERATE ->
-                                    raw.ifBlank {
-                                        "Generate an image"
-                                    }
+                                    if (raw.isBlank()) "Generate an image"
+                                    else "Generate an image: $raw"
+                                AttachMode.EDIT ->
+                                    if (raw.isBlank()) "Edit this image: make it clearer and more detailed"
+                                    else "Edit this image: $raw"
                                 AttachMode.VERIFY ->
+                                    if (raw.isBlank()) raw
+                                    else "Verify this: $raw"
+                                AttachMode.IMAGE ->
+                                    raw.ifBlank { "Describe this image accurately. What is in it?" }
+                                else ->
                                     raw.ifBlank {
-                                        "Verify this claim"
+                                        if (hasImage) "Describe this image accurately. What is in it?"
+                                        else raw
                                     }
-                                else -> raw
                             }
-                            val sendImage =
-                                if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) {
-                                    selectedBitmap?.let { compressBitmapForWorker(it) }
-                                } else {
-                                    null
-                                }
-                            // FIX 3 - ROUTES: pass intent so ViewModel can route:
-                            // file -> /ai/file, image+question -> /ai/vision,
-                            // generate -> /ai/image, edit -> /ai/image with image,
-                            // verify -> /ai/verify, else -> /ai/text
-                            // NOTE: ChatViewModel must accept intent param. If your old ViewModel
-                            // does not have it yet, add: fun send(..., intent: String = "text")
-                            val intent = when {
-                                attachMode == AttachMode.DOCUMENT -> "file"
-                                attachMode == AttachMode.GENERATE -> "generate"
-                                attachMode == AttachMode.EDIT -> "edit"
-                                attachMode == AttachMode.VERIFY -> "verify"
-                                attachMode == AttachMode.IMAGE -> "vision"
-                                hasImage -> "vision"
-                                hasDoc -> "file"
-                                else -> "text"
+                            if (question.isBlank()) {
+                                scope.launch { snackbarHostState.showSnackbar("Type a message first") }
+                            } else {
+                                val sendImage =
+                                    if (attachMode == AttachMode.EDIT || attachMode == AttachMode.IMAGE) {
+                                        selectedBitmap?.let { compressBitmapForWorker(it) }
+                                    } else {
+                                        null
+                                    }
+                                viewModel.send(
+                                    question = question,
+                                    ref = state.currentBibleRef,
+                                    image = sendImage,
+                                    translation = selectedTranslation,
+                                    model = "Auto",
+                                    fileBase64 =
+                                        if (attachMode == AttachMode.DOCUMENT) selectedDocBase64 else null,
+                                    fileName =
+                                        if (attachMode == AttachMode.DOCUMENT) selectedDocName.orEmpty() else "",
+                                    fileMime =
+                                        if (attachMode == AttachMode.DOCUMENT) selectedDocMime else ""
+                                )
+                                input = ""
+                                selectedImageUriString = null
+                                selectedDocUriString = null
+                                selectedDocName = null
+                                selectedDocBase64 = null
+                                selectedDocMime = "application/octet-stream"
+                                docReadError = null
+                                attachMode = AttachMode.NONE
+                                keyboardController?.hide()
                             }
-                            viewModel.send(
-                                question = question,
-                                ref = state.currentBibleRef,
-                                image = sendImage,
-                                translation = selectedTranslation,
-                                model = "Auto",
-                                fileBase64 =
-                                    if (attachMode == AttachMode.DOCUMENT) selectedDocBase64 else null,
-                                fileName =
-                                    if (attachMode == AttachMode.DOCUMENT) selectedDocName.orEmpty() else "",
-                                fileMime =
-                                    if (attachMode == AttachMode.DOCUMENT) selectedDocMime else "",
-                                intent = intent
-                            )
-                            input = ""
-                            clearAttachments()
-                            keyboardController?.hide()
                         }
                     },
                     modifier = Modifier.size(40.dp),
@@ -987,72 +959,6 @@ fun AiChatScreen(
                         tint = if (canSend) Gold else Color.Gray
                     )
                 }
-            }
-        }
-    }
-
-    // FIX 3 - ATTACH SHEET: makes GENERATE / VERIFY reachable.
-    if (showAttachSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showAttachSheet = false },
-            sheetState = attachSheetState,
-            containerColor = White
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(text = "Attach", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-                Spacer(modifier = Modifier.size(12.dp))
-                listOf(
-                    "Photo - Ask about an image" to AttachMode.IMAGE,
-                    "Document - PDF, Word, Excel, PowerPoint, TXT, CSV" to AttachMode.DOCUMENT,
-                    "Generate image - Describe to create" to AttachMode.GENERATE,
-                    "Edit image - Pick image + describe change" to AttachMode.GENERATE,
-                    "Verify claim - Fact-check" to AttachMode.VERIFY
-                ).forEach { (label, mode) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LightGray)
-                            .clickable {
-                                showAttachSheet = false
-                                when (mode) {
-                                    AttachMode.IMAGE -> {
-                                        pendingAttachChoice = AttachMode.IMAGE
-                                        filePicker.launch(arrayOf("image/*"))
-                                    }
-                                    AttachMode.DOCUMENT -> {
-                                        pendingAttachChoice = AttachMode.DOCUMENT
-                                        filePicker.launch(arrayOf("*/*"))
-                                    }
-                                    AttachMode.GENERATE -> {
-                                        // Two cases: Generate (no image) vs Edit (with image).
-                                        // If label starts with "Edit", pick image for EDIT.
-                                        if (label.startsWith("Edit")) {
-                                            pendingAttachChoice = AttachMode.GENERATE
-                                            attachMode = AttachMode.EDIT
-                                            filePicker.launch(arrayOf("image/*"))
-                                        } else {
-                                            attachMode = AttachMode.GENERATE
-                                            focusRequester.requestFocus()
-                                        }
-                                    }
-                                    AttachMode.VERIFY -> {
-                                        attachMode = AttachMode.VERIFY
-                                        focusRequester.requestFocus()
-                                    }
-                                    else -> {}
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(text = label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.Black)
-                    }
-                    Spacer(modifier = Modifier.size(8.dp))
-                }
-                Spacer(modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -1148,6 +1054,7 @@ private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     val dot1Alpha = if (active) 0.70f + 0.30f * glow else 1f
     val dot2Alpha = if (active) 0.70f + 0.30f * (1f - glow) else 1f
     val dot3Alpha = if (active) 0.70f + 0.30f * kotlin.math.abs(glow - 0.5f) * 2f else 1f
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
