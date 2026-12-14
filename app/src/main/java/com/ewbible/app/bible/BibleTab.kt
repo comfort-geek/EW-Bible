@@ -1,3 +1,4 @@
+
 package com.ewbible.app.bible
 
 import androidx.compose.animation.core.animateDpAsState
@@ -172,7 +173,6 @@ fun BibleTab(
         }
     }
 
-    // Left-side navigation drawer
     if (showPicker) {
         BookPickerDialog(
             oldTestament = oldTestament,
@@ -285,9 +285,7 @@ fun BibleTab(
             }
         }
 
-        // Swipe right from the left edge to open the drawer.
-        // This narrow gesture area avoids interfering with
-        // normal chapter swipes in the reading area.
+        // Swipe from the left edge to open book navigation.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -314,7 +312,6 @@ fun BibleTab(
     val selectedNote =
         if (selectedVerse != null) notes[selectedVerse] else null
 
-    // Highlight and note actions
     if (
         showHighlightNotes &&
         selectedVerse != null &&
@@ -348,7 +345,7 @@ fun BibleTab(
                 if (!selectedNote.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "🗒 $selectedNote",
+                        selectedNote,
                         fontSize = 14.sp,
                         color = onBg
                     )
@@ -389,9 +386,9 @@ fun BibleTab(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "+",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
+                            "Note",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = primary
                         )
                     }
@@ -400,7 +397,7 @@ fun BibleTab(
                 Spacer(Modifier.height(8.dp))
 
                 Text(
-                    "Tap a color to highlight, + to add a note",
+                    "Choose a highlight colour or add a note",
                     fontSize = 12.sp,
                     color = onSurfaceVariant
                 )
@@ -408,7 +405,6 @@ fun BibleTab(
         }
     }
 
-    // Notes editor
     if (showNotesEditor && selectedVerse != null) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -448,7 +444,7 @@ fun BibleTab(
 }
 
 // ---------------------------------------------------------
-// REFINED BIBLE HEADER
+// SIMPLE BIBLE HEADER
 // ---------------------------------------------------------
 
 @Composable
@@ -457,53 +453,22 @@ private fun BibleHeader(
     chapter: Int,
     onBg: Color
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 20.dp, vertical = 15.dp)
+            .padding(
+                horizontal = 18.dp,
+                vertical = 12.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "READING SCRIPTURE",
-            fontSize = 10.sp,
+            text = "$bookName $chapter",
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            color = MaterialTheme.colorScheme.primary
+            color = onBg
         )
-
-        Spacer(Modifier.height(5.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                bookName,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = onBg
-            )
-
-            Spacer(Modifier.width(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer
-                    )
-                    .padding(
-                        horizontal = 11.dp,
-                        vertical = 5.dp
-                    )
-            ) {
-                Text(
-                    chapter.toString(),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
     }
 }
 
@@ -543,7 +508,6 @@ private fun BibleVerseList(
                         } else if (totalDrag < -120f) {
                             viewModel.nextChapter()
                         }
-
                         totalDrag = 0f
                     },
                     onHorizontalDrag = { _, dragAmount ->
@@ -664,10 +628,9 @@ private fun BibleVerseList(
 }
 
 // ---------------------------------------------------------
-// SLIDING BOOK NAVIGATION DRAWER
+// COMPACT BOOK DRAWER
 // ---------------------------------------------------------
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookPickerDialog(
     oldTestament: List<BookInfo>,
@@ -699,11 +662,11 @@ private fun BookPickerDialog(
             modifier = Modifier.fillMaxSize()
         ) {
             val drawerWidth =
-                (maxWidth * 0.82f).coerceAtMost(340.dp)
+                (maxWidth * 0.76f).coerceAtMost(300.dp)
 
             val drawerOffset by animateDpAsState(
                 targetValue = if (drawerVisible) 0.dp else -drawerWidth,
-                animationSpec = tween(durationMillis = 260),
+                animationSpec = tween(durationMillis = 240),
                 label = "drawerSlide"
             )
 
@@ -711,7 +674,7 @@ private fun BookPickerDialog(
                 drawerVisible = true
             }
 
-            // Dark background
+            // Outside area closes the drawer.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -721,16 +684,16 @@ private fun BookPickerDialog(
                     }
             )
 
-            // Left navigation panel
-            Box(
+            // Drawer begins immediately with Old Testament.
+            Column(
                 modifier = Modifier
                     .width(drawerWidth)
                     .fillMaxHeight()
                     .offset(x = drawerOffset)
                     .clip(
                         RoundedCornerShape(
-                            topEnd = 22.dp,
-                            bottomEnd = 22.dp
+                            topEnd = 16.dp,
+                            bottomEnd = 16.dp
                         )
                     )
                     .background(surface)
@@ -750,133 +713,93 @@ private fun BookPickerDialog(
                         )
                     }
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize()
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp)
                 ) {
-                    // Drawer heading
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .padding(
-                                horizontal = 18.dp,
-                                vertical = 20.dp
-                            )
-                    ) {
+                    item(contentType = "header") {
                         Text(
-                            "HOLY BIBLE",
+                            text = "OLD TESTAMENT",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp,
-                            color = primary
-                        )
-
-                        Spacer(Modifier.height(5.dp))
-
-                        Text(
-                            "Choose a chapter",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = onBg
-                        )
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            "Select a book and chapter to read",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            letterSpacing = 1.sp,
+                            color = primary,
+                            modifier = Modifier.padding(
+                                top = 16.dp,
+                                bottom = 8.dp,
+                                start = 8.dp
+                            )
                         )
                     }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        item(contentType = "header") {
-                            Text(
-                                "OLD TESTAMENT",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = primary,
-                                modifier = Modifier.padding(
-                                    top = 18.dp,
-                                    bottom = 8.dp
-                                )
-                            )
-                        }
+                    items(
+                        oldTestament,
+                        key = { it.id },
+                        contentType = { "book" }
+                    ) { book ->
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = {
+                                expandedBookId =
+                                    if (expandedBookId == book.id) {
+                                        -1
+                                    } else {
+                                        book.id
+                                    }
+                            },
+                            onPickChapter = onPickChapter
+                        )
+                    }
 
-                        items(
-                            oldTestament,
-                            key = { it.id },
-                            contentType = { "book" }
-                        ) { book ->
-                            BookRow(
-                                book = book,
-                                expanded = expandedBookId == book.id,
-                                currentBookId = currentBookId,
-                                currentChapter = currentChapter,
-                                onBg = onBg,
-                                surfaceVariant = surfaceVariant,
-                                primary = primary,
-                                onToggle = {
-                                    expandedBookId =
-                                        if (expandedBookId == book.id) {
-                                            -1
-                                        } else {
-                                            book.id
-                                        }
-                                },
-                                onPickChapter = onPickChapter
+                    item(contentType = "header") {
+                        Text(
+                            text = "NEW TESTAMENT",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = primary,
+                            modifier = Modifier.padding(
+                                top = 16.dp,
+                                bottom = 8.dp,
+                                start = 8.dp
                             )
-                        }
+                        )
+                    }
 
-                        item(contentType = "header") {
-                            Text(
-                                "NEW TESTAMENT",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = primary,
-                                modifier = Modifier.padding(
-                                    top = 18.dp,
-                                    bottom = 8.dp
-                                )
-                            )
-                        }
+                    items(
+                        newTestament,
+                        key = { it.id },
+                        contentType = { "book" }
+                    ) { book ->
+                        BookRow(
+                            book = book,
+                            expanded = expandedBookId == book.id,
+                            currentBookId = currentBookId,
+                            currentChapter = currentChapter,
+                            onBg = onBg,
+                            surfaceVariant = surfaceVariant,
+                            primary = primary,
+                            onToggle = {
+                                expandedBookId =
+                                    if (expandedBookId == book.id) {
+                                        -1
+                                    } else {
+                                        book.id
+                                    }
+                            },
+                            onPickChapter = onPickChapter
+                        )
+                    }
 
-                        items(
-                            newTestament,
-                            key = { it.id },
-                            contentType = { "book" }
-                        ) { book ->
-                            BookRow(
-                                book = book,
-                                expanded = expandedBookId == book.id,
-                                currentBookId = currentBookId,
-                                currentChapter = currentChapter,
-                                onBg = onBg,
-                                surfaceVariant = surfaceVariant,
-                                primary = primary,
-                                onToggle = {
-                                    expandedBookId =
-                                        if (expandedBookId == book.id) {
-                                            -1
-                                        } else {
-                                            book.id
-                                        }
-                                },
-                                onPickChapter = onPickChapter
-                            )
-                        }
-
-                        item {
-                            Spacer(Modifier.height(32.dp))
-                        }
+                    item {
+                        Spacer(Modifier.height(24.dp))
                     }
                 }
             }
@@ -907,28 +830,31 @@ private fun BookRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (expanded) {
+                        surfaceVariant.copy(alpha = 0.55f)
+                    } else {
+                        Color.Transparent
+                    }
+                )
                 .clickable {
                     onToggle()
                 }
                 .padding(
                     horizontal = 10.dp,
-                    vertical = 13.dp
+                    vertical = 11.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                book.name,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (expanded) primary else onBg,
-                modifier = Modifier.weight(1f)
-            )
-
-            Text(
-                if (expanded) "−" else "+",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
+                text = book.name,
+                fontSize = 14.sp,
+                fontWeight = if (expanded) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.Medium
+                },
                 color = if (expanded) primary else onBg
             )
         }
@@ -940,20 +866,21 @@ private fun BookRow(
                     .padding(
                         start = 8.dp,
                         end = 8.dp,
-                        bottom = 12.dp
+                        bottom = 10.dp,
+                        top = 4.dp
                     ),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 for (chap in 1..book.chapters) {
                     val isCurrent =
                         book.id == currentBookId &&
-                        chap == currentChapter
+                            chap == currentChapter
 
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(
                                 if (isCurrent) primary else surfaceVariant
                             )
@@ -963,8 +890,8 @@ private fun BookRow(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            chap.toString(),
-                            fontSize = 14.sp,
+                            text = chap.toString(),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isCurrent) {
                                 Color.White
@@ -1041,8 +968,10 @@ private fun VerseRow(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "🗒",
-                    fontSize = 16.sp
+                    "Note",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = onBg
                 )
             }
         }
