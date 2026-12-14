@@ -14,16 +14,22 @@ class HomeViewModelFactory(
     private val syncManager: SyncManager?
 ) : ViewModelProvider.Factory {
 
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-            return HomeViewModel(
-                dao = dao,
-                aiRepository = aiRepository,
-                syncManager = syncManager,
-                preferences = preferences
-            ) as T
+    override fun <T : ViewModel> create(
+        modelClass: Class<T>
+    ): T {
+        if (modelClass == HomeViewModel::class.java) {
+            return modelClass.cast(
+                HomeViewModel(
+                    dao = dao,
+                    aiRepository = aiRepository,
+                    syncManager = syncManager,
+                    preferences = preferences
+                )
+            )
         }
-        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+
+        throw IllegalArgumentException(
+            "Unknown ViewModel class: ${modelClass.name}"
+        )
     }
 }
