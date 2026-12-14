@@ -18,8 +18,6 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -265,7 +263,6 @@ private fun HomeBottomBar(
 ) {
     val surface = MaterialTheme.colorScheme.surface
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
-    var showMoreMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -318,31 +315,14 @@ private fun HomeBottomBar(
                 onClick = onAskAiClick
             )
 
-            Box(
+            // More — says "More", same size as others, 1 tap opens Settings directly, no menu
+            BottomTab(
                 modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                BottomTab(
-                    modifier = Modifier.fillMaxWidth(),
-                    title = "More",
-                    icon = Icons.Filled.MoreVert,
-                    selected = selectedTab == HomeTab.SETTINGS && !aiSelected,
-                    onClick = { showMoreMenu = true }
-                )
-
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Settings") },
-                        onClick = {
-                            showMoreMenu = false
-                            onSelectSettings()
-                        }
-                    )
-                }
-            }
+                title = "More",
+                icon = Icons.Filled.MoreVert,
+                selected = selectedTab == HomeTab.SETTINGS && !aiSelected,
+                onClick = onSelectSettings
+            )
         }
     }
 }
