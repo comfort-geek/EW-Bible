@@ -20,7 +20,7 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK platform 37
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+        run: echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
