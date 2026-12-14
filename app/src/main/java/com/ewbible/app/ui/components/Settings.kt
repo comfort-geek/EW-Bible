@@ -51,6 +51,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,7 +125,6 @@ fun SettingsScreen(
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
     val surface = MaterialTheme.colorScheme.surface
-    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
@@ -222,6 +222,14 @@ fun SettingsScreen(
     val readingPlanDay by preferences?.readingPlanDay?.collectAsState(
         initial = 1
     ) ?: remember { mutableStateOf(1) }
+
+    // Perf: cache themes once, don't recreate array on every recomposition
+    val allThemes = remember { AppTheme.values() }
+
+    // Perf: plan count only recomputes when doneSet / planId changes
+    val planDoneCount by remember(doneSet, readingPlanId) {
+        derivedStateOf { doneSet.count { it.startsWith("${readingPlanId}_") } }
+    }
 
     LaunchedEffect(keepScreenOnPref) {
         if (keepScreenOnPref) {
@@ -390,7 +398,7 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(contentType = "header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -403,12 +411,10 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     color = onBg
                 )
-                // REMOVED: "Personalise your Bible reading experience" subtitle
-                // Settings title stays on top alone.
             }
         }
 
-        item {
+        item(contentType = "account") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -575,7 +581,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        item(contentType = "section-title") {
             SettingsSectionTitle(
                 title = "Reading appearance",
                 modifier = Modifier.padding(
@@ -586,7 +592,7 @@ fun SettingsScreen(
             )
         }
 
-        item {
+        item(contentType = "font-size") {
             SettingsCard {
                 Column(
                     modifier = Modifier.padding(16.dp)
@@ -630,6 +636,7 @@ fun SettingsScreen(
                             color = SettingsBlue
                         )
 
+                        // FIXED: Small thumb, thin track, no big bar
                         Slider(
                             value = sliderFontSize,
                             onValueChange = { newValue ->
@@ -657,7 +664,32 @@ fun SettingsScreen(
                                 inactiveTrackColor = SettingsBlue.copy(
                                     alpha = 0.25f
                                 )
-                            )
+                            ),
+                            thumb = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(SettingsBlue)
+                                        .border(
+                                            2.dp,
+                                            Color.White,
+                                            CircleShape
+                                        )
+                                )
+                            },
+                            track = { sliderState ->
+                                SliderDefaults.Track(
+                                    sliderState = sliderState,
+                                    modifier = Modifier.height(6.dp),
+                                    colors = SliderDefaults.colors(
+                                        activeTrackColor = SettingsBlue,
+                                        inactiveTrackColor = SettingsBlue.copy(
+                                            alpha = 0.25f
+                                        )
+                                    )
+                                )
+                            }
                         )
 
                         Text(
@@ -671,7 +703,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        item(contentType = "theme") {
             SettingsCard {
                 Column(
                     modifier = Modifier.padding(16.dp)
@@ -701,7 +733,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        AppTheme.values().forEach { theme ->
+                        allThemes.forEach { theme ->
                             val selected = selectedTheme == theme
 
                             Column(
@@ -771,7 +803,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        item(contentType = "section-title") {
             SettingsSectionTitle(
                 title = "Reading preferences",
                 modifier = Modifier.padding(
@@ -781,7 +813,7 @@ fun SettingsScreen(
             )
         }
 
-        item {
+        item(contentType = "keep-screen") {
             SettingsCard {
                 Row(
                     modifier = Modifier
@@ -841,7 +873,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        item(contentType = "section-title") {
             SettingsSectionTitle(
                 title = "Reading tools",
                 modifier = Modifier.padding(
@@ -851,7 +883,7 @@ fun SettingsScreen(
             )
         }
 
-        item {
+        item(contentType = "tools") {
             SettingsCard {
                 Column {
                     SettingsRow(
@@ -863,21 +895,17 @@ fun SettingsScreen(
 
                     SettingsDivider()
 
-                    val planDone = doneSet.count {
-                        it.startsWith("${readingPlanId}_")
-                    }
-
                     SettingsRow(
                         icon = Icons.Default.Book,
                         title = "Reading plans",
-                        subtitle = "$planDone days completed",
+                        subtitle = "$planDoneCount days completed",
                         onClick = { showReadingPlans = true }
                     )
                 }
             }
         }
 
-        item {
+        item(contentType = "section-title") {
             SettingsSectionTitle(
                 title = "About",
                 modifier = Modifier.padding(
@@ -887,7 +915,7 @@ fun SettingsScreen(
             )
         }
 
-        item {
+        item(contentType = "about") {
             SettingsCard {
                 SettingsRow(
                     icon = Icons.Default.Share,
@@ -1040,6 +1068,13 @@ fun ReadingPlansScreen(
         it.id == readingPlanId
     } ?: plans.first()
 
+    // Perf: counts only recompute when doneSet changes
+    val doneCounts by remember(doneSet, plans) {
+        derivedStateOf {
+            plans.associate { it.id to doneSet.count { d -> d.startsWith("${it.id}_") } }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1048,7 +1083,7 @@ fun ReadingPlansScreen(
             bottom = 24.dp
         )
     ) {
-        item {
+        item(contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1087,11 +1122,10 @@ fun ReadingPlansScreen(
 
         items(
             items = plans,
-            key = { it.id }
+            key = { it.id },
+            contentType = { "plan-card" }
         ) { plan ->
-            val doneCount = doneSet.count {
-                it.startsWith("${plan.id}_")
-            }
+            val doneCount = doneCounts[plan.id] ?: 0
 
             ReadingPlanCard(
                 title = plan.title,
@@ -1102,7 +1136,7 @@ fun ReadingPlansScreen(
             )
         }
 
-        item {
+        item(contentType = "current-day-header") {
             Text(
                 text = "${selectedPlan.title} - Day $readingPlanDay",
                 fontSize = 17.sp,
@@ -1117,7 +1151,8 @@ fun ReadingPlansScreen(
 
         items(
             items = selectedPlan.days,
-            key = { "${selectedPlan.id}_${it.day}" }
+            key = { "${selectedPlan.id}_${it.day}" },
+            contentType = { "plan-day" }
         ) { day ->
             val done = PlanProgress.isDone(
                 selectedPlan.id,
