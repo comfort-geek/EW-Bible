@@ -49,8 +49,6 @@ private val TRANSLATION_REGEX = Regex("""\b(NKJV|KJV|ESV|NIV|CSB|NLT|NASB)\b""",
 private val VERIFY_REGEX = Regex("""(?i)\b(verify|fact.?check|debunk|is this true|is this real|confirm this|is it true)\b""")
 private val WEB_REGEX = Regex("""(?i)\b(latest|today|current|breaking|news|price|election|president|minister|government|malawi|lilongwe|blantyre|this week|yesterday|stock|weather|exchange rate|recently|announced)\b""")
 
-// Worker /bible/chapter expects 3-letter code: GEN, EXO, JHN, etc.
-// BookCatalog has no code() - it has name()/key()/id() only, so map id -> code here.
 private val BOOK_CODE_BY_ID = mapOf(
     1 to "GEN", 2 to "EXO", 3 to "LEV", 4 to "NUM", 5 to "DEU",
     6 to "JOS", 7 to "JDG", 8 to "RUT", 9 to "1SA", 10 to "2SA",
@@ -70,6 +68,24 @@ private val BOOK_CODE_BY_ID = mapOf(
 
 private fun bookCodeForId(bookId: Int): String {
     return BOOK_CODE_BY_ID[bookId] ?: BookCatalog.name(bookId).take(3).uppercase()
+}
+
+// FIX - IMAGE ACTION by keyword, not only prefix. AiChatScreen never sends [GENERATE_IMAGE].
+private fun isImageAction(q: String): Boolean {
+    val lower = q.lowercase()
+    return q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]") ||
+        lower.contains("generate an image") || lower.contains("create an image") ||
+        lower.contains("make an image") || lower.contains("draw an image") ||
+        lower.contains("generate image") || lower.contains("edit this image") ||
+        lower.contains("edit the image") || lower.contains("edit my image")
+}
+
+// FIX - VERIFY must not steal general web questions.
+private fun isVerifyAction(q: String): Boolean {
+    val lower = q.lowercase()
+    if (!VERIFY_REGEX.containsMatchIn(q)) return false
+    if (lower.contains("latest news") || lower.contains("what is the latest")) return false
+    return true
 }
 
 data class ChatMessage(
@@ -259,7 +275,6 @@ class ChatViewModel(
             q.contains("provide sources") || q.contains("include sources")
     }
 
-    // Do NOT strip **bold** - Worker format is **Point** then paragraph. Only strip unwanted source/link blocks.
     private fun stripSourcesAndLinks(text: String, wantsSources: Boolean): String {
         if (wantsSources) return text
         if (text.isBlank()) return text
@@ -391,7 +406,6 @@ class ChatViewModel(
         }
     }
 
-    // ---- Worker direct calls for non-text routes ----
     private suspend fun postWorker(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val conn = (URL("$WORKER_BASE$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -420,13 +434,11 @@ class ChatViewModel(
         return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    // Returns Triple(text, provider, imageBase64)
     private suspend fun callWorkerRoute(
         rawQ: String, image: Bitmap?, fileBase64: String?, fileName: String, fileMime: String
     ): Triple<String, String, String?> {
         val cleanQ = rawQ.replace("[GENERATE_IMAGE]", "").replace("[EDIT_IMAGE]", "").replace("[CONVERT_DOCUMENT]", "").trim()
         val prompt = cleanQ.ifBlank { "Summarize this document and explain its important points." }
-        // 1. FILE -> POST /ai/file - Worker expects fileBase64 (raw base64, no data: prefix), fileName, fileMime, prompt
         if (!fileBase64.isNullOrBlank()) {
             val res = postWorker("/ai/file", JSONObject().apply {
                 put("fileBase64", fileBase64)
@@ -438,8 +450,8 @@ class ChatViewModel(
             val r = res.optJSONObject("result") ?: res
             return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "worker"), null)
         }
-        // 2. GENERATE / EDIT IMAGE -> POST /ai/image
-        if (rawQ.startsWith("[GENERATE_IMAGE]") || rawQ.startsWith("[EDIT_IMAGE]")) {
+        // FIX - keyword, not prefix only
+        if (isImageAction(rawQ)) {
             val body = JSONObject().apply {
                 put("prompt", prompt)
                 if (image != null) put("image", bitmapToDataUrl(image))
@@ -452,8 +464,8 @@ class ChatViewModel(
             val text = r.optString("text", "").ifBlank { "Here is your image." }
             return Triple(text, "gemini", dataUrl.ifBlank { null })
         }
-        // 3. VERIFY -> POST /ai/verify - Worker returns verdict + results, format as bold point + paragraph
-        if (VERIFY_REGEX.containsMatchIn(rawQ)) {
+        // FIX - use isVerifyAction, not raw VERIFY_REGEX
+        if (isVerifyAction(rawQ)) {
             val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
             val overall = res.optString("verdict", "Not Confirmed")
             val results = res.optJSONArray("results")
@@ -471,7 +483,6 @@ class ChatViewModel(
             if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
             return Triple(sb.toString().trim(), "worker", null)
         }
-        // 4. VISION - photo attached + question about it -> POST /ai/vision
         if (image != null) {
             val res = postWorker("/ai/vision", JSONObject().apply {
                 put("image", bitmapToDataUrl(image))
@@ -513,7 +524,6 @@ class ChatViewModel(
             val finalChatId = chatId ?: return@launch
             val finalCloudId = cloudIdForThisChat
             runCatching { syncManager?.createChat(chatId = finalCloudId, title = if (useRef.isNotBlank()) useRef else "New Chat", bibleRef = useRef, translation = askedTrans) }
-            // Display: strip magic tags so user never sees [GENERATE_IMAGE] etc.
             val displayQuestion = when {
                 q.startsWith("[GENERATE_IMAGE]") -> q.removePrefix("[GENERATE_IMAGE]").trim().ifBlank { "Generate an image" }
                 q.startsWith("[EDIT_IMAGE]") -> q.removePrefix("[EDIT_IMAGE]").trim().ifBlank { "Edit this image" }
@@ -551,11 +561,11 @@ class ChatViewModel(
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
             val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
-            val isImageAction = q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]")
-            val isDirectRoute = !fileBase64.isNullOrBlank() || isImageAction || VERIFY_REGEX.containsMatchIn(q) || hasImage
+            // FIX - keyword + verify fix
+            val isImageAction = isImageAction(q)
+            val isDirectRoute = !fileBase64.isNullOrBlank() || isImageAction || isVerifyAction(q) || hasImage
             val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) preferredProvider(hasImage || isImageAction) else ""
             val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) defaultModelFor(resolvedProvider) else model
-
             val aiBuilder = StringBuilder(4096)
             var lastEmitAt = 0L
             var lastEmitLen = 0
@@ -617,11 +627,9 @@ class ChatViewModel(
         return if (found in ASKABLE_TRANSLATIONS) found else null
     }
 
-    // FIXED: Worker /bible/chapter returns { ok, chapterData: { verses / content } }
-    // FIXED: BookCatalog has no code() - use bookCodeForId() above.
     private suspend fun fetchTranslationFromWorker(translation: String, bookId: Int, chapter: Int): List<BibleTranslationEntity> = withContext(Dispatchers.IO) {
         try {
-            val bookCode = bookCodeForId(bookId) // e.g. JHN, GEN - Worker expects 3-letter code
+            val bookCode = bookCodeForId(bookId)
             val urlStr = "$WORKER_BASE/bible/chapter?translation=" + URLEncoder.encode(translation, "UTF-8") +
                 "&book=" + URLEncoder.encode(bookCode, "UTF-8") + "&chapter=$chapter"
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -637,7 +645,6 @@ class ChatViewModel(
             val text = if (responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else return@withContext emptyList()
             if (text.isBlank()) return@withContext emptyList()
             val json = JSONObject(text)
-            // Worker shape: { ok, chapterData: { verses: [...] } } OR { chapterData: { content: [...] } }
             val chapterData = json.optJSONObject("chapterData") ?: json.optJSONObject("data") ?: json
             val arr = when {
                 chapterData.has("verses") -> chapterData.optJSONArray("verses")
