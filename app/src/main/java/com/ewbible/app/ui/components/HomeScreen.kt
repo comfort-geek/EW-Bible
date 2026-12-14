@@ -1,4 +1,3 @@
-
 package com.ewbible.app.ui.components
 
 import androidx.activity.compose.BackHandler
@@ -7,12 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,11 +18,9 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -40,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -289,6 +287,7 @@ private fun HomeBottomBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomTab(
+                modifier = Modifier.weight(1f),
                 title = "Bible",
                 icon = Icons.Filled.MenuBook,
                 selected = selectedTab == HomeTab.BIBLE && !aiSelected,
@@ -296,6 +295,7 @@ private fun HomeBottomBar(
             )
 
             BottomTab(
+                modifier = Modifier.weight(1f),
                 title = "Open EW",
                 icon = Icons.Filled.AutoStories,
                 selected = selectedTab == HomeTab.OPEN_EW && !aiSelected,
@@ -303,6 +303,7 @@ private fun HomeBottomBar(
             )
 
             BottomTab(
+                modifier = Modifier.weight(1f),
                 title = "Search",
                 icon = Icons.Filled.Search,
                 selected = selectedTab == HomeTab.SEARCH && !aiSelected,
@@ -310,29 +311,24 @@ private fun HomeBottomBar(
             )
 
             BottomTab(
+                modifier = Modifier.weight(1f),
                 title = "Ask A-Z",
-                icon = Icons.Filled.AutoAwesome,
+                icon = GeminiSparkle,
                 selected = aiSelected,
                 onClick = onAskAiClick
             )
 
             Box(
-                modifier = Modifier.width(44.dp),
+                modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                IconButton(
+                BottomTab(
+                    modifier = Modifier.fillMaxWidth(),
+                    title = "More",
+                    icon = Icons.Filled.MoreVert,
+                    selected = selectedTab == HomeTab.SETTINGS && !aiSelected,
                     onClick = { showMoreMenu = true }
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "More options",
-                        tint = if (selectedTab == HomeTab.SETTINGS && !aiSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
+                )
 
                 DropdownMenu(
                     expanded = showMoreMenu,
@@ -352,7 +348,8 @@ private fun HomeBottomBar(
 }
 
 @Composable
-private fun RowScope.BottomTab(
+private fun BottomTab(
+    modifier: Modifier = Modifier,
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
@@ -364,8 +361,7 @@ private fun RowScope.BottomTab(
     val unselectedText = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
-        modifier = Modifier
-            .weight(1f)
+        modifier = modifier
             .height(58.dp)
             .padding(horizontal = 2.dp)
             .clip(shape)
@@ -403,3 +399,28 @@ private fun RowScope.BottomTab(
         )
     }
 }
+
+// Gemini-style 4-point sparkle — one big star, not 5-point Star
+val GeminiSparkle: ImageVector
+    get() = ImageVector.Builder(
+        name = "GeminiSparkle",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            pathFillType = PathFillType.NonZero
+        ) {
+            moveTo(12f, 2f)
+            cubicTo(12.6f, 6.2f, 14.5f, 8.5f, 17.8f, 10.2f)
+            cubicTo(19.5f, 11f, 21f, 11.5f, 22f, 12f)
+            cubicTo(21f, 12.5f, 19.5f, 13f, 17.8f, 13.8f)
+            cubicTo(14.5f, 15.5f, 12.6f, 17.8f, 12f, 22f)
+            cubicTo(11.4f, 17.8f, 9.5f, 15.5f, 6.2f, 13.8f)
+            cubicTo(4.5f, 13f, 3f, 12.5f, 2f, 12f)
+            cubicTo(3f, 11.5f, 4.5f, 11f, 6.2f, 10.2f)
+            cubicTo(9.5f, 8.5f, 11.4f, 6.2f, 12f, 2f)
+            close()
+        }
+    }.build()
