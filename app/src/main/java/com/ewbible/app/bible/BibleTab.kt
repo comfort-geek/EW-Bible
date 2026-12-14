@@ -132,9 +132,6 @@ fun BibleTab(
 
     val lastJumpKey = remember { mutableStateOf<String?>(null) }
 
-    // FIXED SHAKING: removed state.verses.size from keys.
-    // It re-fired scrollToItem every time verses loaded / changed,
-    // making the list jump / shake. Jump key alone is enough.
     LaunchedEffect(
         state.bookId,
         state.chapter,
@@ -283,7 +280,6 @@ fun BibleTab(
             }
         }
 
-        // Swipe from the left edge to open book navigation.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -441,10 +437,6 @@ fun BibleTab(
     }
 }
 
-// ---------------------------------------------------------
-// SIMPLE BIBLE HEADER
-// ---------------------------------------------------------
-
 @Composable
 private fun BibleHeader(
     bookName: String,
@@ -470,10 +462,6 @@ private fun BibleHeader(
     }
 }
 
-// ---------------------------------------------------------
-// BIBLE VERSE LIST
-// ---------------------------------------------------------
-
 @Composable
 private fun BibleVerseList(
     viewModel: BibleViewModel,
@@ -493,11 +481,6 @@ private fun BibleVerseList(
     onVerseTap: (Int, String?) -> Unit,
     onVerseLong: (Int, String?) -> Unit
 ) {
-    // FIXED SHAKING: removed pointerInput + detectHorizontalDragGestures here.
-    // That detector was fighting LazyColumn vertical scroll.
-    // Diagonal scrolls accumulated as horizontal drag, triggered
-    // previousChapter()/nextChapter() mid-scroll, list jumped -> shake.
-    // Chapter change now only via Book Picker. Vertical scroll is clean.
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -612,10 +595,6 @@ private fun BibleVerseList(
     }
 }
 
-// ---------------------------------------------------------
-// COMPACT BOOK DRAWER
-// ---------------------------------------------------------
-
 @Composable
 private fun BookPickerDialog(
     oldTestament: List<BookInfo>,
@@ -642,13 +621,13 @@ private fun BookPickerDialog(
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
+            // FIX - 4 ROW EDGE, same as OpenEW.
+            // Was: (maxWidth * 0.76f).coerceAtMost(300.dp) - too wide, waste after 4.
+            // Now: 0.55f / 205.dp - fits exactly 4x 38.dp chips:
+            // 12 (LazyColumn) + 8 (FlowRow) + 4*38 + 3*6 = 190dp + corner = ~205dp
             val drawerWidth =
-                (maxWidth * 0.76f).coerceAtMost(300.dp)
+                (maxWidth * 0.55f).coerceAtMost(205.dp)
 
-            // FIXED SHAKING: removed animateDpAsState + LaunchedEffect drawerVisible.
-            // Drawer width changes during animation -> offset target changes ->
-            // drawer slides back/forth on every recomposition. Now it opens at 0.dp, stable.
-            // Outside area closes the drawer.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -658,7 +637,6 @@ private fun BookPickerDialog(
                     }
             )
 
-            // Drawer begins immediately with Old Testament.
             Column(
                 modifier = Modifier
                     .width(drawerWidth)
@@ -689,7 +667,10 @@ private fun BookPickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp)
+                        // FIX - CUT RIGHT EDGE SPACE.
+                        // Was: .padding(horizontal = 12.dp)
+                        // Now: start 12.dp, end 0.dp
+                        .padding(start = 12.dp, end = 0.dp)
                 ) {
                     item(contentType = "header") {
                         Text(
@@ -780,10 +761,6 @@ private fun BookPickerDialog(
     }
 }
 
-// ---------------------------------------------------------
-// BOOK ROW AND CHAPTER GRID
-// ---------------------------------------------------------
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookRow(
@@ -838,7 +815,10 @@ private fun BookRow(
                     .fillMaxWidth()
                     .padding(
                         start = 8.dp,
-                        end = 8.dp,
+                        // FIX - CUT RIGHT EDGE SPACE after 4.
+                        // Was: end = 8.dp
+                        // Now: end = 0.dp
+                        end = 0.dp,
                         bottom = 10.dp,
                         top = 4.dp
                     ),
@@ -879,10 +859,6 @@ private fun BookRow(
         }
     }
 }
-
-// ---------------------------------------------------------
-// VERSE ROW
-// ---------------------------------------------------------
 
 @Composable
 private fun VerseRow(
