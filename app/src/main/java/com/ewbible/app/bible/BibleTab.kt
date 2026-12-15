@@ -194,11 +194,32 @@ fun BibleTab(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            BibleHeader(
-                bookName = state.bookName,
-                chapter = state.chapter,
-                onBg = onBg
-            )
+            val isFirstLoad = state.verses.isEmpty() && state.isLoading
+
+            if (!isFirstLoad) {
+                BibleHeader(
+                    bookName = state.bookName,
+                    chapter = state.chapter,
+                    onBg = onBg
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(
+                            horizontal = 18.dp,
+                            vertical = 12.dp
+                        )
+                ) {
+                    Text(
+                        text = "",
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = onBg
+                    )
+                }
+            }
 
             if (state.verses.isEmpty() && state.isLoading) {
                 Box(
