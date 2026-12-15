@@ -299,6 +299,46 @@ fun SettingsScreen(
                 progress = progress,
                 readingPlan = plan
             )
+            // FIX - SYNC DOWNLOAD WAS DISCARDED.
+            // Old: only checked result.isSuccess, never used
+            // result.settings / progress / readingPlan -> Device B never changed.
+            // New: apply the WINNER returned by SyncManager (it already compared
+            // updatedAt) to AppPreferences, so DataStore flows update the UI.
+            // Only write when different, so we don't loop.
+            // NOTE: progress (lastMode/book/chapter/verse/scroll) is NOT applied
+            // here because AppPreferences has no saveProgress() in this file.
+            // Paste AppPreferences.kt if you want progress applied too.
+            if (result.isSuccess) {
+                result.getOrNull()?.let { downloaded ->
+                    downloaded.settings?.let { cloudSettings ->
+                        if (preferences != null) {
+                            if (cloudSettings.fontSize != fontSize) {
+                                preferences.setFontSize(cloudSettings.fontSize)
+                            }
+                            val cloudThemePref =
+                                cloudSettings.theme.toAppTheme().toPrefString()
+                            if (cloudThemePref != selectedTheme.toPrefString()) {
+                                preferences.setAppTheme(cloudThemePref)
+                            }
+                            if (cloudSettings.keepScreenOn != keepScreenOnPref) {
+                                preferences.setKeepScreenOn(cloudSettings.keepScreenOn)
+                            }
+                        }
+                    }
+                    downloaded.readingPlan?.let { cloudPlan ->
+                        if (preferences != null) {
+                            if (cloudPlan.planId != readingPlanId ||
+                                cloudPlan.currentDay != readingPlanDay
+                            ) {
+                                preferences.saveReadingPlan(
+                                    cloudPlan.planId,
+                                    day = cloudPlan.currentDay
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             syncState = if (result.isSuccess) {
                 SyncUiState.SYNCED
             } else {
