@@ -66,7 +66,10 @@ import com.ewbible.app.ui.aiscreen.AiChatScreen
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import com.ewbible.app.ui.viewmodel.HomeTab
 import com.ewbible.app.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun HomeScreen(
@@ -81,31 +84,46 @@ fun HomeScreen(
     syncManager: SyncManager? = null,
     modifier: Modifier = Modifier
 ) {
-    val homeState by homeViewModel.state.collectAsStateWithLifecycle()
-    val selectedTab = homeState.selectedTab
-    val currentRef = homeState.currentRef
+    // PERF ADDED - Split homeState.
+    // Old: val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    // That recomposed Scaffold + BottomBar + tab on EVERY state change
+    // (currentBook, currentVerse, isOnline, etc).
+    // New: only selectedTab + currentRef, distinctUntilChanged.
+    // Other fields changing now do NOT recompose this screen.
+    val selectedTab by remember(homeViewModel) {
+        homeViewModel.state.map { it.selectedTab }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = HomeTab.BIBLE)
 
-    val fontSizeFlow = remember(preferences) {
+    val currentRef by remember(homeViewModel) {
+        homeViewModel.state.map { it.currentRef }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "Genesis 1")
+
+    // PERF ADDED - Don't collect fontSize at HomeScreen level.
+    // Old: val fontSize by fontSizeFlow.collectAsStateWithLifecycle(...)
+    // That recomposed Scaffold + BottomBar on every slider drag.
+    // New: pass Flow down, only Bible / OpenEW collect it in HomeContent.
+    val fontSizeFlow: Flow<Float> = remember(preferences) {
         preferences?.fontSize ?: flowOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
-    val fontSize by fontSizeFlow.collectAsStateWithLifecycle(
-        initialValue = AppPreferences.DEFAULT_FONT_SIZE
-    )
 
     var showAiChat by rememberSaveable { mutableStateOf(false) }
     var bottomBarVisible by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(selectedTab, showAiChat) {
-        bottomBarVisible = true
+        // PERF ADDED - Guarded write. Old: bottomBarVisible = true always,
+        // even if already true -> extra recomposition on every tab switch.
+        if (!bottomBarVisible) bottomBarVisible = true
     }
 
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // PERF ADDED - Guarded writes. Old: wrote state on every scroll pixel.
+                // New: only write when value actually flips.
                 if (available.y < -6) {
-                    bottomBarVisible = false
+                    if (bottomBarVisible) bottomBarVisible = false
                 } else if (available.y > 6) {
-                    bottomBarVisible = true
+                    if (!bottomBarVisible) bottomBarVisible = true
                 }
                 return Offset.Zero
             }
@@ -179,7 +197,7 @@ fun HomeScreen(
                         bibleViewModel = bibleViewModel,
                         openEWViewModel = openEWViewModel,
                         bibleListState = bibleListState,
-                        fontSizeSp = fontSize,
+                        fontSizeFlow = fontSizeFlow,
                         preferences = preferences,
                         dao = dao,
                         googleAuth = googleAuth,
@@ -198,7 +216,7 @@ private fun HomeContent(
     bibleViewModel: BibleViewModel,
     openEWViewModel: OpenEWViewModel,
     bibleListState: LazyListState,
-    fontSizeSp: Float,
+    fontSizeFlow: Flow<Float>,
     preferences: AppPreferences?,
     dao: BibleDao?,
     googleAuth: GoogleAuth?,
@@ -220,9 +238,18 @@ private fun HomeContent(
 
     when (selectedTab) {
         HomeTab.BIBLE -> {
+            // PERF ADDED - Font collected HERE only.
+            // Search / Settings / AiChat don't pay for font recomposition.
+            val fontSizeSp by fontSizeFlow.collectAsStateWithLifecycle(
+                initialValue = AppPreferences.DEFAULT_FONT_SIZE
+            )
             BibleTab(viewModel = bibleViewModel, fontSizeSp = fontSizeSp, listState = bibleListState)
         }
         HomeTab.OPEN_EW -> {
+            // PERF ADDED - Font collected HERE only.
+            val fontSizeSp by fontSizeFlow.collectAsStateWithLifecycle(
+                initialValue = AppPreferences.DEFAULT_FONT_SIZE
+            )
             OpenEWTab(viewModel = openEWViewModel, onReadBible = onReadBible, fontSizeSp = fontSizeSp)
         }
         HomeTab.SEARCH -> {
