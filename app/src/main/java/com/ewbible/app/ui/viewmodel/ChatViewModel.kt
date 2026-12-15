@@ -70,7 +70,6 @@ private fun bookCodeForId(bookId: Int): String {
     return BOOK_CODE_BY_ID[bookId] ?: BookCatalog.name(bookId).take(3).uppercase()
 }
 
-// FIX - IMAGE ACTION by keyword, not only prefix. AiChatScreen never sends [GENERATE_IMAGE].
 private fun isImageAction(q: String): Boolean {
     val lower = q.lowercase()
     return q.startsWith("[GENERATE_IMAGE]") || q.startsWith("[EDIT_IMAGE]") ||
@@ -80,7 +79,6 @@ private fun isImageAction(q: String): Boolean {
         lower.contains("edit the image") || lower.contains("edit my image")
 }
 
-// FIX - VERIFY must not steal general web questions.
 private fun isVerifyAction(q: String): Boolean {
     val lower = q.lowercase()
     if (!VERIFY_REGEX.containsMatchIn(q)) return false
@@ -140,10 +138,11 @@ class ChatViewModel(
     }
 
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
-    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
+    // FIXED v33.5 - unified UA, must match Worker + UI: Android 17 / Pixel 10 / Chrome 143
+    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
 
     companion object {
-        const val MODELS_VERSION = 32
+        const val MODELS_VERSION = 33
         val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite")
         val GROQ_MODELS = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
         val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
@@ -151,7 +150,8 @@ class ChatViewModel(
         const val DEFAULT_GROQ = "openai/gpt-oss-120b"
         const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
         val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
-        val IMAGE_PRIORITY = listOf("gemini")
+        // FIXED v33.5 - Pollinations first, matches GitHub models.json + Worker
+        val IMAGE_PRIORITY = listOf("pollinations", "gemini")
         val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS")
     }
 
@@ -171,6 +171,7 @@ class ChatViewModel(
     private fun prettyProviderName(provider: String): String {
         val lower = provider.lowercase()
         return when {
+            "pollinations" in lower -> "Pollinations"
             "gemini" in lower -> "Gemini"
             "groq" in lower -> "Groq"
             "openai/gpt-oss" in lower -> "Groq"
@@ -450,7 +451,7 @@ class ChatViewModel(
             val r = res.optJSONObject("result") ?: res
             return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "worker"), null)
         }
-        // FIX - keyword, not prefix only
+        // FIXED v33.5 - URL-first, Pollinations returns url, Gemini edit returns dataUrl
         if (isImageAction(rawQ)) {
             val body = JSONObject().apply {
                 put("prompt", prompt)
@@ -460,11 +461,17 @@ class ChatViewModel(
             val r = res.optJSONObject("result") ?: res
             val imgs = r.optJSONArray("images")
             val first = if (imgs != null && imgs.length() > 0) imgs.optJSONObject(0) else null
-            val dataUrl = first?.optString("dataUrl", "") ?: ""
+            val imageValue = when {
+                !first?.optString("url", "").isNullOrBlank() -> first!!.optString("url")
+                !r.optString("pollinationsUrl", "").isNullOrBlank() -> r.optString("pollinationsUrl")
+                !first?.optString("dataUrl", "").isNullOrBlank() -> first!!.optString("dataUrl")
+                else -> ""
+            }
+            val model = r.optString("model", "pollinations-turbo")
+            val provider = if (model.contains("pollinations", ignoreCase = true)) "pollinations-turbo" else "gemini"
             val text = r.optString("text", "").ifBlank { "Here is your image." }
-            return Triple(text, "gemini", dataUrl.ifBlank { null })
+            return Triple(text, provider, imageValue.ifBlank { null })
         }
-        // FIX - use isVerifyAction, not raw VERIFY_REGEX
         if (isVerifyAction(rawQ)) {
             val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
             val overall = res.optString("verdict", "Not Confirmed")
@@ -561,7 +568,6 @@ class ChatViewModel(
             val activeRef = questionRef ?: if (isThis) useRef else ""
             val wantsSources = userWantsSources(q)
             val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
-            // FIX - keyword + verify fix
             val isImageAction = isImageAction(q)
             val isDirectRoute = !fileBase64.isNullOrBlank() || isImageAction || isVerifyAction(q) || hasImage
             val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) preferredProvider(hasImage || isImageAction) else ""
