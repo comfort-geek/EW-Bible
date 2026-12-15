@@ -3,6 +3,7 @@ package com.ewbible.app.data.util
 import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -36,6 +37,50 @@ object CommentaryHelper {
 
     private fun putTextCached(k: Long, text: String) {
         synchronized(htmlCacheLock) { textCache.put(k, text) }
+    }
+
+    // ---------------------------------------------------------
+    // CUT FIX ADDED - Make HTML wrappable.
+    // Old: &nbsp; -> \u00A0 (non-breaking) + white-space:nowrap + <nobr>
+    // stayed in HTML -> TextView could not break line -> cut at right edge.
+    // New: normalise them to normal spaces / remove nowrap before TextView sees them.
+    // ---------------------------------------------------------
+
+    private fun normalizeWrapping(html: String): String {
+        // Fast path - most chapters have no nowrap, skip the scan.
+        if (!html.contains("&nbsp;") &&
+            !html.contains('\u00A0') &&
+            !html.contains("nowrap", ignoreCase = true) &&
+            !html.contains("<nobr", ignoreCase = true) &&
+            !html.contains("white-space", ignoreCase = true)
+        ) return html
+
+        var out = html
+        // 1. NBSP -> normal space, so TextView CAN break here.
+        out = out.replace("&nbsp;", " ")
+        out = out.replace('\u00A0', ' ')
+        // 2. Remove <nobr> wrappers, keep the text inside.
+        out = out.replace(Regex("(?i)</?nobr[^>]*>"), "")
+        // 3. Remove white-space:nowrap / pre from inline styles.
+        out = out.replace(Regex("(?i)white-space\\s*:\\s*(nowrap|pre)[;]?"), "")
+        // 4. Remove fixed width that forces overflow.
+        out = out.replace(Regex("(?i)(min-)?width\\s*:\\s*[^;\"]+[;]?"), "")
+        return out
+    }
+
+    private fun fixStyleForWrapping(style: String): String {
+        // Used by cleanTagAttributes - strips nowrap / width from style="..."
+        // so a single span can't force the whole line past the edge.
+        return style.split(';')
+            .map { it.trim() }
+            .filter { part ->
+                part.isNotEmpty() &&
+                !part.startsWith("color", ignoreCase = true) &&
+                !part.startsWith("white-space", ignoreCase = true) &&
+                !part.startsWith("width", ignoreCase = true) &&
+                !part.startsWith("min-width", ignoreCase = true)
+            }
+            .joinToString("; ")
     }
 
     // --- ZLIB decompression ---
@@ -241,6 +286,11 @@ object CommentaryHelper {
                 i = end + 1
                 continue
             }
+            // CUT FIX ADDED - drop <nobr> here too, keep its text.
+            if (name == "nobr") {
+                i = end + 1
+                continue
+            }
             val cleanedTag = cleanTagAttributes(rawTag)
             if (cleanedTag != null) {
                 out.append('<').append(cleanedTag).append('>')
@@ -254,7 +304,8 @@ object CommentaryHelper {
 
     private fun cleanTagAttributes(rawTag: String): String? {
         if (!rawTag.contains("color", ignoreCase = true) &&
-            !rawTag.contains("style", ignoreCase = true)
+            !rawTag.contains("style", ignoreCase = true) &&
+            !rawTag.contains("nowrap", ignoreCase = true)
         ) return null
 
         val out = StringBuilder(rawTag.length)
@@ -298,11 +349,15 @@ object CommentaryHelper {
                 changed = true
                 continue
             }
+            // CUT FIX ADDED - drop nowrap attribute entirely.
+            if (attrName == "nowrap") {
+                changed = true
+                continue
+            }
             if (attrName == "style" && attrValue != null) {
-                val cleanedStyle = attrValue.split(';')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("color", ignoreCase = true) }
-                    .joinToString("; ")
+                // CUT FIX ADDED - use fixStyleForWrapping, not just color filter.
+                // Old: only removed color. New: also removes white-space + width.
+                val cleanedStyle = fixStyleForWrapping(attrValue)
                 if (cleanedStyle.isEmpty()) {
                     changed = true
                     continue
@@ -331,7 +386,8 @@ object CommentaryHelper {
 
         var text = html
         if (!hasScript && !hasStyle && !hasHead && !hasBody) {
-            return startFromA(stripFaintColors(text.trim()))
+            // CUT FIX ADDED - normalize wrapping on fast path too.
+            return normalizeWrapping(startFromA(stripFaintColors(text.trim())))
         }
 
         if (hasScript) text = removeTag(text, "script")
@@ -346,7 +402,8 @@ object CommentaryHelper {
             if (bodyEnd != -1) text = text.substring(0, bodyEnd)
         }
 
-        return startFromA(stripFaintColors(text)).trim()
+        // CUT FIX ADDED - normalize wrapping on full path too.
+        return normalizeWrapping(startFromA(stripFaintColors(text)).trim())
     }
 
     private fun removeTag(html: String, tag: String): String {
@@ -476,23 +533,30 @@ object CommentaryHelper {
         loader: suspend (bookId: Int, chapter: Int) -> ByteArray?
     ) {
         scope.launch(Dispatchers.IO) {
-            if (currentChapter < totalChapters) {
-                preloadOne(currentBookId, currentChapter + 1, totalChapters, loader)
-            } else {
-                val nextBookId = currentBookId + 1
-                if (nextBookId <= 66) {
-                    val nextBookChapters = runCatching {
-                        BookCatalog.chapters(nextBookId)
-                    }.getOrDefault(0)
-                    if (nextBookChapters > 0) {
-                        preloadOne(nextBookId, 1, nextBookChapters, loader)
+            // PERF ADDED - Parallel preload. Old: next waited for previous, sequential.
+            // New: both preloads run together, next chapter ready faster on swipe.
+            val nextJob = async {
+                if (currentChapter < totalChapters) {
+                    preloadOne(currentBookId, currentChapter + 1, totalChapters, loader)
+                } else {
+                    val nextBookId = currentBookId + 1
+                    if (nextBookId <= 66) {
+                        val nextBookChapters = runCatching {
+                            BookCatalog.chapters(nextBookId)
+                        }.getOrDefault(0)
+                        if (nextBookChapters > 0) {
+                            preloadOne(nextBookId, 1, nextBookChapters, loader)
+                        }
                     }
                 }
             }
-
-            if (currentChapter > 1) {
-                preloadOne(currentBookId, currentChapter - 1, totalChapters, loader)
+            val prevJob = async {
+                if (currentChapter > 1) {
+                    preloadOne(currentBookId, currentChapter - 1, totalChapters, loader)
+                }
             }
+            nextJob.await()
+            prevJob.await()
         }
     }
 
