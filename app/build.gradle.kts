@@ -72,9 +72,19 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    // FIX - SIGN IN FAILED: getCredentialAsync no provider dependencies found
+    // Old: only libs.androidx.credentials.play.services.auth from version catalog.
+    // If that catalog version is old / missing, provider is not bundled -> 0 providers at runtime.
+    // New: keep catalog lines + add explicit versions so provider is guaranteed bundled.
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
+
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
