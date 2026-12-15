@@ -50,7 +50,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -154,22 +153,14 @@ fun OpenEWTab(
         }
     }
 
-    // PERF + CUT FIX - Build Spanned off main thread.
-    // Old: remember(state.html) { buildSpanned() } ran Html.fromHtml + VERSE_REGEX
-    // on main thread during composition -> jank / lag on every chapter.
-    // New: produceState + Dispatchers.Default. Same result, no main-thread block.
-    // Justification kept exactly as before.
-    val cachedSpanned: Spanned? by produceState<Spanned?>(
-        initialValue = null,
+    val cachedSpanned: Spanned? = remember(
         state.html,
         onVerseClick
     ) {
         if (state.html.isBlank()) {
-            value = null
+            null
         } else {
-            value = withContext(Dispatchers.Default) {
-                buildSpanned(state.html, onVerseClick)
-            }
+            buildSpanned(state.html, onVerseClick)
         }
     }
 
@@ -487,11 +478,7 @@ fun OpenEWTab(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // PERF - Removed state.isLoading from pointerInput key.
-                        // Old: key changed on every loading flip -> gesture detector
-                        // recreated mid-scroll -> stutter.
-                        // New: only bookId + chapter recreate it.
-                        .pointerInput(state.bookId, state.chapter) {
+                        .pointerInput(state.bookId, state.chapter, state.isLoading) {
                             var totalDrag = 0f
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -565,10 +552,6 @@ fun OpenEWTab(
                                                 1.5f
                                             )
 
-                                            // KEPT - Justification mode as you asked.
-                                            // Cut fix is NOT here - it's in buildSpanned()
-                                            // where &nbsp; / NBSP are turned into normal spaces,
-                                            // so JUSTIFICATION_MODE_INTER_WORD can wrap.
                                             if (
                                                 android.os.Build.VERSION.SDK_INT >=
                                                 android.os.Build.VERSION_CODES.O
@@ -694,31 +677,14 @@ private fun buildSpanned(
     html: String,
     onVerseClick: (String) -> Unit
 ): Spanned {
-    // CUT FIX - Keep justification, fix the source.
-    // Old: Html.fromHtml(html) left &nbsp; as \u00A0 (non-breaking space).
-    // TextView cannot break \u00A0, so with INTER_WORD it pushes past 16dp -> cut.
-    // New: turn &nbsp; / NBSP into normal breakable spaces BEFORE parsing.
-    // Justification stays INTER_WORD.
-    val safeHtml = html
-        .replace("&nbsp;", " ")
-        .replace("&#160;", " ")
-        .replace("\u00A0", " ")
-
     val spanned = Html.fromHtml(
-        safeHtml,
+        html,
         Html.FROM_HTML_MODE_COMPACT
     )
 
     val builder = SpannableStringBuilder(spanned)
 
     if (builder.isEmpty()) return builder
-
-    // Safety: any NBSP that survived Html parsing -> normal space.
-    for (i in 0 until builder.length) {
-        if (builder[i] == '\u00A0') {
-            builder.replace(i, i + 1, " ")
-        }
-    }
 
     VERSE_REGEX.findAll(builder.toString()).forEach { match ->
         val ref = match.value
