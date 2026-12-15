@@ -1,4 +1,3 @@
-
 package com.ewbible.app.data.preferences
 
 import android.content.Context
@@ -11,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ewbible.app.data.sync.CloudProgress
 import com.ewbible.app.data.util.BookCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -172,6 +172,20 @@ class AppPreferences(context: Context) {
                 }
             }
         }
+    }
+
+    // NEW - Apply downloaded CloudProgress from SyncManager in 1 call.
+    // Used by Settings doSync() after sync returns the winner.
+    // No other change - it just calls saveReadingPosition() above.
+    suspend fun applyCloudProgress(progress: CloudProgress) {
+        saveReadingPosition(
+            mode = progress.mode,
+            book = progress.book,
+            chapter = progress.chapter,
+            verse = progress.verse,
+            scrollIndex = progress.scrollIndex,
+            scrollOffset = progress.scrollOffset
+        )
     }
 
     suspend fun saveOpenEWPosition(bookId: Int, chapter: Int) {
