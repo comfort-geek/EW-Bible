@@ -1,4 +1,3 @@
-
 package com.ewbible.app.data.sync
 
 import com.ewbible.app.data.auth.GoogleAuth
@@ -755,6 +754,63 @@ class SyncManager {
 
         return executeSync("syncAll") {
 
+            // FIX - SYNC OVERWRITES CLOUD WITH OLD LOCAL DATA.
+            // Old: upload local first -> download own upload back -> Device B
+            // with old data wiped Device A's newer data.
+            // New: download FIRST, compare updatedAt, only upload if local is
+            // newer (or cloud empty). Return the WINNER, so caller can apply it.
+            // Caller (Settings) must apply result.settings / progress / readingPlan
+            // to AppPreferences, or download is still discarded.
+
+            val remoteSettings = settingsRef(uid).get().await()
+                .toObject(CloudSettings::class.java)
+            val remoteProgress = progressRef(uid).document("lastReading")
+                .get().await()
+                .toObject(CloudProgress::class.java)
+            val remotePlan = readingPlanRef(uid).get().await()
+                .toObject(CloudReadingPlan::class.java)
+            val remoteReminder = reminderRef(uid).get().await()
+                .toObject(CloudReminder::class.java)
+
+            // Winner = whichever updatedAt is newer. Local wins ties.
+            val localSettingsIsNewer =
+                local.settings == null ||
+                    (remoteSettings == null ||
+                        local.settings.updatedAt >= remoteSettings.updatedAt)
+            val localProgressIsNewer =
+                local.progress == null ||
+                    (remoteProgress == null ||
+                        local.progress.updatedAt >= remoteProgress.updatedAt)
+            val localPlanIsNewer =
+                local.readingPlan == null ||
+                    (remotePlan == null ||
+                        local.readingPlan.updatedAt >= remotePlan.updatedAt)
+            val localReminderIsNewer =
+                local.reminder == null ||
+                    (remoteReminder == null ||
+                        local.reminder.updatedAt >= remoteReminder.updatedAt)
+
+            val winningSettings = if (localSettingsIsNewer) {
+                local.settings ?: remoteSettings
+            } else {
+                remoteSettings
+            }
+            val winningProgress = if (localProgressIsNewer) {
+                local.progress ?: remoteProgress
+            } else {
+                remoteProgress
+            }
+            val winningPlan = if (localPlanIsNewer) {
+                local.readingPlan ?: remotePlan
+            } else {
+                remotePlan
+            }
+            val winningReminder = if (localReminderIsNewer) {
+                local.reminder ?: remoteReminder
+            } else {
+                remoteReminder
+            }
+
             // Upload notes in bounded batches.
             local.notes.chunked(BATCH_SIZE).forEach { chunk ->
                 val batch = db.batch()
@@ -793,36 +849,46 @@ class SyncManager {
                 batch.commit().await()
             }
 
-            // Upload independent settings documents.
-            local.progress?.let {
-                progressRef(uid)
-                    .document("lastReading")
-                    .set(it, SetOptions.merge())
-                    .await()
+            // Upload ONLY if local is newer. Otherwise keep cloud as-is.
+            if (localProgressIsNewer) {
+                local.progress?.let {
+                    progressRef(uid)
+                        .document("lastReading")
+                        .set(it, SetOptions.merge())
+                        .await()
+                }
             }
 
-            local.readingPlan?.let {
-                readingPlanRef(uid)
-                    .set(it, SetOptions.merge())
-                    .await()
+            if (localPlanIsNewer) {
+                local.readingPlan?.let {
+                    readingPlanRef(uid)
+                        .set(it, SetOptions.merge())
+                        .await()
+                }
             }
 
+            if (localReminderIsNewer) {
+                local.reminder?.let {
+                    reminderRef(uid)
+                        .set(it, SetOptions.merge())
+                        .await()
+                }
+            }
+
+            // DailyVerse has no winner check - local is passed only when
+            // caller explicitly has one, keep old behaviour here.
             local.dailyVerse?.let {
                 dailyVerseRef(uid, it.date)
                     .set(it, SetOptions.merge())
                     .await()
             }
 
-            local.reminder?.let {
-                reminderRef(uid)
-                    .set(it, SetOptions.merge())
-                    .await()
-            }
-
-            local.settings?.let {
-                settingsRef(uid)
-                    .set(it, SetOptions.merge())
-                    .await()
+            if (localSettingsIsNewer) {
+                local.settings?.let {
+                    settingsRef(uid)
+                        .set(it, SetOptions.merge())
+                        .await()
+                }
             }
 
             // Upload chat metadata.
@@ -845,29 +911,9 @@ class SyncManager {
                 syncMessagesInternal(uid, chatId, messages)
             }
 
-            // Download independent data concurrently.
+            // Download notes / highlights (no updatedAt on highlights,
+            // so they are merged by docId above).
             coroutineScope {
-                val settingsTask = async {
-                    settingsRef(uid).get().await()
-                        .toObject(CloudSettings::class.java)
-                }
-
-                val progressTask = async {
-                    progressRef(uid).document("lastReading")
-                        .get().await()
-                        .toObject(CloudProgress::class.java)
-                }
-
-                val planTask = async {
-                    readingPlanRef(uid).get().await()
-                        .toObject(CloudReadingPlan::class.java)
-                }
-
-                val reminderTask = async {
-                    reminderRef(uid).get().await()
-                        .toObject(CloudReminder::class.java)
-                }
-
                 val notesTask = async {
                     notesRef(uid).get().await()
                         .toObjects(CloudNote::class.java)
@@ -879,10 +925,10 @@ class SyncManager {
                 }
 
                 SyncDownloadResult(
-                    settings = settingsTask.await(),
-                    progress = progressTask.await(),
-                    readingPlan = planTask.await(),
-                    reminder = reminderTask.await(),
+                    settings = winningSettings,
+                    progress = winningProgress,
+                    readingPlan = winningPlan,
+                    reminder = winningReminder,
                     notes = notesTask.await(),
                     highlights = highlightsTask.await()
                 )
