@@ -44,7 +44,13 @@ class GoogleAuth(context: Context) {
 
     private val auth = FirebaseAuth.getInstance()
 
-    private val credentialManager = CredentialManager.create(appContext)
+    // FIX - SIGN IN FAILED: getCredentialAsync no provider dependencies found
+    // Old: private val credentialManager = CredentialManager.create(appContext)
+    // Credential Manager created once with applicationContext cannot discover
+    // the Google Play Services provider -> finds 0 providers.
+    // New: NO stored manager. Create fresh with Activity inside signInWithGoogle().
+    // For clearCredentialState() in signOut(), we create locally with appContext
+    // because clear shows no UI.
 
     private val authOperationMutex = Mutex()
 
@@ -109,6 +115,9 @@ class GoogleAuth(context: Context) {
     suspend fun signInWithGoogle(activity: Activity): Result<String> {
         CrashReporter.breadcrumb("AUTH: Google sign-in started")
         Log.d(TAG, "Google sign-in started")
+
+        // FIX - Create CredentialManager with Activity, not appContext.
+        val credentialManager = CredentialManager.create(activity)
 
         return try {
             authOperationMutex.withLock {
@@ -238,7 +247,8 @@ class GoogleAuth(context: Context) {
                 }
 
                 try {
-                    credentialManager.clearCredentialState(
+                    // Clear shows no UI, so appContext is fine here.
+                    CredentialManager.create(appContext).clearCredentialState(
                         ClearCredentialStateRequest()
                     )
                     credentialClearSucceeded = true
