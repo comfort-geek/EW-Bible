@@ -15,6 +15,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +60,15 @@ class OpenEWViewModel(
 
     private val _state = MutableStateFlow(OpenEWState())
     val state: StateFlow<OpenEWState> = _state
+
+    // PERF ADDED - Split flows so UI doesn't recompose whole screen on every field.
+    // Old: UI did `val state by viewModel.state.collectAsState()` -> isLoading flip
+    // recomposed header + drawer + huge TextView.
+    // New: UI can collect only what it needs. Old `state` still exists, nothing removed.
+    val htmlFlow = _state.map { it.html }.distinctUntilChanged()
+    val isLoadingFlow = _state.map { it.isLoading }.distinctUntilChanged()
+    val bookChapterFlow = _state.map { it.bookId to it.chapter }.distinctUntilChanged()
+    val bookNameFlow = _state.map { it.bookName }.distinctUntilChanged()
 
     private var loadJob: Job? = null
     private val loadSeq = AtomicInteger(0)
@@ -114,6 +125,51 @@ class OpenEWViewModel(
     private val verseInFlight =
         HashMap<String, Deferred<String?>>()
 
+    // PERF ADDED - parseVerseRef cache.
+    // Old: every gold-link tap ran VERSE_REF_REGEX + BookCatalog lookup again.
+    // New: same ref string -> return cached ParsedVerseRef instantly.
+    private val parseCache =
+        object : LinkedHashMap<String, ParsedVerseRef?>(128, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ParsedVerseRef?>
+            ): Boolean = size > 200
+        }
+    private val parseCacheLock = Any()
+
+    // CUT FIX ADDED - Sanitize HTML at source.
+    // Old: CommentaryHelper HTML contains &nbsp; / \u00A0 (non-breaking space).
+    // TextView CANNOT break on NBSP, so a long run like "And the\u00A0..." runs
+    // past the right edge no matter what breakStrategy you set in UI.
+    // New: replace NBSP with normal space + insert break chance in ultra-long words.
+    private fun sanitizeHtmlForWrap(rawHtml: String): String {
+        if (rawHtml.isEmpty()) return rawHtml
+        var out = rawHtml
+            .replace("&nbsp;", " ")
+            .replace("&#160;", " ")
+            .replace('\u00A0', ' ')
+            .replace('\u2007', ' ')
+            .replace('\u202F', ' ')
+        // Long word with no space for 40+ chars (URL / long name) -> allow break.
+        // Insert zero-width space every 30 chars inside those runs.
+        // This runs on Dispatchers.Default, not main thread.
+        val sb = StringBuilder(out.length + 64)
+        var run = 0
+        for (ch in out) {
+            if (ch == ' ' || ch == '\n' || ch == '<' || ch == '>') {
+                run = 0
+                sb.append(ch)
+            } else {
+                run++
+                sb.append(ch)
+                if (run >= 30 && ch != '-') {
+                    sb.append('\u200B') // zero-width space = break chance, invisible
+                    run = 0
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     init {
         if (preferences == null) {
             loadChapter(1, 1)
@@ -143,38 +199,63 @@ class OpenEWViewModel(
     // ---------------------------------------------------------
 
     fun parseVerseRef(ref: String): ParsedVerseRef? {
+        // PERF ADDED - Check parse cache first.
+        val cacheKey = ref.trim()
+        synchronized(parseCacheLock) {
+            if (parseCache.containsKey(cacheKey)) {
+                return parseCache[cacheKey]
+            }
+        }
+
         val cleaned = ref.trim()
             .replace(WHITESPACE_REGEX, " ")
 
         val match = VERSE_REF_REGEX.matchEntire(cleaned)
-            ?: return null
+            ?: run {
+                synchronized(parseCacheLock) { parseCache[cacheKey] = null }
+                return null
+            }
 
         val bookPart = match.groupValues[1].trim()
         val chapter = match.groupValues[2].toIntOrNull()
-            ?: return null
+            ?: run {
+                synchronized(parseCacheLock) { parseCache[cacheKey] = null }
+                return null
+            }
         val verseFrom = match.groupValues[3].toIntOrNull()
-            ?: return null
+            ?: run {
+                synchronized(parseCacheLock) { parseCache[cacheKey] = null }
+                return null
+            }
         val verseTo = match.groupValues[4]
             .takeIf { it.isNotBlank() }
             ?.toIntOrNull() ?: verseFrom
 
         if (chapter < 1 || verseFrom < 1 || verseTo < verseFrom) {
+            synchronized(parseCacheLock) { parseCache[cacheKey] = null }
             return null
         }
 
-        val bookId = resolveBookId(bookPart) ?: return null
+        val bookId = resolveBookId(bookPart) ?: run {
+            synchronized(parseCacheLock) { parseCache[cacheKey] = null }
+            return null
+        }
 
         if (!BookCatalog.isValid(bookId, chapter)) {
+            synchronized(parseCacheLock) { parseCache[cacheKey] = null }
             return null
         }
 
-        return ParsedVerseRef(
+        val result = ParsedVerseRef(
             bookId = bookId,
             bookName = BookCatalog.name(bookId),
             chapter = chapter,
             verseFrom = verseFrom,
             verseTo = verseTo
         )
+        // PERF ADDED - Store in parse cache.
+        synchronized(parseCacheLock) { parseCache[cacheKey] = result }
+        return result
     }
 
     private fun resolveBookId(bookPart: String): Int? {
@@ -416,12 +497,15 @@ class OpenEWViewModel(
                 }
 
                 // Decompression / HTML generation runs off the main thread.
+                // CUT FIX ADDED - Sanitize on Default thread before emitting.
+                // Cached value stored is already sanitized, so UI never sees NBSP.
                 val html = withContext(Dispatchers.Default) {
-                    CommentaryHelper.getHtmlCommentary(
+                    val raw = CommentaryHelper.getHtmlCommentary(
                         bookId,
                         chapter,
                         compressed
                     )
+                    sanitizeHtmlForWrap(raw)
                 }
 
                 if (loadSeq.get() != seq) return@launch
