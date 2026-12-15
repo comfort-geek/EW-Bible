@@ -49,7 +49,7 @@ class BibleViewModel(
     loadInitialChapter: Boolean = true
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(BibleChapterState())
+    private val _state = MutableStateFlow(BibleChapterState(isLoading = true))
     val state: StateFlow<BibleChapterState> = _state
 
     private val _highlights = MutableStateFlow<Map<Int, Color>>(emptyMap())
