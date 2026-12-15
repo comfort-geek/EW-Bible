@@ -59,6 +59,29 @@ import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
+// ADDED - Swipe only: next / prev chapter helpers. Edge picker untouched.
+private fun nextChapter(bookId: Int, chapter: Int): Pair<Int, Int>? {
+    val books = BookCatalog.books
+    val idx = books.indexOfFirst { it.id == bookId }
+    if (idx == -1) return null
+    val book = books[idx]
+    if (chapter < book.chapters) return bookId to chapter + 1
+    if (idx + 1 < books.size) return books[idx + 1].id to 1
+    return null // Revelation 22 - end
+}
+
+private fun prevChapter(bookId: Int, chapter: Int): Pair<Int, Int>? {
+    val books = BookCatalog.books
+    val idx = books.indexOfFirst { it.id == bookId }
+    if (idx == -1) return null
+    if (chapter > 1) return bookId to chapter - 1
+    if (idx - 1 >= 0) {
+        val prev = books[idx - 1]
+        return prev.id to prev.chapters
+    }
+    return null // Genesis 1 - start
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BibleTab(
@@ -192,7 +215,33 @@ fun BibleTab(
             .background(bg)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                // ADDED - Swipe only on verse area. Does NOT touch edge picker.
+                // Swipe left = next chapter, Swipe right = prev chapter.
+                // Vertical scroll still works - detectHorizontalDragGestures only consumes horizontal.
+                .pointerInput(state.bookId, state.chapter, state.isLoading, showPicker) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (!showPicker && !state.isLoading) {
+                                if (totalDrag < -80f) {
+                                    nextChapter(state.bookId, state.chapter)?.let { (b, c) ->
+                                        onLoadChapter(b, c)
+                                    }
+                                } else if (totalDrag > 80f) {
+                                    prevChapter(state.bookId, state.chapter)?.let { (b, c) ->
+                                        onLoadChapter(b, c)
+                                    }
+                                }
+                            }
+                            totalDrag = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            totalDrag += dragAmount
+                        }
+                    )
+                }
         ) {
             BibleHeader(
                 bookName = state.bookName,
@@ -280,6 +329,7 @@ fun BibleTab(
             }
         }
 
+        // KEPT - Edge book picker, untouched. 24dp left edge drag opens book menu.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -621,10 +671,6 @@ private fun BookPickerDialog(
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
-            // FIX - 4 ROW EDGE, same as OpenEW.
-            // Was: (maxWidth * 0.76f).coerceAtMost(300.dp) - too wide, waste after 4.
-            // Now: 0.55f / 205.dp - fits exactly 4x 38.dp chips:
-            // 12 (LazyColumn) + 8 (FlowRow) + 4*38 + 3*6 = 190dp + corner = ~205dp
             val drawerWidth =
                 (maxWidth * 0.55f).coerceAtMost(205.dp)
 
@@ -667,9 +713,6 @@ private fun BookPickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        // FIX - CUT RIGHT EDGE SPACE.
-                        // Was: .padding(horizontal = 12.dp)
-                        // Now: start 12.dp, end 0.dp
                         .padding(start = 12.dp, end = 0.dp)
                 ) {
                     item(contentType = "header") {
@@ -815,9 +858,6 @@ private fun BookRow(
                     .fillMaxWidth()
                     .padding(
                         start = 8.dp,
-                        // FIX - CUT RIGHT EDGE SPACE after 4.
-                        // Was: end = 8.dp
-                        // Now: end = 0.dp
                         end = 0.dp,
                         bottom = 10.dp,
                         top = 4.dp
