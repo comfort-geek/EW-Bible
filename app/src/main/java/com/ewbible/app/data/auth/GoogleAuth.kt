@@ -1,8 +1,9 @@
-
 package com.ewbible.app.data.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -25,6 +26,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
+// FIXED - Unwrap ContextThemeWrapper to find Activity.
+// LocalContext.current in Compose is NOT an Activity, it's a wrapper.
+// Old: context as? Activity = null -> doSignIn() returned early -> nothing happened.
+fun Context.findActivity(): Activity? {
+    var ctx: Context = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
 class GoogleAuth(context: Context) {
 
     private val appContext = context.applicationContext
@@ -36,22 +49,18 @@ class GoogleAuth(context: Context) {
     private val authOperationMutex = Mutex()
 
     companion object {
+        private const val TAG = "EW_AUTH"
         private const val WEB_CLIENT_ID =
             "449427316381-tqtci4os3eqilpvj8ubmvm72ocjp2ff4.apps.googleusercontent.com"
 
         private const val DEFAULT_USER_NAME = "Guest"
     }
 
-    /**
-     * Emits the current Firebase user whenever authentication state changes.
-     */
     val authState: Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser)
         }
-
         auth.addAuthStateListener(listener)
-
         awaitClose {
             auth.removeAuthStateListener(listener)
         }
@@ -61,28 +70,54 @@ class GoogleAuth(context: Context) {
 
     fun isLoggedIn(): Boolean = auth.currentUser != null
 
-    /**
-     * Returns the user's display name only.
-     * Email addresses are not exposed through this method.
-     */
     fun userName(): String {
         return auth.currentUser?.displayName
             ?.takeIf { it.isNotBlank() }
             ?: DEFAULT_USER_NAME
     }
 
-    /**
-     * Google Credential Manager sign-in followed by Firebase authentication.
-     */
+    fun userEmail(): String? {
+        return auth.currentUser?.email?.takeIf { it.isNotBlank() }
+    }
+
+    // NEW - For Worker auth: get fresh Firebase ID token to send as Bearer
+    // Worker verifies this token. Fake uid/name no longer works.
+    suspend fun getIdToken(forceRefresh: Boolean = false): String? {
+        return try {
+            val user = auth.currentUser ?: return null
+            user.getIdToken(forceRefresh).await().token
+        } catch (e: Exception) {
+            Log.e(TAG, "getIdToken failed", e)
+            null
+        }
+    }
+
+    // NEW - Overload that accepts any Context, unwraps to Activity.
+    // Use this from Compose: auth.signInWithGoogle(context)
+    // Old code required Activity and Settings passed null -> silent return.
+    suspend fun signInWithGoogle(context: Context): Result<String> {
+        val activity = context.findActivity()
+        if (activity == null) {
+            Log.e(TAG, "signInWithGoogle: no Activity found from Context")
+            return Result.failure(
+                IllegalStateException("Could not open sign-in. Close and reopen Settings.")
+            )
+        }
+        return signInWithGoogle(activity)
+    }
+
     suspend fun signInWithGoogle(activity: Activity): Result<String> {
         CrashReporter.breadcrumb("AUTH: Google sign-in started")
+        Log.d(TAG, "Google sign-in started")
 
         return try {
             authOperationMutex.withLock {
 
+                // FIXED - setAutoSelectEnabled(false) prevents hang when no authorized account
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(WEB_CLIENT_ID)
+                    .setAutoSelectEnabled(false)
                     .build()
 
                 val request = GetCredentialRequest.Builder()
@@ -90,6 +125,7 @@ class GoogleAuth(context: Context) {
                     .build()
 
                 CrashReporter.breadcrumb("AUTH: showing Google picker")
+                Log.d(TAG, "Showing Google picker")
 
                 val result = credentialManager.getCredential(
                     context = activity,
@@ -107,9 +143,7 @@ class GoogleAuth(context: Context) {
                     )
                 }
 
-                CrashReporter.breadcrumb(
-                    "AUTH: Google ID token received"
-                )
+                CrashReporter.breadcrumb("AUTH: Google ID token received")
 
                 val googleCredential =
                     GoogleIdTokenCredential.createFrom(credential.data)
@@ -127,9 +161,7 @@ class GoogleAuth(context: Context) {
                     null
                 )
 
-                CrashReporter.breadcrumb(
-                    "AUTH: authenticating with Firebase"
-                )
+                CrashReporter.breadcrumb("AUTH: authenticating with Firebase")
 
                 val authResult = auth
                     .signInWithCredential(firebaseCredential)
@@ -144,26 +176,19 @@ class GoogleAuth(context: Context) {
                     ?.takeIf { it.isNotBlank() }
                     ?: "User"
 
-                CrashReporter.breadcrumb(
-                    "AUTH: Firebase sign-in successful"
-                )
-
-                CrashReporter.bibleLog(
-                    "AUTH SUCCESS"
-                )
+                CrashReporter.breadcrumb("AUTH: Firebase sign-in successful")
+                CrashReporter.bibleLog("AUTH SUCCESS")
+                Log.d(TAG, "Firebase sign-in successful: $name")
 
                 Result.success(name)
             }
 
         } catch (e: CancellationException) {
-            // Never swallow coroutine cancellation.
             throw e
 
         } catch (e: GetCredentialCancellationException) {
-            CrashReporter.breadcrumb(
-                "AUTH: user cancelled sign-in"
-            )
-
+            CrashReporter.breadcrumb("AUTH: user cancelled sign-in")
+            Log.d(TAG, "User cancelled sign-in")
             Result.failure(UserCancelledException())
 
         } catch (e: NoCredentialException) {
@@ -172,57 +197,32 @@ class GoogleAuth(context: Context) {
                     "Add a Google account in Settings first.",
                 e
             )
-
-            CrashReporter.bibleLog(
-                "AUTH FAILED: no Google credential available"
-            )
-
-            CrashReporter.recordNonFatal(
-                "GoogleAuth-NoCredential",
-                e
-            )
-
+            CrashReporter.bibleLog("AUTH FAILED: no Google credential available")
+            CrashReporter.recordNonFatal("GoogleAuth-NoCredential", e)
+            Log.e(TAG, "NoCredential", e)
             Result.failure(error)
 
         } catch (e: GetCredentialException) {
             CrashReporter.bibleLog(
                 "AUTH FAILED: Credential Manager error - ${e.javaClass.simpleName}"
             )
-
-            CrashReporter.recordNonFatal(
-                "GoogleAuth-CredentialManager",
-                e
-            )
-
+            CrashReporter.recordNonFatal("GoogleAuth-CredentialManager", e)
+            Log.e(TAG, "CredentialManager error: ${e.javaClass.simpleName}", e)
             Result.failure(e)
 
         } catch (e: Exception) {
-            CrashReporter.bibleLog(
-                "AUTH FAILED: ${e.javaClass.simpleName}"
-            )
-
-            CrashReporter.recordNonFatal(
-                "GoogleAuth",
-                e
-            )
-
+            CrashReporter.bibleLog("AUTH FAILED: ${e.javaClass.simpleName}")
+            CrashReporter.recordNonFatal("GoogleAuth", e)
+            Log.e(TAG, "Sign-in failed: ${e.javaClass.simpleName}", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Signs out of Firebase and clears Credential Manager state.
-     *
-     * Both operations are attempted independently so a failure in one
-     * does not prevent the other from being attempted.
-     */
     suspend fun signOut() {
         try {
             authOperationMutex.withLock {
 
-                CrashReporter.breadcrumb(
-                    "AUTH: sign-out started"
-                )
+                CrashReporter.breadcrumb("AUTH: sign-out started")
 
                 var firebaseSignOutSucceeded = false
                 var credentialClearSucceeded = false
@@ -233,47 +233,27 @@ class GoogleAuth(context: Context) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    CrashReporter.bibleLog(
-                        "AUTH SIGN-OUT: Firebase sign-out failed"
-                    )
-
-                    CrashReporter.recordNonFatal(
-                        "GoogleAuth-FirebaseSignOut",
-                        e
-                    )
+                    CrashReporter.bibleLog("AUTH SIGN-OUT: Firebase sign-out failed")
+                    CrashReporter.recordNonFatal("GoogleAuth-FirebaseSignOut", e)
                 }
 
                 try {
                     credentialManager.clearCredentialState(
                         ClearCredentialStateRequest()
                     )
-
                     credentialClearSucceeded = true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    CrashReporter.bibleLog(
-                        "AUTH SIGN-OUT: credential clearing failed"
-                    )
-
-                    CrashReporter.recordNonFatal(
-                        "GoogleAuth-CredentialClear",
-                        e
-                    )
+                    CrashReporter.bibleLog("AUTH SIGN-OUT: credential clearing failed")
+                    CrashReporter.recordNonFatal("GoogleAuth-CredentialClear", e)
                 }
 
                 if (firebaseSignOutSucceeded && credentialClearSucceeded) {
-                    CrashReporter.breadcrumb(
-                        "AUTH: sign-out successful"
-                    )
-
-                    CrashReporter.bibleLog(
-                        "AUTH SIGN-OUT SUCCESS"
-                    )
+                    CrashReporter.breadcrumb("AUTH: sign-out successful")
+                    CrashReporter.bibleLog("AUTH SIGN-OUT SUCCESS")
                 } else {
-                    CrashReporter.breadcrumb(
-                        "AUTH: sign-out completed with errors"
-                    )
+                    CrashReporter.breadcrumb("AUTH: sign-out completed with errors")
                 }
             }
 
@@ -281,14 +261,8 @@ class GoogleAuth(context: Context) {
             throw e
 
         } catch (e: Exception) {
-            CrashReporter.bibleLog(
-                "AUTH SIGN-OUT FAILED: ${e.javaClass.simpleName}"
-            )
-
-            CrashReporter.recordNonFatal(
-                "GoogleAuth-SignOut",
-                e
-            )
+            CrashReporter.bibleLog("AUTH SIGN-OUT FAILED: ${e.javaClass.simpleName}")
+            CrashReporter.recordNonFatal("GoogleAuth-SignOut", e)
         }
     }
 
