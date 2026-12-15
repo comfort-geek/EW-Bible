@@ -100,6 +100,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.net.URL
 
 private val LightGray = Color(0xFFF0F0F0)
 private val White = Color.White
@@ -110,6 +111,7 @@ private val Purple = Color(0xFF9C27B0)
 private const val READ_MORE_LIMIT = 1200
 private const val MAX_DOC_BYTES = 8 * 1024 * 1024
 private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+private const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 17; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
 
 private enum class AiLogoState {
     IDLE, THINKING, STREAMING
@@ -117,6 +119,23 @@ private enum class AiLogoState {
 
 private enum class AttachMode {
     NONE, IMAGE, DOCUMENT, GENERATE, EDIT, VERIFY
+}
+
+// v33.5 helper - download Pollinations URL to bytes with Android 17 UA, on IO
+private suspend fun downloadUrlToBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+    try {
+        val conn = URL(url).openConnection() as java.net.HttpURLConnection
+        conn.setRequestProperty("User-Agent", BROWSER_UA)
+        conn.setRequestProperty("Accept", "image/*,*/*")
+        conn.connectTimeout = 30000
+        conn.readTimeout = 30000
+        conn.instanceFollowRedirects = true
+        if (conn.responseCode != 200) return@withContext null
+        val bytes = conn.inputStream.use { it.readBytes() }
+        if (bytes.size < 5000) null else bytes
+    } catch (_: Exception) {
+        null
+    }
 }
 
 @OptIn(
@@ -164,10 +183,15 @@ fun AiChatScreen(
 
     var pendingDownloadText by remember { mutableStateOf<String?>(null) }
     var pendingDownloadBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingDownloadUrl by remember { mutableStateOf<String?>(null) }
 
     val expanded = remember {
         mutableStateMapOf<String, Boolean>()
     }
+
+    // v33.5 cache for URL images - key = message.id, value = bitmap
+    val urlBitmaps = remember { mutableStateMapOf<String, Bitmap?>() }
+    val urlLoading = remember { mutableStateMapOf<String, Boolean>() }
 
     val selectedTranslation =
         if (state.currentTranslation.isNotBlank()) {
@@ -230,8 +254,6 @@ fun AiChatScreen(
                 selectedDocBase64 = null
                 selectedDocMime = "application/octet-stream"
                 docReadError = null
-                // FIX: If user was in GENERATE mode, picking an image means EDIT, not ASK.
-                // If in VERIFY mode, keep VERIFY. Otherwise IMAGE (vision).
                 attachMode = when (attachMode) {
                     AttachMode.GENERATE -> AttachMode.EDIT
                     AttachMode.VERIFY -> AttachMode.VERIFY
@@ -300,17 +322,22 @@ fun AiChatScreen(
             contract = ActivityResultContracts.CreateDocument("image/png")
         ) { uri: Uri? ->
             val bytes = pendingDownloadBytes
+            val url = pendingDownloadUrl
             pendingDownloadBytes = null
-            if (uri != null && bytes != null) {
-                try {
-                    context.contentResolver.openOutputStream(uri)?.use {
-                        it.write(bytes)
-                    }
-                    scope.launch {
-                        snackbarHostState.showSnackbar("Image saved")
-                    }
-                } catch (_: Exception) {
-                    scope.launch {
+            pendingDownloadUrl = null
+            if (uri != null) {
+                scope.launch {
+                    try {
+                        val data = bytes ?: if (!url.isNullOrBlank()) downloadUrlToBytes(url) else null
+                        if (data != null) {
+                            withContext(Dispatchers.IO) {
+                                context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
+                            }
+                            snackbarHostState.showSnackbar("Image saved")
+                        } else {
+                            snackbarHostState.showSnackbar("Save failed")
+                        }
+                    } catch (_: Exception) {
                         snackbarHostState.showSnackbar("Save failed")
                     }
                 }
@@ -342,10 +369,19 @@ fun AiChatScreen(
     fun downloadMessage(
         message: com.ewbible.app.ui.viewmodel.ChatMessage
     ) {
-        if (!message.imageBase64.isNullOrBlank()) {
+        val raw = message.imageBase64?.trim() ?: ""
+        // v33.5 - URL image
+        if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            pendingDownloadUrl = raw
+            pendingDownloadBytes = null
+            downloadImageLauncher.launch("EW-Bible-image.png")
+            return
+        }
+        if (raw.isNotBlank()) {
             try {
-                val clean = message.imageBase64.substringAfter(",", message.imageBase64)
+                val clean = raw.substringAfter(",", raw)
                 pendingDownloadBytes = Base64.decode(clean, Base64.DEFAULT)
+                pendingDownloadUrl = null
                 downloadImageLauncher.launch("EW-Bible-image.png")
                 return
             } catch (_: Exception) {
@@ -373,9 +409,6 @@ fun AiChatScreen(
         }
     }
 
-    // FIX 1 - BITMAP ON IO, NOT ON COMPOSITION.
-    // Old: remember(selectedImageUri) { uriToBitmap(it) } ran ImageDecoder on main thread -> null / jank.
-    // New: LaunchedEffect + withContext(IO) + state.
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(selectedImageUri) {
         val uri = selectedImageUri
@@ -537,9 +570,6 @@ fun AiChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
-            // FIX 3 - MODE CHIPS: Ask / Generate Image / Verify.
-            // This is what makes /ai/image and /ai/verify reachable.
-            // No magic [PREFIX] - uses natural language that ChatViewModel keyword detection reads.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -549,7 +579,6 @@ fun AiChatScreen(
                 FilterChip(
                     selected = attachMode == AttachMode.NONE || attachMode == AttachMode.IMAGE || attachMode == AttachMode.DOCUMENT,
                     onClick = {
-                        // Keep attachment, just switch mode to Ask
                         attachMode = if (selectedDocUri != null) AttachMode.DOCUMENT
                         else if (selectedImageUri != null) AttachMode.IMAGE
                         else AttachMode.NONE
@@ -592,6 +621,18 @@ fun AiChatScreen(
                     val annotated = remember(message.id, displayText) {
                         markdownToAnnotatedString(displayText)
                     }
+                    // v33.5 - detect URL vs base64
+                    val rawImage = message.imageBase64?.trim() ?: ""
+                    val isUrlImage = rawImage.startsWith("http://") || rawImage.startsWith("https://")
+                    // Download URL image once per message, on IO
+                    LaunchedEffect(message.id, rawImage) {
+                        if (isUrlImage && !urlBitmaps.containsKey(message.id) && urlLoading[message.id] != true) {
+                            urlLoading[message.id] = true
+                            val bytes = downloadUrlToBytes(rawImage)
+                            urlBitmaps[message.id] = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            urlLoading[message.id] = false
+                        }
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment =
@@ -622,27 +663,48 @@ fun AiChatScreen(
                                     )
                             ) {
                                 Column {
-                                    if (!message.imageBase64.isNullOrBlank()) {
-                                        val imgBitmap = remember(message.id, message.imageBase64) {
-                                            try {
-                                                val clean =
-                                                    message.imageBase64.substringAfter(",", message.imageBase64)
-                                                val bytes = Base64.decode(clean, Base64.DEFAULT)
-                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                            } catch (_: Exception) {
-                                                null
+                                    if (rawImage.isNotBlank()) {
+                                        if (isUrlImage) {
+                                            val bmp = urlBitmaps[message.id]
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = "Generated image",
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    contentScale = ContentScale.FillWidth
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = if (urlLoading[message.id] == true) "Loading image..." else "Tap download to load image",
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    color = Color.Gray,
+                                                    fontSize = 13.sp
+                                                )
                                             }
-                                        }
-                                        if (imgBitmap != null) {
-                                            Image(
-                                                bitmap = imgBitmap,
-                                                contentDescription = "Generated image",
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                contentScale = ContentScale.FillWidth
-                                            )
+                                        } else {
+                                            val imgBitmap = remember(message.id, rawImage) {
+                                                try {
+                                                    val clean = rawImage.substringAfter(",", rawImage)
+                                                    val bytes = Base64.decode(clean, Base64.DEFAULT)
+                                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                            }
+                                            if (imgBitmap != null) {
+                                                Image(
+                                                    bitmap = imgBitmap,
+                                                    contentDescription = "Generated image",
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    contentScale = ContentScale.FillWidth
+                                                )
+                                            }
                                         }
                                     }
                                     Text(
@@ -889,11 +951,6 @@ fun AiChatScreen(
                                 )
                             }
                         } else if (raw.isNotBlank() || hasImage || hasDoc || attachMode == AttachMode.GENERATE || attachMode == AttachMode.VERIFY) {
-                            // FIX 2 + FIX 3 - Build question by mode, no magic prefix.
-                            // ChatViewModel keyword detection reads these natural phrases:
-                            // "Generate an image:" -> /ai/image
-                            // "Verify this:" -> /ai/verify
-                            // "Describe this image..." -> /ai/vision
                             val question = when (attachMode) {
                                 AttachMode.DOCUMENT ->
                                     raw.ifBlank {
