@@ -179,12 +179,12 @@ fun SettingsScreen(
         mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
 
-    // FIX - FONT SLIDER JUMPS BY ITSELF.
-    // Old: sliderFontSize (remember) + LaunchedEffect(fontSize) yanked slider
-    // from DEFAULT -> real value on load, and again on save.
-    // New: local value ONLY while dragging. Null = show prefs value directly.
-    var sliderFontSize by remember { mutableStateOf<Float?>(null) }
-    val sliderValue = sliderFontSize ?: fontSize
+    // FIX - FONT SLIDER HEAVY / LAGGING.
+    // Old: sliderFontSize lived at top of SettingsScreen.
+    // Every drag pixel -> whole SettingsScreen recomposed (all cards, all flows).
+    // New: drag state lives ONLY inside FontSizeSliderRow below.
+    // Drag recomposes only that row. Save still happens once on release.
+    // No sliderFontSize / sliderValue here anymore.
 
     val themeString by preferences?.appTheme?.collectAsState(
         initial = "light"
@@ -621,58 +621,25 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${sliderValue.toInt()}sp",
+                            text = "${fontSize.toInt()}sp",
                             fontSize = 14.sp,
                             color = SettingsBlue,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "A-",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SettingsBlue
-                        )
-                        Slider(
-                            value = sliderValue,
-                            onValueChange = { newValue: Float ->
-                                sliderFontSize = newValue
-                            },
-                            onValueChangeFinished = {
-                                val finalValue = sliderFontSize ?: return@Slider
-                                sliderFontSize = null
-                                if (preferences != null) {
-                                    scope.launch {
-                                        preferences.setFontSize(
-                                            finalValue
-                                        )
-                                    }
+                    FontSizeSliderRow(
+                        fontSize = fontSize,
+                        onFinished = { finalValue ->
+                            if (preferences != null) {
+                                scope.launch {
+                                    preferences.setFontSize(
+                                        finalValue
+                                    )
                                 }
-                            },
-                            valueRange = AppPreferences.MIN_FONT_SIZE..
-                                AppPreferences.MAX_FONT_SIZE,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = SettingsBlue,
-                                activeTrackColor = SettingsBlue,
-                                inactiveTrackColor = SettingsBlue.copy(
-                                    alpha = 0.25f
-                                )
-                            )
-                        )
-                        Text(
-                            "A+",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SettingsBlue
-                        )
-                    }
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -904,6 +871,58 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FontSizeSliderRow(
+    fontSize: Float,
+    onFinished: (Float) -> Unit
+) {
+    // FIX - FONT SLIDER HEAVY / LAGGING.
+    // Drag state lives ONLY here. Drag recomposes only this Row,
+    // not the whole SettingsScreen. Save happens once on release.
+    var dragValue by remember(fontSize) { mutableStateOf<Float?>(null) }
+    val sliderValue = dragValue ?: fontSize
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "A-",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = SettingsBlue
+        )
+        Slider(
+            value = sliderValue,
+            onValueChange = { newValue: Float ->
+                dragValue = newValue
+            },
+            onValueChangeFinished = {
+                val finalValue = dragValue ?: return@Slider
+                dragValue = null
+                onFinished(finalValue)
+            },
+            valueRange = AppPreferences.MIN_FONT_SIZE..
+                AppPreferences.MAX_FONT_SIZE,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = SettingsBlue,
+                activeTrackColor = SettingsBlue,
+                inactiveTrackColor = SettingsBlue.copy(
+                    alpha = 0.25f
+                )
+            )
+        )
+        Text(
+            "A+",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = SettingsBlue
+        )
     }
 }
 
