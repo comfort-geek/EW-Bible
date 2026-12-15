@@ -540,6 +540,15 @@ fun OpenEWTab(
                                             )
                                             setPadding(0, 0, 0, 0)
                                             textSize = fontSizeSp
+                                            // FIX - NO WRAP / CUT AT EDGES.
+                                            // Force soft-wrap inside width, no horizontal scroll, no cut.
+                                            isSingleLine = false
+                                            ellipsize = null
+                                            setHorizontallyScrolling(false)
+                                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                                breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+                                                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
+                                            }
 
                                             setLineSpacing(
                                                 0f,
