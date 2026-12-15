@@ -59,29 +59,6 @@ import com.ewbible.app.data.entity.BibleEntity
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 
-// ADDED - Swipe only: next / prev chapter helpers. Edge picker untouched.
-private fun nextChapter(bookId: Int, chapter: Int): Pair<Int, Int>? {
-    val books = BookCatalog.books
-    val idx = books.indexOfFirst { it.id == bookId }
-    if (idx == -1) return null
-    val book = books[idx]
-    if (chapter < book.chapters) return bookId to chapter + 1
-    if (idx + 1 < books.size) return books[idx + 1].id to 1
-    return null // Revelation 22 - end
-}
-
-private fun prevChapter(bookId: Int, chapter: Int): Pair<Int, Int>? {
-    val books = BookCatalog.books
-    val idx = books.indexOfFirst { it.id == bookId }
-    if (idx == -1) return null
-    if (chapter > 1) return bookId to chapter - 1
-    if (idx - 1 >= 0) {
-        val prev = books[idx - 1]
-        return prev.id to prev.chapters
-    }
-    return null // Genesis 1 - start
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BibleTab(
@@ -215,33 +192,7 @@ fun BibleTab(
             .background(bg)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                // ADDED - Swipe only on verse area. Does NOT touch edge picker.
-                // Swipe left = next chapter, Swipe right = prev chapter.
-                // Vertical scroll still works - detectHorizontalDragGestures only consumes horizontal.
-                .pointerInput(state.bookId, state.chapter, state.isLoading, showPicker) {
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (!showPicker && !state.isLoading) {
-                                if (totalDrag < -80f) {
-                                    nextChapter(state.bookId, state.chapter)?.let { (b, c) ->
-                                        onLoadChapter(b, c)
-                                    }
-                                } else if (totalDrag > 80f) {
-                                    prevChapter(state.bookId, state.chapter)?.let { (b, c) ->
-                                        onLoadChapter(b, c)
-                                    }
-                                }
-                            }
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                        }
-                    )
-                }
+            modifier = Modifier.fillMaxSize()
         ) {
             BibleHeader(
                 bookName = state.bookName,
@@ -299,24 +250,71 @@ fun BibleTab(
                     }
                 }
             } else {
-                BibleVerseList(
-                    viewModel = viewModel,
-                    verses = state.verses,
-                    summary = state.summary,
-                    whatHappened = state.whatHappened,
-                    application = state.application,
-                    bookId = state.bookId,
-                    chapter = state.chapter,
-                    listState = listState,
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    surfaceVariant = surfaceVariant,
-                    onBg = onBg,
-                    highlights = highlights,
-                    notes = notes,
-                    onVerseTap = onVerseTap,
-                    onVerseLong = onVerseLong
-                )
+                // ALIGNED WITH OpenEW - Swipe to change chapter, no shaking.
+                // Only fires on drag END + threshold 100px, so vertical scroll is clean.
+                // Swipe LEFT = next chapter, Swipe RIGHT = previous chapter.
+                // Handles book ends: Genesis 50 -> Exodus 1, Exodus 1 -> Genesis 50.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(state.bookId, state.chapter, state.isLoading) {
+                            var totalDrag = 0f
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (state.isLoading) {
+                                        totalDrag = 0f
+                                        return@detectHorizontalDragGestures
+                                    }
+                                    val bookId = state.bookId
+                                    val chapter = state.chapter
+                                    val totalChapters = BookCatalog.books
+                                        .firstOrNull { it.id == bookId }
+                                        ?.chapters ?: 1
+                                    if (totalDrag < -100f) {
+                                        // Swipe LEFT -> next
+                                        if (chapter < totalChapters) {
+                                            viewModel.loadChapter(bookId, chapter + 1)
+                                        } else if (bookId < 66) {
+                                            viewModel.loadChapter(bookId + 1, 1)
+                                        }
+                                    } else if (totalDrag > 100f) {
+                                        // Swipe RIGHT -> previous
+                                        if (chapter > 1) {
+                                            viewModel.loadChapter(bookId, chapter - 1)
+                                        } else if (bookId > 1) {
+                                            val prevTotal = BookCatalog.books
+                                                .firstOrNull { it.id == bookId - 1 }
+                                                ?.chapters ?: 1
+                                            viewModel.loadChapter(bookId - 1, prevTotal)
+                                        }
+                                    }
+                                    totalDrag = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    totalDrag += dragAmount
+                                }
+                            )
+                        }
+                ) {
+                    BibleVerseList(
+                        viewModel = viewModel,
+                        verses = state.verses,
+                        summary = state.summary,
+                        whatHappened = state.whatHappened,
+                        application = state.application,
+                        bookId = state.bookId,
+                        chapter = state.chapter,
+                        listState = listState,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        surfaceVariant = surfaceVariant,
+                        onBg = onBg,
+                        highlights = highlights,
+                        notes = notes,
+                        onVerseTap = onVerseTap,
+                        onVerseLong = onVerseLong
+                    )
+                }
 
                 if (state.isLoading) {
                     LinearProgressIndicator(
