@@ -925,13 +925,10 @@ private fun BookRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(9.dp))
-                .background(
-                    if (expanded) {
-                        primary.copy(alpha = 0.09f)
-                    } else {
-                        Color.Transparent
-                    }
-                )
+                // FIX - REMOVE GOLD HIGHLIGHT ON BOOK e.g. Genesis.
+                // Old: background = if (expanded) primary.copy(alpha = 0.09f) -> gold wash on Genesis.
+                // New: always Transparent, no gold background.
+                .background(Color.Transparent)
                 .clickable {
                     onToggle()
                 }
@@ -949,7 +946,10 @@ private fun BookRow(
                 } else {
                     FontWeight.Medium
                 },
-                color = if (expanded) primary else onBg
+                // FIX - REMOVE GOLD HIGHLIGHT ON BOOK e.g. Genesis.
+                // Old: color = if (expanded) primary else onBg -> gold text on Genesis.
+                // New: always onBg, expanded only = Bold, no color change.
+                color = onBg
             )
         }
 
