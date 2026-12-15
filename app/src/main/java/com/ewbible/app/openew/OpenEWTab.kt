@@ -520,8 +520,12 @@ fun OpenEWTab(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 16.dp, end = 16.dp)
+                            .fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = 32.dp
+                        )
                     ) {
                         item(
                             contentType = "commentary",
@@ -531,13 +535,6 @@ fun OpenEWTab(
                                 AndroidView(
                                     factory = { ctx ->
                                         TextView(ctx).apply {
-                                            // FIX 1 - COMMENTARY CUT ON FAR RIGHT END.
-                                            // Was WRAP_CONTENT (default) -> text overflowed past 16.dp padding.
-                                            // Now MATCH_PARENT -> wraps inside screen width.
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.WRAP_CONTENT
-                                            )
                                             setPadding(0, 0, 0, 0)
                                             textSize = fontSizeSp
                                             // FIX - NO WRAP / CUT AT EDGES.
