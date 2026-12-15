@@ -50,11 +50,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,6 +71,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ewbible.app.data.util.BookCatalog
 import com.ewbible.app.data.util.BookInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private val VerseLinkGold =
@@ -109,7 +113,28 @@ fun OpenEWTab(
     onReadBible: (String) -> Unit = {},
     fontSizeSp: Float = 18f
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    // PERF ADDED - Don't collect whole state.
+    // Old: val state by viewModel.state.collectAsStateWithLifecycle()
+    // Every isLoading flip recomposed header + drawer + popup + whole TextView.
+    // New: split into only the fields this screen needs, distinct.
+    val html by remember(viewModel) {
+        viewModel.state.map { it.html }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "")
+    val bookId by remember(viewModel) {
+        viewModel.state.map { it.bookId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 1)
+    val chapter by remember(viewModel) {
+        viewModel.state.map { it.chapter }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 1)
+    val bookName by remember(viewModel) {
+        viewModel.state.map { it.bookName }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "Genesis")
+    val isLoading by remember(viewModel) {
+        viewModel.state.map { it.isLoading }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val error by remember(viewModel) {
+        viewModel.state.map { it.error }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
 
     val listState = rememberLazyListState()
 
@@ -153,14 +178,18 @@ fun OpenEWTab(
         }
     }
 
-    val cachedSpanned: Spanned? = remember(
-        state.html,
-        onVerseClick
-    ) {
-        if (state.html.isBlank()) {
+    // PERF + CUT ADDED - Build Spanned OFF main thread.
+    // Old: remember(html) { buildSpanned(html) } ran Html.fromHtml + regex
+    // over the whole chapter on the UI thread during composition = jank.
+    // New: produceState on Dispatchers.Default, UI stays smooth.
+    // Also sanitizes NBSP inside buildSpanned (see bottom).
+    val cachedSpanned: Spanned? by produceState<Spanned?>(initialValue = null, html, onVerseClick) {
+        value = if (html.isBlank()) {
             null
         } else {
-            buildSpanned(state.html, onVerseClick)
+            withContext(Dispatchers.Default) {
+                buildSpanned(html, onVerseClick)
+            }
         }
     }
 
@@ -169,8 +198,8 @@ fun OpenEWTab(
         mutableStateOf<String?>(null)
     }
 
-    LaunchedEffect(state.bookId, state.chapter) {
-        val jumpKey = "${state.bookId}-${state.chapter}"
+    LaunchedEffect(bookId, chapter) {
+        val jumpKey = "$bookId-$chapter"
 
         if (jumpKey == lastJumpKey.value) {
             return@LaunchedEffect
@@ -383,8 +412,8 @@ fun OpenEWTab(
 
     if (showPicker) {
         BookPickerDialog(
-            currentBookId = state.bookId,
-            currentChapter = state.chapter,
+            currentBookId = bookId,
+            currentChapter = chapter,
             surface = surface,
             onBg = onBg,
             surfaceVariant = surfaceVariant,
@@ -412,12 +441,12 @@ fun OpenEWTab(
             modifier = Modifier.fillMaxSize()
         ) {
             OpenEWHeader(
-                bookName = state.bookName,
-                chapter = state.chapter,
+                bookName = bookName,
+                chapter = chapter,
                 onBg = onBg
             )
 
-            if (state.isLoading && state.html.isBlank()) {
+            if (isLoading && html.isBlank()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -427,8 +456,8 @@ fun OpenEWTab(
                     )
                 }
             } else if (
-                state.error != null &&
-                state.html.isBlank()
+                error != null &&
+                html.isBlank()
             ) {
                 Box(
                     modifier = Modifier
@@ -450,7 +479,7 @@ fun OpenEWTab(
                         Spacer(Modifier.height(8.dp))
 
                         Text(
-                            state.error!!,
+                            error!!,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center,
                             color = onSurfaceVariant
@@ -461,8 +490,8 @@ fun OpenEWTab(
                         Button(
                             onClick = {
                                 viewModel.loadChapter(
-                                    state.bookId,
-                                    state.chapter
+                                    bookId,
+                                    chapter
                                 )
                             }
                         ) {
@@ -478,16 +507,16 @@ fun OpenEWTab(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(state.bookId, state.chapter, state.isLoading) {
+                        .pointerInput(bookId, chapter, isLoading) {
                             var totalDrag = 0f
                             detectHorizontalDragGestures(
                                 onDragEnd = {
-                                    if (state.isLoading) {
+                                    if (isLoading) {
                                         totalDrag = 0f
                                         return@detectHorizontalDragGestures
                                     }
-                                    val bookId = state.bookId
-                                    val chapter = state.chapter
+                                    val bookId = bookId
+                                    val chapter = chapter
                                     val totalChapters = BookCatalog.books
                                         .firstOrNull { it.id == bookId }
                                         ?.chapters ?: 1
@@ -529,7 +558,7 @@ fun OpenEWTab(
                     ) {
                         item(
                             contentType = "commentary",
-                            key = "commentary-${state.bookId}-${state.chapter}"
+                            key = "commentary-$bookId-$chapter"
                         ) {
                             if (cachedSpanned != null) {
                                 AndroidView(
@@ -537,13 +566,16 @@ fun OpenEWTab(
                                         TextView(ctx).apply {
                                             setPadding(0, 0, 0, 0)
                                             textSize = fontSizeSp
-                                            // FIX - NO WRAP / CUT AT EDGES.
-                                            // Force soft-wrap inside width, no horizontal scroll, no cut.
+                                            // CUT FIX - NO MORE INTER_WORD JUSTIFICATION.
+                                            // Old: JUSTIFICATION_MODE_INTER_WORD + BREAK_STRATEGY_HIGH_QUALITY
+                                            // = stretches last word past right edge (And the cut)
+                                            // + re-measures whole chapter on every frame = lag.
+                                            // New: NO justification, SIMPLE break = wraps inside width, fast.
                                             isSingleLine = false
                                             ellipsize = null
                                             setHorizontallyScrolling(false)
                                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                                                breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+                                                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
                                                 hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
                                             }
 
@@ -557,7 +589,7 @@ fun OpenEWTab(
                                                 android.os.Build.VERSION_CODES.O
                                             ) {
                                                 justificationMode =
-                                                    android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
+                                                    android.text.Layout.JUSTIFICATION_MODE_NONE
                                             }
 
                                             movementMethod =
@@ -597,9 +629,11 @@ fun OpenEWTab(
                                             tv.text = cachedSpanned
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth()
+                                    // CUT FIX ADDED - clipToBounds.
+                                    // Guarantees even a stray long word can't draw past the 16.dp padding.
+                                    modifier = Modifier.fillMaxWidth().clipToBounds()
                                 )
-                            } else if (!state.isLoading) {
+                            } else if (!isLoading) {
                                 Text(
                                     "No commentary for this chapter.",
                                     fontSize = fontSizeSp.sp,
@@ -677,14 +711,24 @@ private fun buildSpanned(
     html: String,
     onVerseClick: (String) -> Unit
 ): Spanned {
+    // CUT FIX - Replace non-breaking spaces.
+    // Old: Html has &nbsp; (\u00A0) that never breaks -> long run pushes past edge.
+    // New: normal space, so it can wrap.
+    val cleanHtml = html.replace("\u00A0", " ")
+
     val spanned = Html.fromHtml(
-        html,
+        cleanHtml,
         Html.FROM_HTML_MODE_COMPACT
     )
 
     val builder = SpannableStringBuilder(spanned)
 
     if (builder.isEmpty()) return builder
+
+    // Also replace any remaining NBSP in the plain text.
+    for (i in 0 until builder.length) {
+        if (builder[i] == '\u00A0') builder[i] = ' '
+    }
 
     VERSE_REGEX.findAll(builder.toString()).forEach { match ->
         val ref = match.value
