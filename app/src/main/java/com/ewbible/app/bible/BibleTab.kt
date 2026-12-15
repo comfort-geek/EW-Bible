@@ -867,7 +867,10 @@ private fun BookRow(
                 } else {
                     FontWeight.Medium
                 },
-                color = if (expanded) primary else onBg
+                // FIX - Genesis gold -> normal bold black like OpenEW.
+                // Old: color = if (expanded) primary else onBg
+                // New: always onBg (black in light, white in dark), Bold kept when expanded.
+                color = onBg
             )
         }
 
