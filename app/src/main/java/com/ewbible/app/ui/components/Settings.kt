@@ -1,6 +1,8 @@
 package com.ewbible.app.ui.components
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ewbible.app.data.auth.GoogleAuth
+import com.ewbible.app.data.auth.findActivity
 import com.ewbible.app.data.dao.BibleDao
 import com.ewbible.app.data.preferences.AppPreferences
 import com.ewbible.app.data.readingplan.PlanProgress
@@ -120,7 +123,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val activity = context as? Activity
+    // FIXED - Old: context as? Activity = null in NavHost (ContextThemeWrapper) -> doSignIn returned early -> nothing happened
+    // New: unwrap wrapper to find real Activity
+    val activity = remember(context) { context.findActivity() }
 
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
@@ -135,6 +140,8 @@ fun SettingsScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var syncState by remember { mutableStateOf(SyncUiState.IDLE) }
     var syncError by remember { mutableStateOf<String?>(null) }
+    // FIXED - Show signing-in state + prevent double tap
+    var isSigningIn by remember { mutableStateOf(false) }
 
     val isOnline by NetworkMonitor.isOnline.collectAsState()
 
@@ -256,18 +263,14 @@ fun SettingsScreen(
             syncError = "Offline"
             return
         }
-
         if (!isLoggedIn) {
             syncState = SyncUiState.IDLE
             syncError = null
             return
         }
-
         if (syncState == SyncUiState.SYNCING) return
-
         syncState = SyncUiState.SYNCING
         syncError = null
-
         scope.launch {
             val progress = CloudProgress(
                 mode = lastMode,
@@ -278,21 +281,18 @@ fun SettingsScreen(
                 scrollOffset = lastScrollOffset,
                 updatedAt = System.currentTimeMillis()
             )
-
             val doneDays = doneSet
                 .filter { it.startsWith("${readingPlanId}_") }
                 .mapNotNull {
                     it.substringAfterLast("_").toIntOrNull()
                 }
                 .sorted()
-
             val plan = CloudReadingPlan(
                 planId = readingPlanId,
                 currentDay = readingPlanDay,
                 doneDays = doneDays,
                 updatedAt = System.currentTimeMillis()
             )
-
             val result = SyncManager.syncAllFromSettings(
                 googleAuth = auth,
                 fontSize = fontSize,
@@ -301,13 +301,11 @@ fun SettingsScreen(
                 progress = progress,
                 readingPlan = plan
             )
-
             syncState = if (result.isSuccess) {
                 SyncUiState.SYNCED
             } else {
                 SyncUiState.NOT_SYNCED
             }
-
             if (result.isFailure) {
                 syncError = result.exceptionOrNull()?.message
                     ?: "Sync failed"
@@ -315,16 +313,40 @@ fun SettingsScreen(
         }
     }
 
+    // FIXED - Old: if activity null -> return silently, if failure -> ignored, no error shown
+    // New: unwrap Activity, show error, prevent double tap
     fun doSignIn() {
-        val act = activity ?: return
-
+        if (isSigningIn) return
+        // Use fresh unwrap - activity from remember may be stale after rotation
+        val act = activity ?: context.findActivity()
+        if (act == null) {
+            syncError = "Could not open sign-in. Close and reopen Settings."
+            return
+        }
+        isSigningIn = true
+        syncError = null
         scope.launch {
-            val result = auth.signInWithGoogle(act)
-
-            if (result.isSuccess) {
-                val name = result.getOrNull() ?: auth.userName()
-                preferences?.saveUser(name, "")
-                doSync()
+            try {
+                val result = auth.signInWithGoogle(act)
+                if (result.isSuccess) {
+                    val name = result.getOrNull() ?: auth.userName()
+                    preferences?.saveUser(name, "")
+                    doSync()
+                } else {
+                    val msg = result.exceptionOrNull()?.message ?: "Sign-in failed"
+                    // Friendly message for common cases
+                    syncError = when {
+                        msg.contains("No Google account", ignoreCase = true) ->
+                            "No Google account on this device. Add one in Android Settings > Accounts."
+                        msg.contains("cancelled", ignoreCase = true) ->
+                            "Sign-in cancelled"
+                        msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
+                            "Sign-in config error: SHA-1 missing in Firebase. Check Firebase Console."
+                        else -> "Sign-in failed: $msg"
+                    }
+                }
+            } finally {
+                isSigningIn = false
             }
         }
     }
@@ -375,7 +397,6 @@ fun SettingsScreen(
                     !isAm && hour != 12 -> hour + 12
                     else -> hour
                 }
-
                 ReminderManager.setReminder(context, hour24, minute)
                 ReminderManager.requestExactAlarmPermission(context)
                 showReminderDialog = false
@@ -446,9 +467,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-
                         Spacer(Modifier.width(12.dp))
-
                         Column(
                             modifier = Modifier.weight(1f)
                         ) {
@@ -460,7 +479,6 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-
                             Text(
                                 text = if (isLoggedIn) {
                                     "Google account connected"
@@ -471,16 +489,13 @@ fun SettingsScreen(
                                 color = muted
                             )
                         }
-
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = "Account",
                             tint = muted
                         )
                     }
-
                     Spacer(Modifier.height(16.dp))
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -491,13 +506,11 @@ fun SettingsScreen(
                             SyncUiState.NOT_SYNCED -> "Sync failed"
                             SyncUiState.IDLE -> "Sync now"
                         }
-
                         val syncColor = when (syncState) {
                             SyncUiState.SYNCED -> SyncGreen
                             SyncUiState.NOT_SYNCED -> SyncRed
                             else -> SettingsBlue
                         }
-
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -516,9 +529,7 @@ fun SettingsScreen(
                                 tint = syncColor,
                                 modifier = Modifier.size(18.dp)
                             )
-
                             Spacer(Modifier.width(7.dp))
-
                             Text(
                                 text = syncText,
                                 color = syncColor,
@@ -526,13 +537,13 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-
                         Spacer(Modifier.weight(1f))
-
+                        // FIXED - Show Signing in... + disable double tap
                         TextButton(
                             onClick = {
                                 if (isLoggedIn) doSignOut() else doSignIn()
-                            }
+                            },
+                            enabled = !isSigningIn
                         ) {
                             Icon(
                                 imageVector = if (isLoggedIn) {
@@ -543,15 +554,16 @@ fun SettingsScreen(
                                 contentDescription = null,
                                 modifier = Modifier.size(17.dp)
                             )
-
                             Spacer(Modifier.width(5.dp))
-
                             Text(
-                                text = if (isLoggedIn) "Sign out" else "Sign in"
+                                text = when {
+                                    isSigningIn -> "Signing in..."
+                                    isLoggedIn -> "Sign out"
+                                    else -> "Sign in"
+                                }
                             )
                         }
                     }
-
                     if (syncError != null) {
                         Text(
                             text = syncError ?: "",
@@ -563,7 +575,6 @@ fun SettingsScreen(
                             )
                         )
                     }
-
                     if (!isOnline) {
                         Text(
                             text = "You are currently offline.",
@@ -603,9 +614,7 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = SettingsBlue
                         )
-
                         Spacer(Modifier.width(10.dp))
-
                         Text(
                             text = "Font size",
                             fontSize = 16.sp,
@@ -613,7 +622,6 @@ fun SettingsScreen(
                             color = onBg,
                             modifier = Modifier.weight(1f)
                         )
-
                         Text(
                             text = "${sliderFontSize.toInt()}sp",
                             fontSize = 14.sp,
@@ -621,9 +629,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
-
                     Spacer(Modifier.height(8.dp))
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -633,10 +639,6 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold,
                             color = SettingsBlue
                         )
-
-                        // FIXED: Default Slider only - no custom thumb/track.
-                        // Custom thumb/track breaks in Material3 1.5 (Cannot infer type / @Composable).
-                        // Default thumb is already small circle.
                         Slider(
                             value = sliderFontSize,
                             onValueChange = { newValue: Float ->
@@ -666,7 +668,6 @@ fun SettingsScreen(
                                 )
                             )
                         )
-
                         Text(
                             "A+",
                             fontSize = 16.sp,
@@ -691,9 +692,7 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = SettingsBlue
                         )
-
                         Spacer(Modifier.width(10.dp))
-
                         Text(
                             text = "App theme",
                             fontSize = 16.sp,
@@ -701,16 +700,13 @@ fun SettingsScreen(
                             color = onBg
                         )
                     }
-
                     Spacer(Modifier.height(16.dp))
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         allThemes.forEach { theme ->
                             val selected = selectedTheme == theme
-
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -754,9 +750,7 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-
                                 Spacer(Modifier.height(7.dp))
-
                                 Text(
                                     text = theme.name,
                                     fontSize = 12.sp,
@@ -810,9 +804,7 @@ fun SettingsScreen(
                         contentDescription = null,
                         tint = SettingsBlue
                     )
-
                     Spacer(Modifier.width(12.dp))
-
                     Column(
                         modifier = Modifier.weight(1f)
                     ) {
@@ -822,14 +814,12 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                             color = onBg
                         )
-
                         Text(
                             text = "Prevent the screen from turning off while reading",
                             fontSize = 12.sp,
                             color = muted
                         )
                     }
-
                     Switch(
                         checked = keepScreenOnPref,
                         onCheckedChange = { checked ->
@@ -867,9 +857,7 @@ fun SettingsScreen(
                         subtitle = reminderTimeText ?: "Set a daily reminder",
                         onClick = { showReminderDialog = true }
                     )
-
                     SettingsDivider()
-
                     SettingsRow(
                         icon = Icons.Default.Book,
                         title = "Reading plans",
@@ -908,7 +896,6 @@ fun SettingsScreen(
                                 "Check out EW-Bible - Read the Bible and follow reading plans."
                             )
                         }
-
                         context.startActivity(
                             Intent.createChooser(
                                 intent,
@@ -996,9 +983,7 @@ private fun SettingsRow(
                 modifier = Modifier.size(21.dp)
             )
         }
-
         Spacer(Modifier.width(13.dp))
-
         Column(
             modifier = Modifier.weight(1f)
         ) {
@@ -1008,10 +993,8 @@ private fun SettingsRow(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-
             if (subtitle != null) {
                 Spacer(Modifier.height(3.dp))
-
                 Text(
                     text = subtitle,
                     fontSize = 12.sp,
@@ -1035,20 +1018,16 @@ fun ReadingPlansScreen(
     val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-
     val plans = remember { getAllPlans() }
     val doneSet by PlanProgress.doneFlow.collectAsState()
-
     val selectedPlan = plans.firstOrNull {
         it.id == readingPlanId
     } ?: plans.first()
-
     val doneCounts by remember(doneSet, plans) {
         derivedStateOf {
             plans.associate { it.id to doneSet.count { d -> d.startsWith("${it.id}_") } }
         }
     }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1073,7 +1052,6 @@ fun ReadingPlansScreen(
                         tint = onBg
                     )
                 }
-
                 Text(
                     text = "Reading plans",
                     fontSize = 21.sp,
@@ -1081,7 +1059,6 @@ fun ReadingPlansScreen(
                     color = onBg
                 )
             }
-
             Text(
                 text = "Choose a plan and follow your daily readings.",
                 fontSize = 13.sp,
@@ -1093,14 +1070,12 @@ fun ReadingPlansScreen(
                 )
             )
         }
-
         items(
             items = plans,
             key = { it.id },
             contentType = { "plan-card" }
         ) { plan ->
             val doneCount = doneCounts[plan.id] ?: 0
-
             ReadingPlanCard(
                 title = plan.title,
                 subtitle = plan.subtitle,
@@ -1109,7 +1084,6 @@ fun ReadingPlansScreen(
                 onClick = { onSelectPlan(plan.id) }
             )
         }
-
         item(contentType = "current-day-header") {
             Text(
                 text = "${selectedPlan.title} - Day $readingPlanDay",
@@ -1122,7 +1096,6 @@ fun ReadingPlansScreen(
                 )
             )
         }
-
         items(
             items = selectedPlan.days,
             key = { "${selectedPlan.id}_${it.day}" },
@@ -1132,9 +1105,7 @@ fun ReadingPlansScreen(
                 selectedPlan.id,
                 day.day
             )
-
             val isCurrent = day.day == readingPlanDay
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1158,7 +1129,6 @@ fun ReadingPlansScreen(
                         )
                     }
                 )
-
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1178,7 +1148,6 @@ fun ReadingPlansScreen(
                             FontWeight.Normal
                         }
                     )
-
                     if (isCurrent) {
                         Text(
                             text = "Current reading",
@@ -1187,7 +1156,6 @@ fun ReadingPlansScreen(
                         )
                     }
                 }
-
                 if (done) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
@@ -1211,7 +1179,6 @@ private fun ReadingPlanCard(
 ) {
     val onBg = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1250,7 +1217,6 @@ private fun ReadingPlanCard(
                     color = onBg,
                     modifier = Modifier.weight(1f)
                 )
-
                 if (isSelected) {
                     Icon(
                         Icons.Default.CheckCircle,
@@ -1260,17 +1226,13 @@ private fun ReadingPlanCard(
                     )
                 }
             }
-
             Spacer(Modifier.height(4.dp))
-
             Text(
                 text = subtitle,
                 fontSize = 13.sp,
                 color = muted
             )
-
             Spacer(Modifier.height(8.dp))
-
             Text(
                 text = progressText,
                 fontSize = 12.sp,
@@ -1291,13 +1253,11 @@ private fun ReminderTimePickerDialog(
 ) {
     val now = Calendar.getInstance()
     val primary = SettingsBlue
-
     val state = rememberTimePickerState(
         initialHour = now.get(Calendar.HOUR_OF_DAY),
         initialMinute = now.get(Calendar.MINUTE),
         is24Hour = false
     )
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1310,13 +1270,11 @@ private fun ReminderTimePickerDialog(
             TextButton(
                 onClick = {
                     val hour24 = state.hour
-
                     val hour12 = when {
                         hour24 == 0 -> 12
                         hour24 > 12 -> hour24 - 12
                         else -> hour24
                     }
-
                     onConfirm(
                         hour12,
                         state.minute,
@@ -1334,7 +1292,6 @@ private fun ReminderTimePickerDialog(
                         Text("Clear", color = SyncRed)
                     }
                 }
-
                 TextButton(onClick = onDismiss) {
                     Text("Cancel", color = primary)
                 }
@@ -1349,9 +1306,7 @@ private fun ReminderTimePickerDialog(
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
                 Spacer(Modifier.height(12.dp))
-
                 TimePicker(state = state)
             }
         }
