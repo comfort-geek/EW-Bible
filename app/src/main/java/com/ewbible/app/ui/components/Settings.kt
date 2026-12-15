@@ -179,14 +179,12 @@ fun SettingsScreen(
         mutableStateOf(AppPreferences.DEFAULT_FONT_SIZE)
     }
 
-    var sliderFontSize by remember { mutableStateOf(fontSize) }
-    var isDraggingSlider by remember { mutableStateOf(false) }
-
-    LaunchedEffect(fontSize) {
-        if (!isDraggingSlider) {
-            sliderFontSize = fontSize
-        }
-    }
+    // FIX - FONT SLIDER JUMPS BY ITSELF.
+    // Old: sliderFontSize (remember) + LaunchedEffect(fontSize) yanked slider
+    // from DEFAULT -> real value on load, and again on save.
+    // New: local value ONLY while dragging. Null = show prefs value directly.
+    var sliderFontSize by remember { mutableStateOf<Float?>(null) }
+    val sliderValue = sliderFontSize ?: fontSize
 
     val themeString by preferences?.appTheme?.collectAsState(
         initial = "light"
@@ -623,7 +621,7 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${sliderFontSize.toInt()}sp",
+                            text = "${sliderValue.toInt()}sp",
                             fontSize = 14.sp,
                             color = SettingsBlue,
                             fontWeight = FontWeight.Bold
@@ -640,17 +638,17 @@ fun SettingsScreen(
                             color = SettingsBlue
                         )
                         Slider(
-                            value = sliderFontSize,
+                            value = sliderValue,
                             onValueChange = { newValue: Float ->
-                                isDraggingSlider = true
                                 sliderFontSize = newValue
                             },
                             onValueChangeFinished = {
-                                isDraggingSlider = false
+                                val finalValue = sliderFontSize ?: return@Slider
+                                sliderFontSize = null
                                 if (preferences != null) {
                                     scope.launch {
                                         preferences.setFontSize(
-                                            sliderFontSize
+                                            finalValue
                                         )
                                     }
                                 }
