@@ -79,6 +79,12 @@ class HomeViewModel(
     // processed again as user-originated navigation.
     private var lastPushedToBible: Pair<Int, Int>? = null
 
+    // PERF - Prevents double OpenEW load.
+    // Old: selectTab(OPEN_EW) + openChapter() could both call
+    // loadOpenEwFor(same book, same chapter) -> 2 loads, 2 recompositions.
+    // New: remember last loaded pair, skip if identical.
+    private var lastLoadedOpenEW: Pair<Int, Int>? = null
+
     init {
         observeBiblePosition()
         restoreReadingPosition()
@@ -450,6 +456,11 @@ class HomeViewModel(
         chapter: Int
     ) {
         if (!BookCatalog.isValid(bookId, chapter)) return
+
+        // PERF - Skip duplicate OpenEW load for same chapter.
+        val key = bookId to chapter
+        if (lastLoadedOpenEW == key) return
+        lastLoadedOpenEW = key
 
         // OpenEWViewModel manages its own loading, caching,
         // duplicate-request prevention and cancellation.
