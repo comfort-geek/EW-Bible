@@ -121,12 +121,13 @@ class AiRepository {
     }
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev"
-    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 11 Pro Build/CP4A.261205.008.B2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36"
+    // FIXED v33.5 - unified UA: Android 17 / Pixel 10 / Chrome 143, must match Worker + UI + ViewModel
+    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
     private val CONNECT_TIMEOUT_MS = 10000
 
     companion object {
-        const val MODELS_VERSION = 32
+        const val MODELS_VERSION = 33
         val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite")
         val GROQ_MODELS = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
         val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
@@ -134,7 +135,8 @@ class AiRepository {
         const val DEFAULT_GROQ = "openai/gpt-oss-120b"
         const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
         val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
-        val IMAGE_PRIORITY = listOf("gemini")
+        // FIXED v33.5 - Pollinations first, matches GitHub + Worker + ViewModel
+        val IMAGE_PRIORITY = listOf("pollinations", "gemini")
         val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS")
         private const val MAX_HISTORY = 30
         private const val MAX_HISTORY_CHARS = 2000
@@ -158,6 +160,7 @@ class AiRepository {
     private fun prettyProvider(raw: String): String {
         val lower = raw.lowercase()
         return when {
+            "pollinations" in lower -> "Pollinations"
             "gemini" in lower -> "Gemini"
             "groq" in lower -> "Groq"
             "openai/gpt-oss" in lower -> "Groq"
@@ -175,6 +178,7 @@ class AiRepository {
             model in liveGeminiModels || "gemini" in lower -> "gemini"
             model in liveGroqModels || "gpt-oss" in lower || "qwen" in lower -> "groq"
             model in liveOpenRouterModels || "nemotron" in lower || "openrouter" in lower -> "openrouter"
+            "pollinations" in lower -> "pollinations"
             else -> "groq"
         }
     }
@@ -185,10 +189,11 @@ class AiRepository {
             val p = if (provider.isNotBlank()) provider.lowercase() else providerForModel(cleanModel)
             return cleanModel to p
         }
-        val p = if (provider.isNotBlank()) provider.lowercase() else if (hasImage) liveImagePriority.firstOrNull() ?: "gemini" else liveTextPriority.firstOrNull() ?: "groq"
+        val p = if (provider.isNotBlank()) provider.lowercase() else if (hasImage) liveImagePriority.firstOrNull() ?: "pollinations" else liveTextPriority.firstOrNull() ?: "groq"
         val m = when (p) {
             "gemini" -> liveDefaultGemini
             "openrouter" -> liveDefaultOpenRouter
+            "pollinations" -> "pollinations-turbo"
             else -> liveDefaultGroq
         }
         return m to p
@@ -371,7 +376,18 @@ class AiRepository {
         }
     }
 
+    // FIXED v33.5 - URL-first: Pollinations returns url, Gemini edit returns dataUrl
+    // Returns Pair(value, mime) where value is either URL or base64 - UI/ViewModel detect by http prefix
     private fun extractWorkerImage(result: JSONObject?, root: JSONObject? = null): Pair<String, String>? {
+        // 1. Top-level pollinationsUrl
+        val topUrl = result?.optString("pollinationsUrl", "")?.takeIf { it.isNotBlank() }
+            ?: root?.optString("pollinationsUrl", "")?.takeIf { it.isNotBlank() }
+        if (topUrl != null) return topUrl to "image/jpeg"
+        // 2. images[0].url
+        val firstImage = result?.optJSONArray("images")?.optJSONObject(0)
+        val imgUrl = firstImage?.optString("url", "")?.takeIf { it.isNotBlank() }
+        if (imgUrl != null) return imgUrl to (firstImage.optString("mimeType", "").ifBlank { "image/jpeg" })
+        // 3. Old base64 paths
         val direct = result?.optString("imageBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("image", "")?.takeIf { it.isNotBlank() && it.length > 100 }
             ?: result?.optString("base64", "")?.takeIf { it.isNotBlank() }
@@ -380,10 +396,13 @@ class AiRepository {
         if (direct != null) {
             val mime = result?.optString("mimeType", "")?.takeIf { it.isNotBlank() } ?: "image/png"
             val clean = if (direct.startsWith("data:")) direct.substringAfter(",", direct) else direct
+            // If direct is actually a URL, return as-is
+            if (clean.startsWith("http://") || clean.startsWith("https://")) return clean to "image/jpeg"
             return clean to mime
         }
-        val firstImage = result?.optJSONArray("images")?.optJSONObject(0) ?: return null
+        if (firstImage == null) return null
         val dataUrl = firstImage.optString("dataUrl", "").takeIf { it.isNotBlank() } ?: return null
+        if (dataUrl.startsWith("http://") || dataUrl.startsWith("https://")) return dataUrl to "image/jpeg"
         val comma = dataUrl.indexOf(',')
         val base64 = if (dataUrl.startsWith("data:") && comma >= 0) dataUrl.substring(comma + 1) else dataUrl
         if (base64.isBlank()) return null
@@ -403,7 +422,6 @@ class AiRepository {
         var answer = result?.optString("text", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("answer", "")?.takeIf { it.isNotBlank() }
             ?: json.optString("answer", "")
-        // Verify returns verdict + results, not text - format it here if Repository is used directly
         if (answer.isBlank() && json.has("verdict")) {
             val overall = json.optString("verdict", "Not Confirmed")
             val results = json.optJSONArray("results")
@@ -437,10 +455,11 @@ class AiRepository {
         selectedProvider = providerForModel(selectedModel).takeIf { it.isNotBlank() } ?: resolvedProvider
         if (returnedProvider.isNotBlank()) {
             val normalized = returnedProvider.lowercase()
-            if (normalized in listOf("groq", "gemini", "openrouter")) selectedProvider = normalized
+            if (normalized in listOf("groq", "gemini", "openrouter", "pollinations")) selectedProvider = normalized
         }
         lastImageBase64 = null; lastFileBase64 = null; lastFileName = ""; lastFileMime = ""
         if (imagePayload != null) {
+            // v33.5: lastImageBase64 can hold URL or base64 - UI detects by http prefix
             lastImageBase64 = imagePayload.first
             lastFileMime = imagePayload.second
         }
