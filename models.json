@@ -28,6 +28,7 @@
     "openrouter"
   ],
   "imagePriority": [
+    "pollinations",
     "gemini"
   ],
   "webSearchPriority": [
