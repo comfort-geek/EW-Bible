@@ -1,10 +1,11 @@
 {
   "gemini": [
-    "gemini-4-hydrogen",
-    "gemini-3.5-flash-lite"
+    "gemini-4-hydrogen"
   ],
   "groq": [
-    "qwen/qwen3.8-27b"
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
   ],
   "openrouter": [
     "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -21,7 +22,7 @@
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
-    "groq"
+    "gemini"
   ],
   "imagePriority": [
     "pollinations",
@@ -34,5 +35,5 @@
     "wikipedia",
     "googleRSS"
   ],
-  "version": 35
+  "version": 36
 }
