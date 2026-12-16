@@ -23,8 +23,8 @@
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
-    "groq",
     "gemini",
+    "groq",
     "openrouter"
   ],
   "imagePriority": [
@@ -38,5 +38,5 @@
     "wikipedia",
     "googleRSS"
   ],
-  "version": 47
+  "version": 48
 }
