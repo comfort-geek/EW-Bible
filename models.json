@@ -8,7 +8,6 @@
     "openai/gpt-oss-20b"
   ],
   "openrouter": [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free"
   ],
   "image": [
@@ -18,7 +17,7 @@
   "defaults": {
     "groq": "openai/gpt-oss-120b",
     "gemini": "gemini-3.5-flash-lite",
-    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "openrouter": "openrouter/free",
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
@@ -35,5 +34,5 @@
     "wikipedia",
     "googleRSS"
   ],
-  "version": 42
+  "version": 43
 }
