@@ -1,6 +1,6 @@
 {
   "gemini": [
-    "gemini-4-hydrogen"
+    "gemini-3.5-flash-lite"
   ],
   "groq": [
     "openai/gpt-oss-120b",
@@ -17,7 +17,7 @@
   ],
   "defaults": {
     "groq": "openai/gpt-oss-120b",
-    "gemini": "gemini-4-hydrogen",
+    "gemini": "gemini-3.5-flash-lite",
     "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "image": "gemini-nano-banana-2.1"
   },
@@ -35,5 +35,5 @@
     "wikipedia",
     "googleRSS"
   ],
-  "version": 38
+  "version": 39
 }
