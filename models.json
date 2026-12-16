@@ -18,14 +18,12 @@
   ],
   "defaults": {
     "groq": "openai/gpt-oss-120b",
-    "gemini": "gemini-3.5-flash-lite",
+    "gemini": "gemini-4-hydrogen",
     "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
-    "gemini",
-    "groq",
-    "openrouter"
+    "gemini"
   ],
   "imagePriority": [
     "pollinations",
