@@ -1,6 +1,7 @@
 {
   "gemini": [
-    "gemini-3.5-flash-lite"
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen"
   ],
   "groq": [
     "openai/gpt-oss-120b",
@@ -8,6 +9,7 @@
     "openai/gpt-oss-20b"
   ],
   "openrouter": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free"
   ],
   "image": [
@@ -17,10 +19,12 @@
   "defaults": {
     "groq": "openai/gpt-oss-120b",
     "gemini": "gemini-3.5-flash-lite",
-    "openrouter": "openrouter/free",
+    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
+    "groq",
+    "gemini",
     "openrouter"
   ],
   "imagePriority": [
@@ -34,5 +38,5 @@
     "wikipedia",
     "googleRSS"
   ],
-  "version": 43
+  "version": 46
 }
