@@ -37,7 +37,8 @@
     "tinyfish",
     "langsearch",
     "wikipedia",
-    "googleRSS"
+    "googleRSS",
+    "duckduckgo"
   ],
-  "version": 51
+  "version": 52
 }
