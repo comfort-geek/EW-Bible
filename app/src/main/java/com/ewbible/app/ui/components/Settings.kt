@@ -527,11 +527,6 @@ fun SettingsScreen(
                                 color = muted
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Account",
-                            tint = muted
-                        )
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(
