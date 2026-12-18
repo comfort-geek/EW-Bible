@@ -168,6 +168,8 @@ class AiRepository {
             "gpt-oss" in lower -> "Groq"
             "openrouter" in lower -> "OpenRouter"
             "nvidia" in lower -> "OpenRouter"
+            "workers-ai" in lower || "workers ai" in lower || "flux" in lower -> "Workers AI"
+            lower == "worker" || lower.isBlank() -> ""
             else -> raw
         }
     }
@@ -426,7 +428,7 @@ class AiRepository {
             val overall = json.optString("verdict", "Not Confirmed")
             val results = json.optJSONArray("results")
             val sb = StringBuilder()
-            sb.append("**Verdict: $overall**\n\n")
+            sb.append("**$overall**\n\n")
             if (results != null) {
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
@@ -443,8 +445,12 @@ class AiRepository {
             answer = "Image generated"
         }
         if (answer.isBlank()) throw Exception("Worker empty answer")
-        val returnedProvider = result?.optString("provider", "")?.takeIf { it.isNotBlank() }
-            ?: json.optString("provider", "")
+        val returnedProvider = listOf(
+            result?.optString("provider", "") ?: "",
+            json.optString("provider", ""),
+            result?.optString("models", "") ?: "",
+            json.optString("models", "")
+        ).firstOrNull { it.isNotBlank() && !it.equals("worker", ignoreCase = true) } ?: ""
         val returnedModel = result?.optString("model", "") ?: json.optString("model", "")
         val fallback = result?.optString("fallback", "") ?: ""
         if (fallback.isNotBlank()) Log.d("EW_AI", "Worker fallback used: $fallback provider=$returnedProvider model=$returnedModel")
