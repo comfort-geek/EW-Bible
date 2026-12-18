@@ -29,8 +29,10 @@
     "openrouter"
   ],
   "imagePriority": [
+    "workers-ai",
+    "gemini",
     "pollinations",
-    "gemini"
+    "pollinations-classic"
   ],
   "webSearchPriority": [
     "tavily",
@@ -40,5 +42,5 @@
     "googleRSS",
     "duckduckgo"
   ],
-  "version": 52
+  "version": 53
 }
