@@ -179,6 +179,8 @@ class ChatViewModel(
             "gpt-oss" in lower -> "Groq"
             "openrouter" in lower -> "OpenRouter"
             "nvidia" in lower -> "OpenRouter"
+            "workers-ai" in lower || "workers ai" in lower || "flux" in lower -> "Workers AI"
+            lower == "worker" || lower.isBlank() -> ""
             else -> provider
         }
     }
@@ -449,7 +451,7 @@ class ChatViewModel(
                 put("question", prompt)
             })
             val r = res.optJSONObject("result") ?: res
-            return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "worker"), null)
+            return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "").ifBlank { r.optString("model", "") }, null)
         }
         // FIXED v33.5 - URL-first, Pollinations returns url, Gemini edit returns dataUrl
         if (isImageAction(rawQ)) {
@@ -467,8 +469,8 @@ class ChatViewModel(
                 !first?.optString("dataUrl", "").isNullOrBlank() -> first!!.optString("dataUrl")
                 else -> ""
             }
-            val model = r.optString("model", "pollinations-turbo")
-            val provider = if (model.contains("pollinations", ignoreCase = true)) "pollinations-turbo" else "gemini"
+            val model = r.optString("model", "")
+            val provider = r.optString("provider", "").ifBlank { model }
             val text = r.optString("text", "").ifBlank { "Here is your image." }
             return Triple(text, provider, imageValue.ifBlank { null })
         }
@@ -477,7 +479,7 @@ class ChatViewModel(
             val overall = res.optString("verdict", "Not Confirmed")
             val results = res.optJSONArray("results")
             val sb = StringBuilder()
-            sb.append("**Verdict: $overall**\n\n")
+            sb.append("**$overall**\n\n")
             if (results != null) {
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
@@ -488,7 +490,7 @@ class ChatViewModel(
                 }
             }
             if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
-            return Triple(sb.toString().trim(), "worker", null)
+            return Triple(sb.toString().trim(), res.optString("provider", "").ifBlank { res.optString("model", "") }.ifBlank { res.optString("models", "") }, null)
         }
         if (image != null) {
             val res = postWorker("/ai/vision", JSONObject().apply {
@@ -496,7 +498,7 @@ class ChatViewModel(
                 put("prompt", prompt.ifBlank { "Describe this image accurately." })
             })
             val r = res.optJSONObject("result") ?: res
-            return Triple(r.optString("text", "I could not read this image."), "gemini", null)
+            return Triple(r.optString("text", "I could not read this image."), r.optString("provider", "").ifBlank { r.optString("model", "gemini") }, null)
         }
         throw IllegalStateException("Not a direct worker route")
     }
@@ -535,6 +537,9 @@ class ChatViewModel(
                 q.startsWith("[GENERATE_IMAGE]") -> q.removePrefix("[GENERATE_IMAGE]").trim().ifBlank { "Generate an image" }
                 q.startsWith("[EDIT_IMAGE]") -> q.removePrefix("[EDIT_IMAGE]").trim().ifBlank { "Edit this image" }
                 q.startsWith("[CONVERT_DOCUMENT]") -> q.removePrefix("[CONVERT_DOCUMENT]").trim().ifBlank { "Summarize this document" }
+                q.startsWith("Generate an image:", ignoreCase = true) -> q.substringAfter(":").trim().ifBlank { "Generate an image" }
+                q.startsWith("Generate image:", ignoreCase = true) -> q.substringAfter(":").trim().ifBlank { "Generate an image" }
+                q.startsWith("Verify this:", ignoreCase = true) -> q.substringAfter(":").trim().ifBlank { q }
                 q.isNotBlank() -> q
                 else -> "Describe this image in detail."
             }
