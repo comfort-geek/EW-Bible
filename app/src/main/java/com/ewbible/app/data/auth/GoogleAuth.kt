@@ -122,24 +122,41 @@ class GoogleAuth(context: Context) {
         return try {
             authOperationMutex.withLock {
 
-                // FIXED - setAutoSelectEnabled(false) prevents hang when no authorized account
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(WEB_CLIENT_ID)
-                    .setAutoSelectEnabled(false)
-                    .build()
-
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
-
                 CrashReporter.breadcrumb("AUTH: showing Google picker")
                 Log.d(TAG, "Showing Google picker")
 
-                val result = credentialManager.getCredential(
-                    context = activity,
-                    request = request
-                )
+                // Try the already-authorized account first with auto-select.
+                // This skips the extra Google sign-in / Continue as pages
+                // when Google already knows this account for the app.
+                // First-ever sign-in still shows Google's own consent page;
+                // that page is from Google and cannot be removed by the app.
+                val result = try {
+                    val authorizedOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(true)
+                        .setServerClientId(WEB_CLIENT_ID)
+                        .setAutoSelectEnabled(true)
+                        .build()
+                    credentialManager.getCredential(
+                        context = activity,
+                        request = GetCredentialRequest.Builder()
+                            .addCredentialOption(authorizedOption)
+                            .build()
+                    )
+                } catch (e: GetCredentialCancellationException) {
+                    throw e
+                } catch (e: NoCredentialException) {
+                    val googleIdOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(WEB_CLIENT_ID)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    credentialManager.getCredential(
+                        context = activity,
+                        request = GetCredentialRequest.Builder()
+                            .addCredentialOption(googleIdOption)
+                            .build()
+                    )
+                }
 
                 val credential = result.credential
 
