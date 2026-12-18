@@ -476,17 +476,13 @@ class ChatViewModel(
         }
         if (isVerifyAction(rawQ)) {
             val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
-            val overall = res.optString("verdict", "Not Confirmed")
             val results = res.optJSONArray("results")
             val sb = StringBuilder()
-            sb.append("**$overall**\n\n")
             if (results != null) {
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
-                    val claim = item.optString("claim", "")
-                    val verdict = item.optString("verdict", "")
                     val assess = item.optString("assessment", "")
-                    if (claim.isNotBlank()) sb.append("**$claim — $verdict**\n\n${assess.take(600)}\n\n")
+                    if (assess.isNotBlank()) sb.append("$assess\n\n")
                 }
             }
             if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
