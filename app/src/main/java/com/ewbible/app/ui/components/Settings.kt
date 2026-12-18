@@ -517,15 +517,6 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (isLoggedIn) {
-                                    "Google account connected"
-                                } else {
-                                    "Guest account"
-                                },
-                                fontSize = 12.sp,
-                                color = muted
-                            )
                         }
                     }
                     Spacer(Modifier.height(16.dp))
