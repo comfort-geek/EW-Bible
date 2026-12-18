@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,16 +154,29 @@ fun OpenEWTab(
         }
     }
 
-    val cachedSpanned: Spanned? = remember(
-        state.html,
-        onVerseClick
-    ) {
-        if (state.html.isBlank()) {
-            null
-        } else {
-            buildSpanned(state.html, onVerseClick)
+    // Parse HTML + verse links off the main thread, split into paragraphs.
+    // Spinner stays visible while this is null and content is loading.
+    val cachedChunks by produceState<List<Spanned>?>(null, state.html, onVerseClick) {
+        value = null
+        if (state.html.isNotBlank()) {
+            value = withContext(Dispatchers.Default) {
+                val full = buildSpanned(state.html, onVerseClick)
+                val text = full.toString()
+                val chunks = mutableListOf<Spanned>()
+                var start = 0
+                while (start < text.length) {
+                    var end = text.indexOf("\n\n", start)
+                    if (end < 0) end = text.length
+                    if (end > start) {
+                        chunks.add(SpannableStringBuilder(full.subSequence(start, end)))
+                    }
+                    start = end + 2
+                }
+                if (chunks.isEmpty()) listOf(full) else chunks
+            }
         }
     }
+    val isParsing = state.html.isNotBlank() && cachedChunks == null
 
     // Reset reading position when chapter changes.
     val lastJumpKey = remember {
@@ -417,7 +431,7 @@ fun OpenEWTab(
                 onBg = onBg
             )
 
-            if (state.isLoading && state.html.isBlank()) {
+            if ((state.isLoading && state.html.isBlank()) || isParsing) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -527,11 +541,11 @@ fun OpenEWTab(
                             bottom = 32.dp
                         )
                     ) {
-                        item(
-                            contentType = "commentary",
-                            key = "commentary-${state.bookId}-${state.chapter}"
-                        ) {
-                            if (cachedSpanned != null) {
+                        if (cachedChunks != null) {
+                            items(
+                                items = cachedChunks!!,
+                                contentType = { "commentary" }
+                            ) { chunk ->
                                 AndroidView(
                                     factory = { ctx ->
                                         TextView(ctx).apply {
@@ -543,8 +557,8 @@ fun OpenEWTab(
                                             ellipsize = null
                                             setHorizontallyScrolling(false)
                                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                                                breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
-                                                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
+                                                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                                                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
                                             }
 
                                             setLineSpacing(
@@ -593,21 +607,22 @@ fun OpenEWTab(
                                             VerseLinkGold
                                         )
 
-                                        if (tv.text !== cachedSpanned) {
-                                            tv.text = cachedSpanned
+                                        if (tv.text !== chunk) {
+                                            tv.text = chunk
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                            } else if (!state.isLoading) {
+                                Spacer(Modifier.height(14.dp))
+                            }
+                        } else if (!state.isLoading) {
+                            item(contentType = "empty") {
                                 Text(
                                     "No commentary for this chapter.",
                                     fontSize = fontSizeSp.sp,
                                     color = onBg
                                 )
                             }
-
-                            Spacer(Modifier.height(32.dp))
                         }
                     }
                 }
