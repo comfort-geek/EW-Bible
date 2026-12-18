@@ -94,6 +94,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ewbible.app.ui.theme.Gold
 import com.ewbible.app.ui.viewmodel.ChatViewModel
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +170,7 @@ fun AiChatScreen(
     var docReadError by remember { mutableStateOf<String?>(null) }
 
     var showRecent by remember { mutableStateOf(false) }
+    var fullScreenImage by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 
     val recentSheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
@@ -611,12 +614,17 @@ fun AiChatScreen(
                     contentType = { if (it.isUser) "user" else "assistant" }
                 ) { message ->
                     val isExpanded = expanded[message.id] == true
-                    val isLong = !message.isUser && message.text.length > READ_MORE_LIMIT
+                    val cleanText = message.text
+                        .replace(Regex("(?i)^Generate an image:\\s*"), "")
+                        .replace(Regex("(?i)^Generate image:\\s*"), "")
+                        .replace(Regex("(?i)^Verify this:\\s*"), "")
+                        .replace(Regex("(?im)^Verdict:\\s*"), "")
+                    val isLong = !message.isUser && cleanText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
-                            message.text.take(READ_MORE_LIMIT) + "…"
+                            cleanText.take(READ_MORE_LIMIT) + "…"
                         } else {
-                            message.text
+                            cleanText
                         }
                     val annotated = remember(message.id, displayText) {
                         markdownToAnnotatedString(displayText)
@@ -673,6 +681,7 @@ fun AiChatScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { fullScreenImage = bmp.asImageBitmap() }
                                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                                     contentScale = ContentScale.FillWidth
                                                 )
@@ -701,6 +710,7 @@ fun AiChatScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { fullScreenImage = imgBitmap }
                                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                                     contentScale = ContentScale.FillWidth
                                                 )
@@ -756,7 +766,7 @@ fun AiChatScreen(
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
-                                if (message.provider.isNotBlank()) {
+                                if (message.provider.isNotBlank() && !message.provider.contains("Worker", ignoreCase = true)) {
                                     Text(
                                         text = message.provider,
                                         color = Color.Gray,
@@ -908,7 +918,7 @@ fun AiChatScreen(
                                 AttachMode.VERIFY -> "Paste claim to verify..."
                                 AttachMode.DOCUMENT -> "Ask about this document..."
                                 AttachMode.IMAGE -> "Ask about this image..."
-                                else -> "Message Bible Assistant"
+                                else -> "Ask anything..."
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1016,6 +1026,28 @@ fun AiChatScreen(
                         tint = if (canSend) Gold else Color.Gray
                     )
                 }
+            }
+        }
+    }
+
+    if (fullScreenImage != null) {
+        Dialog(
+            onDismissRequest = { fullScreenImage = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { fullScreenImage = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = fullScreenImage!!,
+                    contentDescription = "Generated image",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
             }
         }
     }
