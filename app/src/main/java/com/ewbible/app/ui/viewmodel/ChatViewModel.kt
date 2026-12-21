@@ -612,7 +612,9 @@ class ChatViewModel(
                     }
                 }
             } catch (e: Exception) { if (aiBuilder.isEmpty()) aiBuilder.append("Sorry, I couldn't get an answer. Please try again.") }
-            val aiText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
+            val cleanText = stripSourcesAndLinks(aiBuilder.toString(), wantsSources)
+            val aiText = if (aiRepository.lastThumbnails.isNotBlank() && directImageBase64 == null)
+                cleanText + "\n[[EW_THUMBS]]" + aiRepository.lastThumbnails + "[[/EW_THUMBS]]" else cleanText
             val providerName = when {
                 directProvider.isNotBlank() -> prettyProviderName(directProvider)
                 else -> prettyProviderName(aiRepository.lastProvider)
