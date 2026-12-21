@@ -34,6 +34,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -106,9 +113,9 @@ import java.net.URL
 
 private val LightGray = Color(0xFFF0F0F0)
 private val White = Color.White
-private val Green = Color(0xFF4CAF50)
-private val Red = Color(0xFFF44336)
-private val Purple = Color(0xFF9C27B0)
+private val Green = Color(0xFF00E676)
+private val Red = Color(0xFFFF1744)
+private val Purple = Color(0xFFD500F9)
 
 private const val READ_MORE_LIMIT = 1200
 private const val MAX_DOC_BYTES = 8 * 1024 * 1024
@@ -626,9 +633,6 @@ fun AiChatScreen(
                         } else {
                             cleanText
                         }
-                    val annotated = remember(message.id, displayText) {
-                        markdownToAnnotatedString(displayText)
-                    }
                     // v33.5 - detect URL vs base64
                     val rawImage = message.imageBase64?.trim() ?: ""
                     val isUrlImage = rawImage.startsWith("http://") || rawImage.startsWith("https://")
@@ -717,12 +721,10 @@ fun AiChatScreen(
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = annotated,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        color = if (message.isUser) Color.Black else Color(0xFF292929),
-                                        lineHeight = 23.sp,
-                                        fontSize = 15.sp
+                                    MessageContent(
+                                        text = displayText,
+                                        isUser = message.isUser,
+                                        onCopyCode = { copyText(it) }
                                     )
                                     if (isLong) {
                                         TextButton(
@@ -791,7 +793,7 @@ fun AiChatScreen(
                             modifier = Modifier.widthIn(max = 300.dp)
                         ) {
                             Text(
-                                text = "Thinking",
+                                text = "Thinking 💭",
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 color = Color.DarkGray,
                                 fontSize = 14.sp
@@ -810,12 +812,10 @@ fun AiChatScreen(
                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             modifier = Modifier.widthIn(max = 320.dp)
                         ) {
-                            Text(
-                                text = markdownToAnnotatedString(state.streamingText),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                color = Color.DarkGray,
-                                lineHeight = 23.sp,
-                                fontSize = 15.sp
+                            MessageContent(
+                                text = state.streamingText,
+                                isUser = false,
+                                onCopyCode = { copyText(it) }
                             )
                         }
                     }
@@ -1139,29 +1139,45 @@ fun AiChatScreen(
 }
 
 @Composable
-private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
-    val dot1Alpha = if (active) 0.70f + 0.30f * glow else 1f
-    val dot2Alpha = if (active) 0.70f + 0.30f * (1f - glow) else 1f
-    val dot3Alpha = if (active) 0.70f + 0.30f * kotlin.math.abs(glow - 0.5f) * 2f else 1f
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+private fun GlowDot(color: Color, intensity: Float) {
+    // Visible glow: big soft halo + bright core + white centre. Always on,
+    // pulsing stronger while thinking/streaming (intensity 0f..1f).
+    val halo = 0.35f + 0.45f * intensity
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .scale(0.92f + 0.16f * intensity)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(color.copy(alpha = halo), color.copy(alpha = halo * 0.45f), Color.Transparent),
+                        center = center,
+                        radius = size.minDimension / 2f
+                    ),
+                    radius = size.minDimension / 2f,
+                    center = center
+                )
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.size(8.dp).clip(CircleShape)
-                .background(Green.copy(alpha = dot1Alpha))
-        )
-        Spacer(modifier = Modifier.size(2.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier.size(8.dp).clip(CircleShape)
-                    .background(Red.copy(alpha = dot2Alpha))
-            )
-            Box(
-                modifier = Modifier.size(8.dp).clip(CircleShape)
-                    .background(Purple.copy(alpha = dot3Alpha))
-            )
+        Box(Modifier.size(12.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.95f)))
+        }
+    }
+}
+
+@Composable
+private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
+    // Idle still glows visibly; active each colour pulses in turn.
+    val base = if (active) 0.55f else 0.45f
+    val i1 = if (active) base + 0.45f * glow else base
+    val i2 = if (active) base + 0.45f * (1f - glow) else base
+    val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        GlowDot(Green, i1.coerceIn(0f, 1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            GlowDot(Red, i2.coerceIn(0f, 1f))
+            GlowDot(Purple, i3.coerceIn(0f, 1f))
         }
     }
 }
@@ -1171,29 +1187,77 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     val active = state != AiLogoState.IDLE
     val transition = rememberInfiniteTransition(label = "EWBibleLogoGlow")
     val glow by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700), repeatMode = RepeatMode.Reverse),
         label = "logoGlow"
     )
-    Box(
-        modifier = Modifier.size(36.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        TriangleDots(
-            glow = if (active) glow else 0f,
-            active = active
-        )
+    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        TriangleDots(glow = glow, active = active)
+    }
+}
+
+// ---- Chat content: normal chat text, emojis kept, code/template in own bubble ----
+private sealed interface MsgSegment {
+    data class Normal(val text: String) : MsgSegment
+    data class Code(val language: String, val code: String) : MsgSegment
+}
+
+private fun splitMessageSegments(raw: String): List<MsgSegment> {
+    val out = mutableListOf<MsgSegment>()
+    val fence = Regex("```([A-Za-z0-9_+\-.]*)[^\S\n]*\n?([\s\S]*?)(?:```|$)")
+    var last = 0
+    for (m in fence.findAll(raw)) {
+        if (m.range.first > last) {
+            val before = raw.substring(last, m.range.first).trim('\n')
+            if (before.isNotBlank()) out += MsgSegment.Normal(before)
+        }
+        val code = m.groupValues[2].trimEnd('\n')
+        if (code.isNotBlank()) out += MsgSegment.Code(m.groupValues[1].ifBlank { "template" }, code)
+        last = m.range.last + 1
+    }
+    if (last < raw.length) {
+        val rest = raw.substring(last).trim('\n')
+        if (rest.isNotBlank()) out += MsgSegment.Normal(rest)
+    }
+    return if (out.isEmpty()) listOf(MsgSegment.Normal(raw)) else out
+}
+
+@Composable
+private fun MessageContent(text: String, isUser: Boolean, onCopyCode: (String) -> Unit) {
+    val segments = remember(text) { splitMessageSegments(text) }
+    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        segments.forEach { seg ->
+            when (seg) {
+                is MsgSegment.Normal -> Text(
+                    // Emojis pass through untouched; default font = system emoji font.
+                    text = remember(seg.text) { markdownToAnnotatedString(seg.text) },
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    color = if (isUser) Color.Black else Color(0xFF292929),
+                    lineHeight = 23.sp, fontSize = 15.sp, fontFamily = FontFamily.Default
+                )
+                is MsgSegment.Code -> Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B1B1F)).padding(10.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(seg.language, color = Color(0xFFFFD54F), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onCopyCode(seg.code) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Text(
+                        text = seg.code,
+                        color = Color(0xFFF5F5F5), fontSize = 13.sp, lineHeight = 19.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    )
+                }
+            }
+        }
     }
 }
 
 private fun markdownToAnnotatedString(markdown: String): AnnotatedString {
-    var text = markdown
-    text = text.replace(Regex("```[a-zA-Z]*\\n?"), "")
-    text = text.replace("```", "")
+    var text = markdown // emojis and symbols kept exactly as sent ✨
     val lines = text.split("\n")
     val cleanedLines = lines.map { rawLine ->
         var line = rawLine
