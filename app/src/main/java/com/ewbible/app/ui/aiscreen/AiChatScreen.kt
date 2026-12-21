@@ -1204,7 +1204,7 @@ private sealed interface MsgSegment {
 
 private fun splitMessageSegments(raw: String): List<MsgSegment> {
     val out = mutableListOf<MsgSegment>()
-    val fence = Regex("```([A-Za-z0-9_+\-.]*)[^\S\n]*\n?([\s\S]*?)(?:```|$)")
+    val fence = Regex("```([A-Za-z0-9_+.-]*) *\n?(.*?)(?:```|$)", RegexOption.DOT_MATCHES_ALL)
     var last = 0
     for (m in fence.findAll(raw)) {
         if (m.range.first > last) {
