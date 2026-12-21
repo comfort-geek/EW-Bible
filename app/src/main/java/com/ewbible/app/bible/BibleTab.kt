@@ -464,31 +464,7 @@ fun BibleTab(
                         Text("📝", fontSize = 18.sp)
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(surfaceVariant)
-                            .clickable {
-                                // Clear: reset highlight colour AND note together
-                                viewModel.saveHighlight(selectedVerse!!, Color.Transparent)
-                                viewModel.saveNote(selectedVerse!!, "")
-                                noteText = ""
-                                showHighlightNotes = false
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✕", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = onBg)
-                    }
                 }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    "Tap colour again or ✕ to clear highlight and note",
-                    fontSize = 12.sp,
-                    color = onSurfaceVariant
-                )
             }
         }
     }
@@ -531,23 +507,6 @@ fun BibleTab(
                         }
                         showNotesEditor = false
                     }
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "✕ Clear note and highlight",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = onBg,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(surfaceVariant)
-                        .clickable {
-                            viewModel.saveNote(selectedVerse!!, "")
-                            viewModel.saveHighlight(selectedVerse!!, Color.Transparent)
-                            noteText = ""
-                            showNotesEditor = false
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }
@@ -997,7 +956,7 @@ private fun VerseRow(
             .background(if (hasHighlight) highlightColor!!.copy(alpha = 0.35f) else Color.Transparent)
             .combinedClickable(
                 onClick = { if (hasNote) onTapNote(verseNum, savedNote) },
-                onLongClick = { if (hasHighlight || hasNote) onReset(verseNum) else onLongPress(verseNum, savedNote) }
+                onLongClick = { if (hasHighlight) onReset(verseNum) else onLongPress(verseNum, savedNote) }
             )
             .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 10.dp)
     ) {
