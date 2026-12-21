@@ -787,11 +787,12 @@ class BibleViewModel(
         verse: Int,
         text: String
     ) {
-        if (text.isBlank()) return
 
         val current = _state.value
         val bookId = current.bookId
         val chapter = current.chapter
+
+        if (text.isBlank()) _notes.update { it - verse }
 
         viewModelScope.launch {
             try {
@@ -809,7 +810,7 @@ class BibleViewModel(
                     _state.value.chapter == chapter
                 ) {
                     _notes.update {
-                        it + (verse to text)
+                        if (text.isBlank()) it - verse else it + (verse to text)
                     }
                 }
 
