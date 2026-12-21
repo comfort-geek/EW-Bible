@@ -784,22 +784,12 @@ fun AiChatScreen(
                 }
                 if (state.isLoading && state.streamingText.isBlank()) {
                     item(key = "thinking", contentType = "thinking") {
-                        Card(
-                            shape = RoundedCornerShape(
-                                topStart = 16.dp, topEnd = 16.dp,
-                                bottomStart = 4.dp, bottomEnd = 16.dp
-                            ),
-                            colors = CardDefaults.cardColors(containerColor = White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                            modifier = Modifier.widthIn(max = 300.dp)
-                        ) {
-                            Text(
-                                text = "Thinking 💭",
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                color = Color.DarkGray,
-                                fontSize = 14.sp
-                            )
-                        }
+                        Text(
+                            text = "Thinking...",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            color = Color.DarkGray,
+                            fontSize = 14.sp
+                        )
                     }
                 }
                 if (state.streamingText.isNotBlank()) {
@@ -1166,11 +1156,10 @@ private fun GlowDot(color: Color, intensity: Float) {
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
-    // Idle still glows visibly; active each colour pulses in turn.
-    val base = if (active) 0.45f else 0f
-    val i1 = if (active) base + 0.45f * glow else base
-    val i2 = if (active) base + 0.45f * (1f - glow) else base
-    val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
+    // Equal glow: all three share same intensity, pulse together.
+    val i1 = if (active) 0.55f + 0.45f * glow else 0f
+    val i2 = i1
+    val i3 = i1
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
         GlowDot(Green, i1.coerceIn(0f, 1f))
         Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
@@ -1226,9 +1215,14 @@ private fun NewsThumbnail(url: String, source: String) {
     var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url) {
-        val bytes = downloadUrlToBytes(url)
-        val decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        if (decoded == null || decoded.width < 200) failed = true else bmp = decoded
+        var bytes = downloadUrlToBytes(url)
+        var decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        if (decoded == null) {
+            val proxy = "https://images.weserv.nl/?url=" + java.net.URLEncoder.encode(url.removePrefix("https://"), "UTF-8") + "&w=800"
+            bytes = downloadUrlToBytes(proxy)
+            decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        }
+        if (decoded == null || decoded.width < 120) failed = true else bmp = decoded
     }
     if (failed) return
     val b = bmp ?: return
@@ -1258,7 +1252,7 @@ private fun MessageContent(text: String, isUser: Boolean, onCopyCode: (String) -
                         val out = mutableListOf<Pair<Boolean, String>>(); var headingSeen = 0
                         for (part in seg.text.split(Regex("\\n\\s*\\n"))) {
                             val p = part.trim(); if (p.isBlank()) continue
-                            val isHeading = p.startsWith("**") && p.indexOf("**", 2) > 0
+                            val isHeading = p.startsWith("**") && p.contains("**", 2)
                             if (isHeading) {
                                 val end = p.indexOf("**", 2) + 2
                                 out += true to p.substring(0, end)
