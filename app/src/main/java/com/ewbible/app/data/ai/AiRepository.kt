@@ -25,6 +25,7 @@ class AiRepository {
     var lastProvider: String = ""
         private set
     var lastImageBase64: String? = null
+    var lastThumbnails: String = ""
         private set
     var lastFileBase64: String? = null
         private set
@@ -155,6 +156,7 @@ class AiRepository {
         setRequestProperty("Accept", "application/json, */*")
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         setRequestProperty("Connection", "keep-alive")
+        setRequestProperty("x-timezone", java.util.TimeZone.getDefault().id)
     }
 
     private fun prettyProvider(raw: String): String {
@@ -322,6 +324,7 @@ class AiRepository {
 
         val endpoint = endpointFor(message, isVision, hasFile)
         val body = JSONObject()
+        body.put("timezone", java.util.TimeZone.getDefault().id)
 
         when {
             endpoint.endsWith("/ai/verify") -> {
@@ -483,6 +486,14 @@ class AiRepository {
         }
         if (result?.has("fileName") == true && lastFileName.isBlank()) {
             lastFileName = result.optString("fileName", "")
+        }
+        lastThumbnails = run {
+            val arr = json.optJSONArray("thumbnails")
+            if (arr == null) "" else (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val u = o.optString("url", "").trim()
+                if (!u.startsWith("https://")) null else u + "|" + o.optString("source", "").trim()
+            }.joinToString(";;")
         }
         return answer
     }
