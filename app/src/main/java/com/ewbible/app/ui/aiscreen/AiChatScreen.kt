@@ -1142,10 +1142,10 @@ fun AiChatScreen(
 private fun GlowDot(color: Color, intensity: Float) {
     // Visible glow: big soft halo + bright core + white centre. Always on,
     // pulsing stronger while thinking/streaming (intensity 0f..1f).
-    val halo = 0.55f * intensity
+    val halo = 0.95f * intensity
     Box(
         modifier = Modifier
-            .size(14.dp)
+            .size(18.dp)
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -1159,20 +1159,20 @@ private fun GlowDot(color: Color, intensity: Float) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
     }
 }
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     // Idle still glows visibly; active each colour pulses in turn.
-    val base = if (active) 0.35f else 0f
+    val base = if (active) 0.45f else 0f
     val i1 = if (active) base + 0.45f * glow else base
     val i2 = if (active) base + 0.45f * (1f - glow) else base
     val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
         GlowDot(Green, i1.coerceIn(0f, 1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
             GlowDot(Red, i2.coerceIn(0f, 1f))
             GlowDot(Purple, i3.coerceIn(0f, 1f))
         }
