@@ -100,24 +100,28 @@ private fun relatedQueries(query: String): List<String> {
         q.endsWith("e") -> q.dropLast(1)
         else -> q
     }
-    val variants = linkedSetOf(q)
-    listOf("e","es","s","d","ed","ing","er","ers","est","eth","ely","ly","ness","ful","fully","y","ies","ied")
+    val variants = linkedSetOf(stem, q)
+    listOf("e","ed","ing","s","eth","er","ly")
         .forEach { variants.add(stem + it) }
-    // Prefix pattern for any word: beloved, unholy, righteous-like forms come from stem search
-    listOf("be", "un", "re").forEach { variants.add(it + q); variants.add(it + stem + "ed") }
-    if (stem.length >= 3) variants.add(stem) // substring fallback: lov, pray, heal
     return variants.filter { it.length >= 2 }
 }
 
 private fun highlightedText(text: String, query: String, highlight: Color, textColor: Color): AnnotatedString {
-    val terms = relatedQueries(query).sortedByDescending { it.length }
-    if (terms.isEmpty()) return AnnotatedString(text)
-    val pattern = Regex("\\b(" + terms.joinToString("|") { Regex.escape(it) } + ")\\w*", RegexOption.IGNORE_CASE)
+    val q = query.trim().lowercase()
+    if (q.length < 2) return AnnotatedString(text)
+    val stem = when {
+        q.endsWith("ing") && q.length > 5 -> q.dropLast(3)
+        q.endsWith("ed") && q.length > 4 -> q.dropLast(2)
+        q.endsWith("e") -> q.dropLast(1)
+        else -> q
+    }
+    val bs = "\\"
+    val pattern = Regex(bs + "b" + bs + "w*" + Regex.escape(stem) + bs + "w*" + bs + "b", RegexOption.IGNORE_CASE)
     return buildAnnotatedString {
         var last = 0
         for (m in pattern.findAll(text)) {
             if (m.range.first > last) append(text.substring(last, m.range.first))
-            pushStyle(SpanStyle(background = highlight.copy(alpha = 0.45f), color = textColor, fontWeight = FontWeight.Bold))
+            pushStyle(SpanStyle(color = highlight, fontWeight = FontWeight.Bold))
             append(m.value)
             pop()
             last = m.range.last + 1
