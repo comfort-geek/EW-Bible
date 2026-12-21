@@ -1166,10 +1166,11 @@ private fun GlowDot(color: Color, intensity: Float) {
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
-    // Equal glow: all three triangles share same intensity, pulse together.
-    val i1 = if (active) 0.55f + 0.45f * glow else 0f
-    val i2 = i1
-    val i3 = i1
+    // Idle still glows visibly; active each colour pulses in turn.
+    val base = if (active) 0.45f else 0f
+    val i1 = if (active) base + 0.45f * glow else base
+    val i2 = if (active) base + 0.45f * (1f - glow) else base
+    val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
         GlowDot(Green, i1.coerceIn(0f, 1f))
         Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
@@ -1257,7 +1258,7 @@ private fun MessageContent(text: String, isUser: Boolean, onCopyCode: (String) -
                         val out = mutableListOf<Pair<Boolean, String>>(); var headingSeen = 0
                         for (part in seg.text.split(Regex("\\n\\s*\\n"))) {
                             val p = part.trim(); if (p.isBlank()) continue
-                            val isHeading = p.startsWith("**") && p.contains("**", 2)
+                            val isHeading = p.startsWith("**") && p.indexOf("**", 2) > 0
                             if (isHeading) {
                                 val end = p.indexOf("**", 2) + 2
                                 out += true to p.substring(0, end)
