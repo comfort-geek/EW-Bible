@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1219,19 +1220,70 @@ private fun splitMessageSegments(raw: String): List<MsgSegment> {
     return if (out.isEmpty()) listOf(MsgSegment.Normal(raw)) else out
 }
 
+
+@Composable
+private fun NewsThumbnail(url: String, source: String) {
+    var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        val bytes = downloadUrlToBytes(url)
+        val decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        if (decoded == null || decoded.width < 200) failed = true else bmp = decoded
+    }
+    if (failed) return
+    val b = bmp ?: return
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)))
+        if (source.isNotBlank()) Text(source, color = Color(0xFF777777), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
 @Composable
 private fun MessageContent(text: String, isUser: Boolean, onCopyCode: (String) -> Unit) {
-    val segments = remember(text) { splitMessageSegments(text) }
+    val thumbs = remember(text) {
+        Regex("\\[\\[EW_THUMBS\\]\\](.*?)\\[\\[/EW_THUMBS\\]\\]", RegexOption.DOT_MATCHES_ALL)
+            .find(text)?.groupValues?.get(1)?.split(";;")?.mapNotNull {
+                val p = it.split("|", limit = 2); if (p[0].startsWith("https://")) p[0] to p.getOrElse(1) { "" } else null
+            } ?: emptyList()
+    }
+    val cleanText = remember(text) { text.replace(Regex("\\n?\\[\\[EW_THUMBS\\]\\].*?\\[\\[/EW_THUMBS\\]\\]", RegexOption.DOT_MATCHES_ALL), "") }
+    val segments = remember(cleanText) { splitMessageSegments(cleanText) }
     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEach { seg ->
             when (seg) {
-                is MsgSegment.Normal -> Text(
-                    // Emojis pass through untouched; default font = system emoji font.
-                    text = remember(seg.text) { markdownToAnnotatedString(seg.text) },
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    color = if (isUser) Color.Black else Color(0xFF292929),
-                    lineHeight = 23.sp, fontSize = 15.sp, fontFamily = FontFamily.Default
-                )
+                is MsgSegment.Normal -> {
+                    // Bold heading -> thumbnail -> paragraph, per story.
+                    val blocks = remember(seg.text) {
+                        val out = mutableListOf<Pair<Boolean, String>>(); var headingSeen = 0
+                        for (part in seg.text.split(Regex("\\n\\s*\\n"))) {
+                            val p = part.trim(); if (p.isBlank()) continue
+                            val isHeading = p.startsWith("**") && p.contains("**", 2)
+                            if (isHeading) {
+                                val end = p.indexOf("**", 2) + 2
+                                out += true to p.substring(0, end)
+                                val rest = p.substring(end).trim()
+                                if (rest.isNotBlank()) out += false to rest
+                                headingSeen++
+                            } else out += false to p
+                        }; out
+                    }
+                    var thumbIndex = 0
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        blocks.forEach { (isHeading, block) ->
+                            Text(
+                                text = remember(block) { markdownToAnnotatedString(block) },
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                color = if (isUser) Color.Black else Color(0xFF292929),
+                                lineHeight = 23.sp, fontSize = 15.sp, fontFamily = FontFamily.Default
+                            )
+                            if (isHeading && !isUser && thumbIndex < thumbs.size) {
+                                val th = thumbs[thumbIndex]; thumbIndex++
+                                NewsThumbnail(th.first, th.second)
+                            }
+                        }
+                    }
+                }
                 is MsgSegment.Code -> Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B1B1F)).padding(10.dp)
                 ) {
