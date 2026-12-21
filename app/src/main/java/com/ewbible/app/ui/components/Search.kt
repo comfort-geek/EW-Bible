@@ -34,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -84,6 +87,45 @@ private data class SearchDisplayItem(
     val entity: BibleEntity
 )
 
+
+// Related-word expansion: love -> loved, loving, loveth, beloved...
+private fun relatedQueries(query: String): List<String> {
+    val q = query.trim().lowercase()
+    if (q.contains(' ')) return listOf(q)
+    val stem = when {
+        q.endsWith("ing") && q.length > 5 -> q.dropLast(3)
+        q.endsWith("ed") && q.length > 4 -> q.dropLast(2)
+        q.endsWith("es") && q.length > 4 -> q.dropLast(2)
+        q.endsWith("s") && q.length > 3 -> q.dropLast(1)
+        q.endsWith("e") -> q.dropLast(1)
+        else -> q
+    }
+    val variants = linkedSetOf(q)
+    listOf("e","es","s","d","ed","ing","er","ers","est","eth","ely","ly","ness","ful","fully","y","ies","ied")
+        .forEach { variants.add(stem + it) }
+    // Prefix pattern for any word: beloved, unholy, righteous-like forms come from stem search
+    listOf("be", "un", "re").forEach { variants.add(it + q); variants.add(it + stem + "ed") }
+    if (stem.length >= 3) variants.add(stem) // substring fallback: lov, pray, heal
+    return variants.filter { it.length >= 2 }
+}
+
+private fun highlightedText(text: String, query: String, highlight: Color, textColor: Color): AnnotatedString {
+    val terms = relatedQueries(query).sortedByDescending { it.length }
+    if (terms.isEmpty()) return AnnotatedString(text)
+    val pattern = Regex("\\b(" + terms.joinToString("|") { Regex.escape(it) } + ")\\w*", RegexOption.IGNORE_CASE)
+    return buildAnnotatedString {
+        var last = 0
+        for (m in pattern.findAll(text)) {
+            if (m.range.first > last) append(text.substring(last, m.range.first))
+            pushStyle(SpanStyle(background = highlight.copy(alpha = 0.45f), color = textColor, fontWeight = FontWeight.Bold))
+            append(m.value)
+            pop()
+            last = m.range.last + 1
+        }
+        if (last < text.length) append(text.substring(last))
+    }
+}
+
 @Composable
 fun SearchTab(
     onSearch: suspend (String) -> List<BibleEntity>,
@@ -132,7 +174,17 @@ fun SearchTab(
         isSearching = true
 
         try {
-            val found = onSearch(query)
+            val merged = LinkedHashMap<String, BibleEntity>()
+            for (term in relatedQueries(query)) {
+                try {
+                    for (e in onSearch(term)) {
+                        merged.putIfAbsent("${e.bookId}:${e.chapter}:${e.verse}", e)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* one variant failing must not give 0 */ }
+                if (merged.values.count { it.bookId in allowedIds } >= 100) break
+            }
+            val found = merged.values.toList()
 
             results = found
                 .filter { it.bookId in allowedIds }
@@ -267,7 +319,9 @@ fun SearchTab(
                     )
 
                     Text(
-                        text = item.text,
+                        text = remember(item.key, debouncedQuery, primary) {
+                            highlightedText(item.text, debouncedQuery, primary, onBg)
+                        },
                         fontSize = 15.sp,
                         color = onBg,
                         lineHeight = 22.sp
