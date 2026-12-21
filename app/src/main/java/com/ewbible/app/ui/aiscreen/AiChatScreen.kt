@@ -1252,7 +1252,7 @@ private fun MessageContent(text: String, isUser: Boolean, onCopyCode: (String) -
                         val out = mutableListOf<Pair<Boolean, String>>(); var headingSeen = 0
                         for (part in seg.text.split(Regex("\\n\\s*\\n"))) {
                             val p = part.trim(); if (p.isBlank()) continue
-                            val isHeading = p.startsWith("**") && p.contains("**", 2)
+                            val isHeading = p.startsWith("**") && p.indexOf("**", 2) > 0
                             if (isHeading) {
                                 val end = p.indexOf("**", 2) + 2
                                 out += true to p.substring(0, end)
