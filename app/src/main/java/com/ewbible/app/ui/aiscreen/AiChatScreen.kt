@@ -1142,11 +1142,10 @@ fun AiChatScreen(
 private fun GlowDot(color: Color, intensity: Float) {
     // Visible glow: big soft halo + bright core + white centre. Always on,
     // pulsing stronger while thinking/streaming (intensity 0f..1f).
-    val halo = 0.35f + 0.45f * intensity
+    val halo = 0.55f * intensity
     Box(
         modifier = Modifier
-            .size(24.dp)
-            .scale(0.92f + 0.16f * intensity)
+            .size(14.dp)
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -1160,16 +1159,14 @@ private fun GlowDot(color: Color, intensity: Float) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(12.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.95f)))
-        }
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
     }
 }
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     // Idle still glows visibly; active each colour pulses in turn.
-    val base = if (active) 0.55f else 0.45f
+    val base = if (active) 0.35f else 0f
     val i1 = if (active) base + 0.45f * glow else base
     val i2 = if (active) base + 0.45f * (1f - glow) else base
     val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
@@ -1191,7 +1188,7 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
         animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700), repeatMode = RepeatMode.Reverse),
         label = "logoGlow"
     )
-    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
         TriangleDots(glow = glow, active = active)
     }
 }
