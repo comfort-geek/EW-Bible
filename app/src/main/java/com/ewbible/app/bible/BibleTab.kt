@@ -124,6 +124,14 @@ fun BibleTab(
         }
     }
 
+    val onVerseReset = remember(viewModel) {
+        { vNum: Int ->
+            viewModel.saveHighlight(vNum, Color.Transparent)
+            viewModel.saveNote(vNum, "")
+            if (selectedVerse == vNum) noteText = ""
+        }
+    }
+
     val onLoadChapter = remember(viewModel) {
         { bookId: Int, chap: Int ->
             viewModel.loadChapter(bookId, chap)
@@ -333,7 +341,8 @@ fun BibleTab(
                         highlights = highlights,
                         notes = notes,
                         onVerseTap = onVerseTap,
-                        onVerseLong = onVerseLong
+                        onVerseLong = onVerseLong,
+                        onVerseReset = onVerseReset
                     )
                 }
 
@@ -428,10 +437,14 @@ fun BibleTab(
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(color)
                                 .clickable {
-                                    viewModel.saveHighlight(
-                                        selectedVerse!!,
-                                        color
-                                    )
+                                    if (highlights[selectedVerse] == color) {
+                                        // Tap same colour again = unhighlight, reset note too
+                                        viewModel.saveHighlight(selectedVerse!!, Color.Transparent)
+                                        viewModel.saveNote(selectedVerse!!, "")
+                                        noteText = ""
+                                    } else {
+                                        viewModel.saveHighlight(selectedVerse!!, color)
+                                    }
                                     showHighlightNotes = false
                                 }
                         )
@@ -448,22 +461,10 @@ fun BibleTab(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            "Note",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primary
-                        )
+                        Text("📝", fontSize = 18.sp)
                     }
+
                 }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    "Choose a highlight colour or add a note",
-                    fontSize = 12.sp,
-                    color = onSurfaceVariant
-                )
             }
         }
     }
@@ -497,7 +498,13 @@ fun BibleTab(
                         noteText = it
                     },
                     onSaveNote = {
-                        viewModel.saveNote(selectedVerse!!, noteText)
+                        if (noteText.isBlank()) {
+                            // Cleared note = reset highlight too
+                            viewModel.saveNote(selectedVerse!!, "")
+                            viewModel.saveHighlight(selectedVerse!!, Color.Transparent)
+                        } else {
+                            viewModel.saveNote(selectedVerse!!, noteText)
+                        }
                         showNotesEditor = false
                     }
                 )
@@ -548,7 +555,8 @@ private fun BibleVerseList(
     highlights: Map<Int, Color>,
     notes: Map<Int, String>,
     onVerseTap: (Int, String?) -> Unit,
-    onVerseLong: (Int, String?) -> Unit
+    onVerseLong: (Int, String?) -> Unit,
+    onVerseReset: (Int) -> Unit
 ) {
     Box(
         modifier = Modifier.fillMaxSize()
@@ -657,7 +665,8 @@ private fun BibleVerseList(
                     onBg = onBg,
                     surfaceVariant = surfaceVariant,
                     onTapNote = onVerseTap,
-                    onLongPress = onVerseLong
+                    onLongPress = onVerseLong,
+                    onReset = onVerseReset
                 )
             }
         }
@@ -933,57 +942,47 @@ private fun VerseRow(
     onBg: Color,
     surfaceVariant: Color,
     onTapNote: (Int, String?) -> Unit,
-    onLongPress: (Int, String?) -> Unit
+    onLongPress: (Int, String?) -> Unit,
+    onReset: (Int) -> Unit
 ) {
     val hasNote = !savedNote.isNullOrBlank()
+    val hasHighlight = highlightColor != null && highlightColor != Color.Transparent
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                highlightColor ?: Color.Transparent
-            )
+            .clip(RoundedCornerShape(8.dp))
+            // Soft wash only, so text stays readable in light and dark
+            .background(if (hasHighlight) highlightColor!!.copy(alpha = 0.35f) else Color.Transparent)
             .combinedClickable(
-                onClick = {
-                    if (hasNote) {
-                        onTapNote(verseNum, savedNote)
-                    }
-                },
-                onLongClick = {
-                    onLongPress(verseNum, savedNote)
-                }
+                onClick = { if (hasNote) onTapNote(verseNum, savedNote) },
+                onLongClick = { if (hasHighlight) onReset(verseNum) else onLongPress(verseNum, savedNote) }
             )
-            .padding(
-                bottom = 10.dp,
-                end = 4.dp
-            ),
-        verticalAlignment = Alignment.Top
+            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 10.dp)
     ) {
         Text(
             "$verseNum  $verseText",
             fontSize = fontSize,
             lineHeight = lineHeight,
             color = onBg,
-            modifier = Modifier.weight(1f, fill = false)
+            modifier = Modifier.fillMaxWidth()
         )
-
         if (hasNote) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(surfaceVariant)
-                    .clickable {
-                        onTapNote(verseNum, savedNote)
-                    },
-                contentAlignment = Alignment.Center
+            // Note icon at the bottom, under the last sentence of the verse
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text(
-                    "Note",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = onBg
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(surfaceVariant)
+                        .clickable { onTapNote(verseNum, savedNote) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("📝", fontSize = 15.sp)
+                }
             }
         }
     }
