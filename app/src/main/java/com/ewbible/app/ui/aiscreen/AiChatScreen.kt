@@ -1166,11 +1166,10 @@ private fun GlowDot(color: Color, intensity: Float) {
 
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
-    // Idle still glows visibly; active each colour pulses in turn.
-    val base = if (active) 0.45f else 0f
-    val i1 = if (active) base + 0.45f * glow else base
-    val i2 = if (active) base + 0.45f * (1f - glow) else base
-    val i3 = if (active) base + 0.45f * kotlin.math.abs(glow - 0.5f) * 2f else base
+    // Equal glow: all three triangles share same intensity, pulse together.
+    val i1 = if (active) 0.55f + 0.45f * glow else 0f
+    val i2 = i1
+    val i3 = i1
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
         GlowDot(Green, i1.coerceIn(0f, 1f))
         Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
