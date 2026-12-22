@@ -1,8 +1,7 @@
 {
   "gemini": [
-    "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash"
+    "gemini-4-hydrogen"
   ],
   "groq": [
     "qwen/qwen3.8-27b",
@@ -19,7 +18,7 @@
   ],
   "defaults": {
     "groq": "qwen/qwen3.8-27b",
-    "gemini": "gemini-4-hydrogen",
+    "gemini": "gemini-3.5-flash-lite",
     "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "image": "gemini-nano-banana-2.1"
   },
@@ -42,5 +41,5 @@
     "googleRSS",
     "duckduckgo"
   ],
-  "version": 54
+  "version": 55
 }
