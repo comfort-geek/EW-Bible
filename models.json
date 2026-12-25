@@ -28,6 +28,7 @@
     "openrouter"
   ],
   "imagePriority": [
+    "internet",
     "workers-ai",
     "gemini",
     "pollinations",
@@ -41,5 +42,5 @@
     "googleRSS",
     "duckduckgo"
   ],
-  "version": 55
+  "version": 56
 }
