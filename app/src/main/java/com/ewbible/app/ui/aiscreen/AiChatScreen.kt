@@ -1156,14 +1156,14 @@ fun AiChatScreen(
 private fun GlowDot(color: Color, intensity: Float) {
     // Visible glow: big soft halo + bright core + white centre. Always on,
     // pulsing stronger while thinking/streaming (intensity 0f..1f).
-    val halo = 0.55f * intensity
+    val halo = 0.95f * intensity
     Box(
         modifier = Modifier
             .size(18.dp)
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(color.copy(alpha = halo), color.copy(alpha = halo * 0.35f), Color.Transparent),
+                        colors = listOf(color.copy(alpha = halo), color.copy(alpha = halo * 0.45f), Color.Transparent),
                         center = center,
                         radius = size.minDimension / 2f
                     ),
@@ -1180,7 +1180,7 @@ private fun GlowDot(color: Color, intensity: Float) {
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     // Equal glow: all three share same intensity, pulse together.
-    val i1 = if (active) 0.55f + 0.35f * glow else 0.35f
+    val i1 = if (active) 0.55f + 0.45f * glow else 0f
     val i2 = i1
     val i3 = i1
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
@@ -1198,7 +1198,7 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
     val transition = rememberInfiniteTransition(label = "EWBibleLogoGlow")
     val glow by transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1100), repeatMode = RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700), repeatMode = RepeatMode.Reverse),
         label = "logoGlow"
     )
     Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
