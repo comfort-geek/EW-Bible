@@ -139,24 +139,24 @@ class ChatViewModel(
 
     private val WORKER_BASE = "https://ewbible.comfortcha34.workers.dev"
     // FIXED v33.5 - unified UA, must match Worker + UI: Android 17 / Pixel 10 / Chrome 143
-    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
+    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 16; Pixel 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
 
     companion object {
-        const val MODELS_VERSION = 33
-        val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite")
-        val GROQ_MODELS = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+        const val MODELS_VERSION = 55
+        val GEMINI_MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+        val GROQ_MODELS = listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
         val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
-        const val DEFAULT_GEMINI = "gemini-4-hydrogen"
-        const val DEFAULT_GROQ = "openai/gpt-oss-120b"
+        const val DEFAULT_GEMINI = "gemini-3.5-flash-lite"
+        const val DEFAULT_GROQ = "qwen/qwen3.8-27b"
         const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
         val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
         // FIXED v33.5 - Pollinations first, matches GitHub models.json + Worker
-        val IMAGE_PRIORITY = listOf("pollinations", "gemini")
-        val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS")
+        val IMAGE_PRIORITY = listOf("internet", "workers-ai", "gemini", "pollinations", "pollinations-classic")
+        val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS", "duckduckgo")
     }
 
     private fun preferredProvider(hasImage: Boolean): String {
-        return if (hasImage) liveImagePriority.firstOrNull() ?: "gemini" else liveTextPriority.firstOrNull() ?: "groq"
+        return liveTextPriority.firstOrNull() ?: "groq"
     }
 
     private fun defaultModelFor(provider: String): String {
@@ -171,6 +171,7 @@ class ChatViewModel(
     private fun prettyProviderName(provider: String): String {
         val lower = provider.lowercase()
         return when {
+            "internet" in lower || "openverse" in lower || "wikimedia" in lower -> "Internet"
             "pollinations" in lower -> "Pollinations"
             "gemini" in lower -> "Gemini"
             "groq" in lower -> "Groq"
@@ -415,6 +416,7 @@ class ChatViewModel(
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("x-timezone", java.util.TimeZone.getDefault().id)
             doOutput = true
             connectTimeout = 15000
             readTimeout = 90000
@@ -476,12 +478,14 @@ class ChatViewModel(
         }
         if (isVerifyAction(rawQ)) {
             val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
-            val results = res.optJSONArray("results")
             val sb = StringBuilder()
-            if (results != null) {
-                for (i in 0 until results.length()) {
-                    val item = results.optJSONObject(i) ?: continue
-                    val assess = item.optString("assessment", "")
+            val verdict = res.optString("verdict", "").trim()
+            val verifyText = res.optJSONObject("result")?.optString("text", "")?.trim().orEmpty()
+            if (verdict.isNotBlank()) sb.append("**$verdict**\n\n")
+            if (verifyText.isNotBlank()) sb.append(verifyText) else {
+                val results = res.optJSONArray("results")
+                if (results != null) for (i in 0 until results.length()) {
+                    val assess = results.optJSONObject(i)?.optString("assessment", "") ?: continue
                     if (assess.isNotBlank()) sb.append("$assess\n\n")
                 }
             }
@@ -655,17 +659,22 @@ class ChatViewModel(
             if (text.isBlank()) return@withContext emptyList()
             val json = JSONObject(text)
             val chapterData = json.optJSONObject("chapterData") ?: json.optJSONObject("data") ?: json
-            val arr = when {
-                chapterData.has("verses") -> chapterData.optJSONArray("verses")
-                chapterData.has("content") -> chapterData.optJSONArray("content")
-                json.has("verses") -> json.optJSONArray("verses")
-                else -> null
-            } ?: return@withContext emptyList()
+            val chapterObj = chapterData.optJSONObject("chapter") ?: chapterData
+            val arr = chapterObj.optJSONArray("content") ?: chapterObj.optJSONArray("verses")
+                ?: chapterData.optJSONArray("verses") ?: json.optJSONArray("verses")
+                ?: return@withContext emptyList()
             val out = ArrayList<BibleTranslationEntity>(arr.length())
             for (i in 0 until arr.length()) {
                 val v = arr.optJSONObject(i) ?: continue
-                val verseNum = v.optInt("verse", v.optInt("verseNumber", v.optInt("verse_number", i + 1)))
-                val verseText = v.optString("text", v.optString("verseText", v.optString("content", v.optString("verse_text", "")))).trim()
+                if (v.optString("type", "verse") != "verse" && !v.has("number") && !v.has("verse")) continue
+                val verseNum = v.optInt("number", v.optInt("verse", v.optInt("verseNumber", v.optInt("verse_number", i + 1))))
+                val contentArr = v.optJSONArray("content")
+                val verseText = if (contentArr != null) {
+                    (0 until contentArr.length()).mapNotNull { j ->
+                        val part = contentArr.opt(j)
+                        when (part) { is String -> part; is JSONObject -> part.optString("text", ""); else -> null }
+                    }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+                } else v.optString("text", v.optString("verseText", v.optString("content", v.optString("verse_text", "")))).trim()
                 if (verseNum <= 0 || verseText.isBlank()) continue
                 out.add(BibleTranslationEntity(translation = translation, bookId = bookId, chapter = chapter, verse = verseNum, text = verseText))
             }
