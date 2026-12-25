@@ -639,6 +639,8 @@ fun AiChatScreen(
                         .replace(Regex("(?i)^Generate image:\\s*"), "")
                         .replace(Regex("(?i)^Verify this:\\s*"), "")
                         .replace(Regex("(?im)^Verdict:\\s*"), "")
+                        .replace(Regex("(?s)\\[\\[EW_?THUMBS\\]\\].*?(\\[\\[/EW_?THUMBS\\]\\]|$)"), "")
+                        .replace(Regex("(?im)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*$"), "")
                     val isLong = !message.isUser && cleanText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
@@ -812,8 +814,9 @@ fun AiChatScreen(
                         Text(
                             text = "Thinking...",
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            color = Color.DarkGray,
-                            fontSize = 14.sp
+                            color = Color.Black,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
