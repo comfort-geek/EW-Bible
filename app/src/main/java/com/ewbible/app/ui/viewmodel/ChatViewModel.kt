@@ -479,17 +479,17 @@ class ChatViewModel(
         if (isVerifyAction(rawQ)) {
             val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
             val sb = StringBuilder()
-            val verdict = res.optString("verdict", "").trim()
             val verifyText = res.optJSONObject("result")?.optString("text", "")?.trim().orEmpty()
-            if (verdict.isNotBlank()) sb.append("**$verdict**\n\n")
+                .replace(Regex("(?i)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*"), "")
+                .trim()
             if (verifyText.isNotBlank()) sb.append(verifyText) else {
                 val results = res.optJSONArray("results")
                 if (results != null) for (i in 0 until results.length()) {
-                    val assess = results.optJSONObject(i)?.optString("assessment", "") ?: continue
+                    val assess = (results.optJSONObject(i)?.optString("assessment", "") ?: continue).replace(Regex("(?i)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*"), "").trim()
                     if (assess.isNotBlank()) sb.append("$assess\n\n")
                 }
             }
-            if (sb.length < 30) sb.append("No live sources could confirm this claim. Treat it as unverified.")
+            if (sb.length < 30) sb.append("No live sources were found for this claim right now.")
             return Triple(sb.toString().trim(), res.optString("provider", "").ifBlank { res.optString("model", "") }.ifBlank { res.optString("models", "") }, null)
         }
         if (image != null) {
