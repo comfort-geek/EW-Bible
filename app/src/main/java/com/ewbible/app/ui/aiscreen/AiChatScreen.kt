@@ -151,7 +151,7 @@ private suspend fun downloadUrlToBytes(url: String): ByteArray? = withContext(Di
 
 private suspend fun downloadImageWithFallback(url: String): ByteArray? {
     downloadUrlToBytes(url)?.let { return it }
-    val clean = url.removePrefix("https://").removePrefix("http://")
+    val clean = url.removePrefix("https://").removePrefix("http://").removePrefix("http://")
     val proxy = "https://images.weserv.nl/?url=" + java.net.URLEncoder.encode(clean, "UTF-8") + "&w=800&output=jpg"
     return downloadUrlToBytes(proxy)
 }
@@ -639,12 +639,14 @@ fun AiChatScreen(
                         .replace(Regex("(?i)^Generate image:\\s*"), "")
                         .replace(Regex("(?i)^Verify this:\\s*"), "")
                         .replace(Regex("(?im)^Verdict:\\s*"), "")
+                    val visibleText = cleanText
                         .replace(Regex("(?s)\\[\\[EW_?THUMBS\\]\\].*?(\\[\\[/EW_?THUMBS\\]\\]|$)"), "")
                         .replace(Regex("(?im)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*$"), "")
-                    val isLong = !message.isUser && cleanText.length > READ_MORE_LIMIT
+                        .trim()
+                    val isLong = !message.isUser && visibleText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
-                            cleanText.take(READ_MORE_LIMIT) + "…"
+                            visibleText.take(READ_MORE_LIMIT) + "…"
                         } else {
                             cleanText
                         }
@@ -1246,11 +1248,11 @@ private fun NewsThumbnail(url: String, source: String) {
         var bytes = downloadUrlToBytes(url)
         var decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         if (decoded == null) {
-            val proxy = "https://images.weserv.nl/?url=" + java.net.URLEncoder.encode(url.removePrefix("https://"), "UTF-8") + "&w=800"
+            val proxy = "https://images.weserv.nl/?url=" + java.net.URLEncoder.encode(url.removePrefix("https://").removePrefix("http://"), "UTF-8") + "&w=800"
             bytes = downloadUrlToBytes(proxy)
             decoded = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         }
-        if (decoded == null || decoded.width < 120) failed = true else bmp = decoded
+        if (decoded == null || decoded.width < 60) failed = true else bmp = decoded
     }
     if (failed) return
     val b = bmp ?: return
