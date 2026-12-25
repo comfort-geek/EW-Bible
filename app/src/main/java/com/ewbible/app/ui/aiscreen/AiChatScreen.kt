@@ -143,10 +143,17 @@ private suspend fun downloadUrlToBytes(url: String): ByteArray? = withContext(Di
         conn.instanceFollowRedirects = true
         if (conn.responseCode != 200) return@withContext null
         val bytes = conn.inputStream.use { it.readBytes() }
-        if (bytes.size < 5000) null else bytes
+        if (bytes.size < 500) null else bytes
     } catch (_: Exception) {
         null
     }
+}
+
+private suspend fun downloadImageWithFallback(url: String): ByteArray? {
+    downloadUrlToBytes(url)?.let { return it }
+    val clean = url.removePrefix("https://").removePrefix("http://")
+    val proxy = "https://images.weserv.nl/?url=" + java.net.URLEncoder.encode(clean, "UTF-8") + "&w=800&output=jpg"
+    return downloadUrlToBytes(proxy)
 }
 
 @OptIn(
@@ -644,8 +651,9 @@ fun AiChatScreen(
                     LaunchedEffect(message.id, rawImage) {
                         if (isUrlImage && !urlBitmaps.containsKey(message.id) && urlLoading[message.id] != true) {
                             urlLoading[message.id] = true
-                            val bytes = downloadUrlToBytes(rawImage)
-                            urlBitmaps[message.id] = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            val bytes = downloadImageWithFallback(rawImage)
+                            val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            if (bmp != null) urlBitmaps[message.id] = bmp
                             urlLoading[message.id] = false
                         }
                     }
@@ -695,8 +703,18 @@ fun AiChatScreen(
                                                 )
                                             } else {
                                                 Text(
-                                                    text = if (urlLoading[message.id] == true) "Loading image..." else "Tap download to load image",
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    text = if (urlLoading[message.id] == true) "Loading image..." else "Image failed to load, tap to retry",
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp).clickable {
+                                                        if (urlLoading[message.id] != true) {
+                                                            urlLoading[message.id] = true
+                                                            scope.launch {
+                                                                val bytes = downloadImageWithFallback(rawImage)
+                                                                val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                                                                if (bmp != null) urlBitmaps[message.id] = bmp
+                                                                urlLoading[message.id] = false
+                                                            }
+                                                        }
+                                                    },
                                                     color = Color.Gray,
                                                     fontSize = 13.sp
                                                 )
