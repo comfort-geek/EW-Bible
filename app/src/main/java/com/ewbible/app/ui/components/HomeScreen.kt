@@ -107,7 +107,7 @@ fun HomeScreen(
     }
 
     var showAiChat by rememberSaveable { mutableStateOf(false) }
-    var bottomBarVisible by rememberSaveable { mutableStateOf(true) }
+    var bottomBarVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(selectedTab, showAiChat) {
         // PERF ADDED - Guarded write. Old: bottomBarVisible = true always,
@@ -157,7 +157,7 @@ fun HomeScreen(
     val bg = MaterialTheme.colorScheme.background
 
     Scaffold(
-        modifier = modifier.nestedScroll(nestedScrollConnection),
+        modifier = if (showAiChat) modifier else modifier.nestedScroll(nestedScrollConnection),
         containerColor = bg,
         bottomBar = {
             AnimatedVisibility(
