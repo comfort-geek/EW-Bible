@@ -701,9 +701,11 @@ fun AiChatScreen(
                                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                                     contentScale = ContentScale.FillWidth
                                                 )
+                                            } else if (urlLoading[message.id] == true) {
+                                                Spacer(Modifier.fillMaxWidth().height(180.dp))
                                             } else {
                                                 Text(
-                                                    text = if (urlLoading[message.id] == true) "Loading image..." else "Image failed to load, tap to retry",
+                                                    text = "Image failed to load, tap to retry",
                                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp).clickable {
                                                         if (urlLoading[message.id] != true) {
                                                             urlLoading[message.id] = true
@@ -1154,7 +1156,7 @@ fun AiChatScreen(
 private fun GlowDot(color: Color, intensity: Float) {
     // Visible glow: big soft halo + bright core + white centre. Always on,
     // pulsing stronger while thinking/streaming (intensity 0f..1f).
-    val halo = 0.35f * intensity
+    val halo = 0.55f * intensity
     Box(
         modifier = Modifier
             .size(18.dp)
@@ -1178,7 +1180,7 @@ private fun GlowDot(color: Color, intensity: Float) {
 @Composable
 private fun TriangleDots(glow: Float = 0f, active: Boolean = false) {
     // Equal glow: all three share same intensity, pulse together.
-    val i1 = if (active) 0.25f + 0.25f * glow else 0f
+    val i1 = if (active) 0.55f + 0.35f * glow else 0.35f
     val i2 = i1
     val i3 = i1
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy((-7).dp)) {
