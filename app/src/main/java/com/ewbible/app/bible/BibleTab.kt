@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,10 @@ fun BibleTab(
     var showHighlightNotes by remember { mutableStateOf(false) }
     var showNotesEditor by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
+    var showSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isLoading) {
+        if (state.isLoading) { delay(350); showSpinner = true } else showSpinner = false
+    }
 
     val highlightSheetState =
         rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -234,7 +239,7 @@ fun BibleTab(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = primary)
+                    if (showSpinner) CircularProgressIndicator(color = primary)
                 }
             } else if (state.verses.isEmpty() && state.error != null) {
                 Box(
@@ -346,13 +351,15 @@ fun BibleTab(
                     )
                 }
 
-                if (state.isLoading) {
+                if (state.isLoading && showSpinner) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp),
                         color = primary
                     )
+                } else {
+                    Spacer(Modifier.fillMaxWidth().height(3.dp))
                 }
             }
         }
@@ -955,7 +962,7 @@ private fun VerseRow(
             // Soft wash only, so text stays readable in light and dark
             .background(if (hasHighlight) highlightColor!!.copy(alpha = 0.35f) else Color.Transparent)
             .combinedClickable(
-                onClick = { if (hasNote) onTapNote(verseNum, savedNote) },
+                onClick = { if (hasNote) onTapNote(verseNum, savedNote) else if (hasHighlight) onLongPress(verseNum, savedNote) },
                 onLongClick = { if (hasHighlight) onReset(verseNum) else onLongPress(verseNum, savedNote) }
             )
             .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 10.dp)
