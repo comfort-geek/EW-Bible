@@ -51,11 +51,15 @@ class AiRepository {
         private set
     var liveOpenRouterModels: List<String> = OPENROUTER_MODELS
         private set
+    var liveImageModels: List<String> = IMAGE_MODELS
+        private set
     var liveDefaultGemini: String = DEFAULT_GEMINI
         private set
     var liveDefaultGroq: String = DEFAULT_GROQ
         private set
     var liveDefaultOpenRouter: String = DEFAULT_OPENROUTER
+        private set
+    var liveDefaultImage: String = DEFAULT_IMAGE
         private set
     var liveTextPriority: List<String> = TEXT_PRIORITY
         private set
@@ -85,13 +89,15 @@ class AiRepository {
         val gemini = jsonStringList(config.optJSONArray("gemini"))
         val groq = jsonStringList(config.optJSONArray("groq"))
         val openrouter = jsonStringList(config.optJSONArray("openrouter"))
+        val image = jsonStringList(config.optJSONArray("image"))
         if (gemini.isEmpty() || groq.isEmpty() || openrouter.isEmpty()) return false
         val defaults = config.optJSONObject("defaults") ?: return false
         val dGemini = defaults.optString("gemini", "").trim()
         val dGroq = defaults.optString("groq", "").trim()
         val dOpenRouter = defaults.optString("openrouter", "").trim()
+        val dImage = defaults.optString("image", "").trim()
         if (dGemini.isEmpty() || dGroq.isEmpty() || dOpenRouter.isEmpty()) return false
-        liveGeminiModels = gemini; liveGroqModels = groq; liveOpenRouterModels = openrouter
+        liveGeminiModels = gemini; liveGroqModels = groq; liveOpenRouterModels = openrouter; if (image.isNotEmpty()) liveImageModels = image; if (dImage.isNotEmpty()) liveDefaultImage = dImage
         liveDefaultGemini = dGemini; liveDefaultGroq = dGroq; liveDefaultOpenRouter = dOpenRouter
         val tp = jsonStringList(config.optJSONArray("textPriority")); if (tp.isNotEmpty()) liveTextPriority = tp
         val ip = jsonStringList(config.optJSONArray("imagePriority")); if (ip.isNotEmpty()) liveImagePriority = ip
@@ -123,22 +129,24 @@ class AiRepository {
 
     private val PROXY_BASE = "https://ewbible.comfortcha34.workers.dev"
     // FIXED v33.5 - unified UA: Android 17 / Pixel 10 / Chrome 143, must match Worker + UI + ViewModel
-    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
+    private val USER_AGENT = "Mozilla/5.0 (Linux; Android 16; Pixel 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
     private val TIMEOUT_MS = 90000L
     private val CONNECT_TIMEOUT_MS = 10000
 
     companion object {
-        const val MODELS_VERSION = 33
-        val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite")
-        val GROQ_MODELS = listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+        const val MODELS_VERSION = 55
+        val GEMINI_MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+        val GROQ_MODELS = listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
         val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
-        const val DEFAULT_GEMINI = "gemini-4-hydrogen"
-        const val DEFAULT_GROQ = "openai/gpt-oss-120b"
+        const val DEFAULT_GEMINI = "gemini-3.5-flash-lite"
+        const val DEFAULT_GROQ = "qwen/qwen3.8-27b"
         const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
+        val IMAGE_MODELS = listOf("gemini-nano-banana-2.1", "gemini-3.1-flash-image")
+        const val DEFAULT_IMAGE = "gemini-nano-banana-2.1"
         val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
         // FIXED v33.5 - Pollinations first, matches GitHub + Worker + ViewModel
-        val IMAGE_PRIORITY = listOf("pollinations", "gemini")
-        val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS")
+        val IMAGE_PRIORITY = listOf("internet", "workers-ai", "gemini", "pollinations", "pollinations-classic")
+        val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS", "duckduckgo")
         private const val MAX_HISTORY = 30
         private const val MAX_HISTORY_CHARS = 2000
         private const val MAX_PROMPT_CHARS = 12000
@@ -162,6 +170,7 @@ class AiRepository {
     private fun prettyProvider(raw: String): String {
         val lower = raw.lowercase()
         return when {
+            "internet" in lower || "openverse" in lower || "wikimedia" in lower -> "Internet"
             "pollinations" in lower -> "Pollinations"
             "gemini" in lower -> "Gemini"
             "groq" in lower -> "Groq"
@@ -193,7 +202,7 @@ class AiRepository {
             val p = if (provider.isNotBlank()) provider.lowercase() else providerForModel(cleanModel)
             return cleanModel to p
         }
-        val p = if (provider.isNotBlank()) provider.lowercase() else if (hasImage) liveImagePriority.firstOrNull() ?: "pollinations" else liveTextPriority.firstOrNull() ?: "groq"
+        val p = if (provider.isNotBlank()) provider.lowercase() else liveTextPriority.firstOrNull() ?: "groq"
         val m = when (p) {
             "gemini" -> liveDefaultGemini
             "openrouter" -> liveDefaultOpenRouter
