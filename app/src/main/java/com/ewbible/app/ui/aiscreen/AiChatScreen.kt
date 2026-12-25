@@ -197,7 +197,8 @@ fun AiChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    var initialPositionDone by remember { mutableStateOf(false) }
+    var initialPositionDone by remember { mutableStateOf(true) }
+    var lastOpenedChatId by remember { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -490,8 +491,9 @@ fun AiChatScreen(
         state.messages.size +
             if (state.streamingText.isNotBlank()) 1 else 0
 
-    LaunchedEffect(totalItems) {
+    LaunchedEffect(state.currentChatId, totalItems) {
         if (totalItems == 0) return@LaunchedEffect
+        val chatChanged = lastOpenedChatId != state.currentChatId
         val layout = listState.layoutInfo
         val total = layout.totalItemsCount
         val lastVisible =
@@ -500,10 +502,10 @@ fun AiChatScreen(
             total == 0 ||
                 lastVisible == -1 ||
                 (total - 1 - lastVisible) <= 2
-        if (!isNearBottom) return@LaunchedEffect
-        if (listState.firstVisibleItemIndex != totalItems - 1) {
+        if (chatChanged || isNearBottom) {
             listState.scrollToItem(totalItems - 1)
         }
+        lastOpenedChatId = state.currentChatId
         initialPositionDone = true
     }
 
@@ -621,7 +623,7 @@ fun AiChatScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().alpha(if (initialPositionDone || state.isLoading) 1f else 0f),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
