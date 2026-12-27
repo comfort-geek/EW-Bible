@@ -354,7 +354,12 @@ class OpenEWViewModel(
         val totalChapters = BookCatalog.chapters(bookId)
 
         // Cached commentary can be displayed immediately.
+        // Also check CommentaryHelper cache: preloadNext fills that one,
+        // so a preloaded chapter must not wait for a database query.
         val cached = getCachedCommentary(bookId, chapter)
+            ?: CommentaryHelper.getCached(bookId, chapter)?.also {
+                cacheCommentary(bookId, chapter, it)
+            }
 
         if (!cached.isNullOrBlank()) {
             loadedKey = key

@@ -92,6 +92,17 @@ private val VERSE_REGEX: Regex by lazy {
     )
 }
 
+private object OpenEWVerseClick {
+    @Volatile var handler: (String) -> Unit = {}
+}
+
+private val parsedChunksCache =
+    object : LinkedHashMap<Pair<Int, Int>, List<Spanned>>(8, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Pair<Int, Int>, List<Spanned>>
+        ): Boolean = size > 4
+    }
+
 private fun normalizeRef(ref: String): String {
     return ref
         .replace(Regex("[–—]"), "-")
@@ -139,6 +150,8 @@ fun OpenEWTab(
     val primary = MaterialTheme.colorScheme.primary
 
     val onVerseClick: (String) -> Unit = remember {
+        // Cached spans call through this holder, so they always reach
+        // the current composition instead of a stale callback.
         { ref ->
             selectedVerse = ref
 
@@ -154,26 +167,54 @@ fun OpenEWTab(
         }
     }
 
+    OpenEWVerseClick.handler = onVerseClick
+
     // Parse HTML + verse links off the main thread, split into paragraphs.
     // Spinner stays visible while this is null and content is loading.
-    val cachedChunks by produceState<List<Spanned>?>(null, state.html, onVerseClick) {
+    val chapterKey = state.bookId to state.chapter
+    val cachedChunks by produceState<List<Spanned>?>(
+        synchronized(parsedChunksCache) { parsedChunksCache[chapterKey] },
+        state.bookId, state.chapter, state.html
+    ) {
+        if (state.html.isBlank()) {
+            value = null
+            return@produceState
+        }
+        synchronized(parsedChunksCache) { parsedChunksCache[chapterKey] }?.let {
+            value = it
+            return@produceState
+        }
         value = null
-        if (state.html.isNotBlank()) {
-            value = withContext(Dispatchers.Default) {
-                val full = buildSpanned(state.html, onVerseClick)
-                val text = full.toString()
-                val chunks = mutableListOf<Spanned>()
-                var start = 0
-                while (start < text.length) {
-                    var end = text.indexOf("\n\n", start)
-                    if (end < 0) end = text.length
-                    if (end > start) {
-                        chunks.add(SpannableStringBuilder(full.subSequence(start, end)))
+        // Progressive parse: first blocks show as soon as they are ready,
+        // the rest append in batches. Spinner above stays until first
+        // blocks exist, it is not removed.
+        val blocks = withContext(Dispatchers.Default) { splitHtmlBlocks(state.html) }
+        val chunks = mutableListOf<Spanned>()
+        var index = 0
+        while (index < blocks.size) {
+            val batch = withContext(Dispatchers.Default) {
+                val out = mutableListOf<Spanned>()
+                var chars = 0
+                var i = index
+                while (i < blocks.size && (out.isEmpty() || chars < 6000)) {
+                    val spanned = buildSpanned(blocks[i])
+                    if (spanned.toString().isNotBlank()) {
+                        out.add(spanned)
+                        chars += spanned.length
                     }
-                    start = end + 2
+                    i++
                 }
-                if (chunks.isEmpty()) listOf(full) else chunks
+                i to out
             }
+            index = batch.first
+            chunks.addAll(batch.second)
+            if (chunks.isNotEmpty()) value = chunks.toList()
+        }
+        if (chunks.isEmpty()) {
+            value = listOf(buildSpanned(state.html))
+        }
+        synchronized(parsedChunksCache) {
+            parsedChunksCache[chapterKey] = value ?: chunks.toList()
         }
     }
     val isParsing = state.html.isNotBlank() && cachedChunks == null
@@ -688,9 +729,21 @@ private fun OpenEWHeader(
 // CLICKABLE BIBLE REFERENCES
 // ---------------------------------------------------------
 
+private fun splitHtmlBlocks(html: String): List<String> {
+    val blocks = mutableListOf<String>()
+    var start = 0
+    val regex = Regex("(?i)</p\\s*>|</div\\s*>|</h[1-6]\\s*>|</li\\s*>|<br\\s*/?>\\s*<br\\s*/?>")
+    for (match in regex.findAll(html)) {
+        val end = match.range.last + 1
+        if (end > start) blocks.add(html.substring(start, end))
+        start = end
+    }
+    if (start < html.length) blocks.add(html.substring(start))
+    return if (blocks.isEmpty()) listOf(html) else blocks
+}
+
 private fun buildSpanned(
-    html: String,
-    onVerseClick: (String) -> Unit
+    html: String
 ): Spanned {
     val spanned = Html.fromHtml(
         html,
@@ -709,7 +762,7 @@ private fun buildSpanned(
         builder.setSpan(
             object : ClickableSpan() {
                 override fun onClick(widget: View) {
-                    onVerseClick(ref)
+                    OpenEWVerseClick.handler(ref)
                 }
 
                 override fun updateDrawState(ds: TextPaint) {
