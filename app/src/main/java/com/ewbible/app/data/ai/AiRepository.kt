@@ -326,7 +326,7 @@ class AiRepository {
             messagesJson.put(
                 JSONObject()
                     .put("role", if (item.isUser) "user" else "assistant")
-                    .put("content", item.text.take(MAX_HISTORY_CHARS))
+                    .put("content", item.text.take(if (item.text.contains("EW_CONTEXT_MEMORY") || item.text.contains("EW_IMAGE_MEMORY") || item.text.contains("attachmentId=")) 14000 else MAX_HISTORY_CHARS))
             )
         }
         messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
