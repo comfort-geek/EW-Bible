@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -491,19 +492,12 @@ fun AiChatScreen(
         state.messages.size +
             if (state.streamingText.isNotBlank()) 1 else 0
 
-    LaunchedEffect(state.currentChatId, totalItems) {
-        if (totalItems == 0) return@LaunchedEffect
+    LaunchedEffect(state.currentChatId, state.messages.size) {
+        if (state.messages.isEmpty()) return@LaunchedEffect
         val chatChanged = lastOpenedChatId != state.currentChatId
-        val layout = listState.layoutInfo
-        val total = layout.totalItemsCount
-        val lastVisible =
-            layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val isNearBottom =
-            total == 0 ||
-                lastVisible == -1 ||
-                (total - 1 - lastVisible) <= 2
-        if (chatChanged || isNearBottom) {
-            listState.scrollToItem(totalItems - 1)
+        val lastIsUser = state.messages.lastOrNull()?.isUser == true
+        if (chatChanged || lastIsUser) {
+            listState.scrollToItem(state.messages.size - 1)
         }
         lastOpenedChatId = state.currentChatId
         initialPositionDone = true
@@ -526,11 +520,13 @@ fun AiChatScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
             SnackbarHost(snackbarHostState)
         },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Text(
                         text = "Bible Assistant",
@@ -643,7 +639,8 @@ fun AiChatScreen(
                         .replace(Regex("(?s)\\[\\[EW_?THUMBS\\]\\].*?(\\[\\[/EW_?THUMBS\\]\\]|$)"), "")
                         .replace(Regex("(?im)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*$"), "")
                         .trim()
-                    val isLong = !message.isUser && visibleText.length > READ_MORE_LIMIT
+                    val hasThumbs = cleanText.contains("[[EW_THUMBS]]") && cleanText.contains("https://")
+                    val isLong = !message.isUser && !hasThumbs && visibleText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
                             visibleText.take(READ_MORE_LIMIT) + "…"
@@ -1254,11 +1251,14 @@ private fun NewsThumbnail(url: String, source: String) {
         }
         if (decoded == null || decoded.width < 60) failed = true else bmp = decoded
     }
-    if (failed) return
-    val b = bmp ?: return
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)))
+        Box(modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE8E8E8))) {
+            val b = bmp
+            if (!failed && b != null) {
+                Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize())
+            }
+        }
         if (source.isNotBlank()) Text(source, color = Color(0xFF777777), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
     }
 }
