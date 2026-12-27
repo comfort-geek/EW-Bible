@@ -19,6 +19,11 @@ object CommentaryHelper {
     private val textCache = LruCache<Long, String>(CACHE_ENTRIES)
     private val htmlCacheLock = Any()
 
+    // Precompiled once, not rebuilt on every chapter clean.
+    private val nobrRegex = Regex("(?i)</?nobr[^>]*>")
+    private val whiteSpaceRegex = Regex("(?i)white-space\\s*:\\s*(nowrap|pre)[;]?")
+    private val widthRegex = Regex("(?i)(min-)?width\\s*:\\s*[^;\"]+[;]?")
+
     // FIX 2: No ThreadLocal at all now.
     // chunk is local per-call -> fully re-entrant, no corruption.
 
@@ -60,11 +65,11 @@ object CommentaryHelper {
         out = out.replace("&nbsp;", " ")
         out = out.replace('\u00A0', ' ')
         // 2. Remove <nobr> wrappers, keep the text inside.
-        out = out.replace(Regex("(?i)</?nobr[^>]*>"), "")
+        out = out.replace(nobrRegex, "")
         // 3. Remove white-space:nowrap / pre from inline styles.
-        out = out.replace(Regex("(?i)white-space\\s*:\\s*(nowrap|pre)[;]?"), "")
+        out = out.replace(whiteSpaceRegex, "")
         // 4. Remove fixed width that forces overflow.
-        out = out.replace(Regex("(?i)(min-)?width\\s*:\\s*[^;\"]+[;]?"), "")
+        out = out.replace(widthRegex, "")
         return out
     }
 
