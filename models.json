@@ -12,6 +12,9 @@
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free"
   ],
+  "clod": [
+    "clod/gemma-4-31b-it"
+  ],
   "image": [
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-image"
@@ -20,17 +23,20 @@
     "groq": "qwen/qwen3.8-27b",
     "gemini": "gemini-3.5-flash-lite",
     "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "clod": "clod/gemma-4-31b-it",
     "image": "gemini-nano-banana-2.1"
   },
   "textPriority": [
     "groq",
     "openrouter",
-    "gemini"
+    "gemini",
+    "clod"
   ],
   "codePriority": [
     "groq",
     "openrouter",
-    "gemini"
+    "gemini",
+    "clod"
   ],
   "handoffPriority": [
     "groq",
@@ -54,5 +60,5 @@
     "bing",
     "brave"
   ],
-  "version": 57
+  "version": 58
 }
