@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -177,9 +178,9 @@ fun AiChatScreen(
     var pickedModel by rememberSaveable { mutableStateOf("Auto") }
     var pickedProvider by rememberSaveable { mutableStateOf("") }
     var showModelMenu by remember { mutableStateOf(false) }
-    val modelChoices = viewModel.mainModelChoices()
+    val modelChoices = remember(state.isLoading, state.currentChatId) { viewModel.mainModelChoices() }
     val blinkTransition = rememberInfiniteTransition(label = "modelBlink")
-    val blinkAlpha by blinkTransition.animateFloat(initialValue = 1f, targetValue = 0.35f, animationSpec = infiniteRepeatable(animation = tween(durationMillis = 900), repeatMode = RepeatMode.Reverse), label = "blinkAlpha")
+    val blinkAlpha by blinkTransition.animateFloat(initialValue = 1f, targetValue = 0.6f, animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1400), repeatMode = RepeatMode.Reverse), label = "blinkAlpha")
     fun prettyModelName(provider: String, model: String): String { val low = model.lowercase(); return when { provider == "clod" || "gemma" in low -> "Gemma"; "qwen" in low -> "Qwen"; "gpt-oss" in low -> "GPT-OSS"; "nemotron" in low -> "Nemotron"; "gemini" in low -> "Gemini"; else -> provider.replaceFirstChar { it.uppercase() } } }
     var selectedImageUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDocUriString by rememberSaveable { mutableStateOf<String?>(null) }
@@ -531,9 +532,9 @@ fun AiChatScreen(
 
     val totalItems =
         state.messages.size +
-            if (state.streamingText.isNotBlank()) 1 else 0
+            if (state.streamingText.isNotBlank() || state.isLoading) 1 else 0
 
-    LaunchedEffect(state.currentChatId, totalItems) {
+    LaunchedEffect(state.currentChatId, totalItems, state.streamingText.length / 240) {
         if (totalItems == 0) return@LaunchedEffect
         val chatChanged = lastOpenedChatId != state.currentChatId
         val layout = listState.layoutInfo
@@ -638,8 +639,8 @@ fun AiChatScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
                     selected = attachMode == AttachMode.NONE || attachMode == AttachMode.IMAGE || attachMode == AttachMode.DOCUMENT,
@@ -648,26 +649,26 @@ fun AiChatScreen(
                         else if (selectedImageUri != null) AttachMode.IMAGE
                         else AttachMode.NONE
                     },
-                    label = { Text("Ask") }
+                    label = { Text("Ask", maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
                     selected = attachMode == AttachMode.GENERATE || attachMode == AttachMode.EDIT,
                     onClick = {
                         attachMode = if (selectedImageUri != null) AttachMode.EDIT else AttachMode.GENERATE
                     },
-                    label = { Text("Generate Image") }
+                    label = { Text("Image", maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
                     selected = attachMode == AttachMode.VERIFY,
                     onClick = { attachMode = AttachMode.VERIFY },
-                    label = { Text("Verify") }
+                    label = { Text("Verify", maxLines = 1, softWrap = false) }
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Box {
                     val pickedResting = pickedModel != "Auto" && viewModel.isModelResting(pickedProvider, pickedModel)
-                    FilterChip(selected = pickedModel != "Auto", onClick = { showModelMenu = true }, label = { Text(if (pickedModel == "Auto") "Auto" else prettyModelName(pickedProvider, pickedModel), modifier = Modifier.alpha(if (pickedResting) blinkAlpha else 1f)) })
+                    FilterChip(selected = pickedModel != "Auto", onClick = { showModelMenu = true }, label = { Text(if (pickedModel == "Auto") "Auto Model" else prettyModelName(pickedProvider, pickedModel), modifier = Modifier.alpha(if (pickedResting) blinkAlpha else 1f)) })
                     DropdownMenu(expanded = showModelMenu, onDismissRequest = { showModelMenu = false }) {
-                        DropdownMenuItem(text = { Text("Auto") }, onClick = { pickedModel = "Auto"; pickedProvider = ""; showModelMenu = false })
+                        DropdownMenuItem(text = { Text("Auto Model") }, onClick = { pickedModel = "Auto"; pickedProvider = ""; showModelMenu = false })
                         modelChoices.forEach { (prov, model) -> val resting = viewModel.isModelResting(prov, model); DropdownMenuItem(text = { Text(prettyModelName(prov, model), modifier = Modifier.alpha(if (resting) blinkAlpha else 1f)) }, onClick = { pickedModel = model; pickedProvider = prov; showModelMenu = false }) }
                     }
                 }
@@ -685,15 +686,15 @@ fun AiChatScreen(
                     contentType = { if (it.isUser) "user" else "assistant" }
                 ) { message ->
                     val isExpanded = expanded[message.id] == true
-                    val cleanText = message.text
+                    val cleanText = remember(message.id, message.text) { message.text
                         .replace(Regex("(?i)^Generate an image:\\s*"), "")
                         .replace(Regex("(?i)^Generate image:\\s*"), "")
                         .replace(Regex("(?i)^Verify this:\\s*"), "")
-                        .replace(Regex("(?im)^Verdict:\\s*"), "")
-                    val visibleText = cleanText
+                        .replace(Regex("(?im)^Verdict:\\s*"), "") }
+                    val visibleText = remember(cleanText) { cleanText
                         .replace(Regex("(?s)\\[\\[EW_?THUMBS\\]\\].*?(\\[\\[/EW_?THUMBS\\]\\]|$)"), "")
                         .replace(Regex("(?im)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*$"), "")
-                        .trim()
+                        .trim() }
                     val isLong = !message.isUser && visibleText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
@@ -969,6 +970,7 @@ fun AiChatScreen(
                     .fillMaxWidth()
                     .background(LightGray)
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1224,7 +1226,7 @@ private fun GlowDot(color: Color, intensity: Float) {
     val halo = 0.95f * intensity
     Box(
         modifier = Modifier
-            .size(18.dp)
+            .size(15.dp)
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -1238,7 +1240,7 @@ private fun GlowDot(color: Color, intensity: Float) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
     }
 }
 
@@ -1266,7 +1268,7 @@ private fun AiChatTriangleLogo(state: AiLogoState) {
         animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700), repeatMode = RepeatMode.Reverse),
         label = "logoGlow"
     )
-    Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
         TriangleDots(glow = glow, active = active)
     }
 }
