@@ -656,4 +656,20 @@ class AiRepository {
             }
         }
     }
+
+    // Connections: Gmail / Microsoft timed sessions
+    suspend fun connectionCall(path: String, body: JSONObject? = null): JSONObject =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val conn = (URL("$PROXY_BASE$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = if (body == null) "GET" else "POST"; applyWorkerHeaders()
+                connectTimeout = CONNECT_TIMEOUT_MS; readTimeout = 20000; useCaches = false
+                if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
+            }
+            try {
+                if (body != null) conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+                runCatching { JSONObject(text) }.getOrElse { JSONObject().put("ok", false).put("error", text.take(200)) }
+            } finally { runCatching { conn.disconnect() } }
+        }
 }
