@@ -127,6 +127,11 @@ class ChatViewModel(
     private val liveGeminiModels: List<String> get() = aiRepository.liveGeminiModels
     private val liveGroqModels: List<String> get() = aiRepository.liveGroqModels
     private val liveOpenRouterModels: List<String> get() = aiRepository.liveOpenRouterModels
+    fun mainModelChoices(): List<Pair<String,String>> = aiRepository.mainModelChoices()
+    fun isModelResting(provider: String, model: String): Boolean = aiRepository.isResting(provider, model)
+    var directDownloadBase64: String? = null
+    var directDownloadName: String = ""
+    var directDownloadMime: String = ""
     private val liveDefaultGemini: String get() = aiRepository.liveDefaultGemini
     private val liveDefaultGroq: String get() = aiRepository.liveDefaultGroq
     private val liveDefaultOpenRouter: String get() = aiRepository.liveDefaultOpenRouter
@@ -417,6 +422,7 @@ class ChatViewModel(
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("x-timezone", java.util.TimeZone.getDefault().id)
+            setRequestProperty("x-api-key", "ew_4e99a7f455178c514683b4b8f3d43f779deab7f0f06f427e")
             doOutput = true
             connectTimeout = 15000
             readTimeout = 90000
@@ -440,19 +446,24 @@ class ChatViewModel(
     }
 
     private suspend fun callWorkerRoute(
-        rawQ: String, image: Bitmap?, fileBase64: String?, fileName: String, fileMime: String
+        rawQ: String, image: Bitmap?, fileBase64: String?, fileName: String, fileMime: String, attachmentsJson: String = "", pickedModel: String = "Auto"
     ): Triple<String, String, String?> {
         val cleanQ = rawQ.replace("[GENERATE_IMAGE]", "").replace("[EDIT_IMAGE]", "").replace("[CONVERT_DOCUMENT]", "").trim()
         val prompt = cleanQ.ifBlank { "Summarize this document and explain its important points." }
-        if (!fileBase64.isNullOrBlank()) {
+        if (!fileBase64.isNullOrBlank() || attachmentsJson.isNotBlank()) {
             val res = postWorker("/ai/file", JSONObject().apply {
-                put("fileBase64", fileBase64)
+                if (attachmentsJson.isNotBlank()) put("attachments", org.json.JSONArray(attachmentsJson))
+                put("fileBase64", fileBase64 ?: "")
                 put("fileName", fileName)
                 put("fileMime", fileMime)
                 put("prompt", prompt)
                 put("question", prompt)
+                put("model", pickedModel)
             })
             val r = res.optJSONObject("result") ?: res
+            directDownloadBase64 = r.optString("downloadBase64", "").takeIf { it.isNotBlank() }
+            directDownloadName = r.optString("downloadName", "")
+            directDownloadMime = r.optString("downloadMime", "")
             return Triple(r.optString("text", "No readable text was found."), r.optString("provider", "").ifBlank { r.optString("model", "") }, null)
         }
         // FIXED v33.5 - URL-first, Pollinations returns url, Gemini edit returns dataUrl
@@ -477,7 +488,7 @@ class ChatViewModel(
             return Triple(text, provider, imageValue.ifBlank { null })
         }
         if (isVerifyAction(rawQ)) {
-            val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ) })
+            val res = postWorker("/ai/verify", JSONObject().apply { put("text", cleanQ); put("model", pickedModel) })
             val sb = StringBuilder()
             val verifyText = res.optJSONObject("result")?.optString("text", "")?.trim().orEmpty()
                 .replace(Regex("(?i)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*"), "")
@@ -503,7 +514,7 @@ class ChatViewModel(
         throw IllegalStateException("Not a direct worker route")
     }
 
-    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto", fileBase64: String? = null, fileName: String = "", fileMime: String = "") {
+    fun send(question: String, ref: String, image: Bitmap?, translation: String, model: String = "Auto", fileBase64: String? = null, fileName: String = "", fileMime: String = "", attachmentsJson: String = "") {
         val q = question.trim()
         if (q.isBlank() && image == null && fileBase64.isNullOrBlank()) return
         if (_state.value.isLoading) return
@@ -574,9 +585,9 @@ class ChatViewModel(
             val wantsSources = userWantsSources(q)
             val biblePassage = runCatching { withContext(Dispatchers.IO) { buildBiblePassage(q, useRef, questionRef, askedTrans) } }.getOrDefault("")
             val isImageAction = isImageAction(q)
-            val isDirectRoute = !fileBase64.isNullOrBlank() || isImageAction || isVerifyAction(q) || hasImage
-            val resolvedProvider = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) preferredProvider(hasImage || isImageAction) else ""
-            val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) defaultModelFor(resolvedProvider) else model
+            val isDirectRoute = !fileBase64.isNullOrBlank() || attachmentsJson.isNotBlank() || isImageAction || isVerifyAction(q) || hasImage
+            val resolvedProvider = ""
+            val resolvedModel = if (model.isBlank() || model.equals("Auto", ignoreCase = true)) "Auto" else model
             val aiBuilder = StringBuilder(4096)
             var lastEmitAt = 0L
             var lastEmitLen = 0
@@ -584,7 +595,7 @@ class ChatViewModel(
             var directProvider = ""
             try {
                 if (isDirectRoute) {
-                    val (text, provider, img) = callWorkerRoute(q, image, fileBase64, fileName, fileMime)
+                    val (text, provider, img) = callWorkerRoute(q, image, fileBase64, fileName, fileMime, attachmentsJson, resolvedModel)
                     aiBuilder.append(text)
                     directProvider = provider
                     directImageBase64 = img
@@ -624,7 +635,7 @@ class ChatViewModel(
                 else -> prettyProviderName(aiRepository.lastProvider)
             }
             val imageOut = directImageBase64 ?: aiRepository.lastImageBase64
-            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = providerName, imageBase64 = imageOut, fileBase64 = aiRepository.lastFileBase64, fileName = aiRepository.lastFileName, fileMime = aiRepository.lastFileMime)
+            val aiMsg = ChatMessage(text = aiText, isUser = false, provider = providerName, imageBase64 = imageOut, fileBase64 = directDownloadBase64 ?: aiRepository.lastFileBase64, fileName = directDownloadName.ifBlank { aiRepository.lastFileName }, fileMime = directDownloadMime.ifBlank { aiRepository.lastFileMime })
             _state.update { it.copy(messages = it.messages + aiMsg, isLoading = false, streamingText = "") }
             val aiTs = System.currentTimeMillis()
             runCatching { withContext(Dispatchers.IO) { bibleDao.insertMessage(MessageEntity(chatId = finalChatId, text = aiText, isUser = false, timestamp = aiTs)) } }
@@ -649,6 +660,7 @@ class ChatViewModel(
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json, */*")
+                setRequestProperty("x-api-key", "ew_4e99a7f455178c514683b4b8f3d43f779deab7f0f06f427e")
                 connectTimeout = 10000
                 readTimeout = 30000
                 instanceFollowRedirects = true
