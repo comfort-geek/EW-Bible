@@ -1,6 +1,13 @@
 package com.ewbible.app.ui.aiscreen
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -59,6 +66,9 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -199,6 +209,41 @@ fun AiChatScreen(
     var docReadError by remember { mutableStateOf<String?>(null) }
 
     var showRecent by remember { mutableStateOf(false) }
+    var showConnections by remember { mutableStateOf(false) }
+    var isListening by remember { mutableStateOf(false) }
+    val micContext = androidx.compose.ui.platform.LocalContext.current
+    val speechRecognizer = remember { if (SpeechRecognizer.isRecognitionAvailable(micContext)) SpeechRecognizer.createSpeechRecognizer(micContext) else null }
+    DisposableEffect(speechRecognizer) { onDispose { speechRecognizer?.destroy() } }
+    fun startListening() {
+        val rec = speechRecognizer ?: return
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                isListening = false
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) input = if (input.isBlank()) text else input.trimEnd() + " " + text
+            }
+            override fun onError(error: Int) { isListening = false }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) input = text
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        isListening = true
+        rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        })
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening()
+    }
+    if (showConnections) { AlertDialog(onDismissRequest = { showConnections = false }, confirmButton = {}, text = { ConnectionsScreen { showConnections = false } }) }
     var fullScreenImage by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 
     val recentSheetState = rememberModalBottomSheetState(
@@ -619,7 +664,11 @@ fun AiChatScreen(
                         }
                     }
                 },
-                actions = {},
+                actions = {
+                    IconButton(onClick = { showConnections = true }) {
+                        Icon(Icons.Filled.Link, contentDescription = "Connections", tint = Color.Black)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
@@ -1022,6 +1071,19 @@ fun AiChatScreen(
                     textStyle = TextStyle(color = Color.Black, fontSize = 16.sp, lineHeight = 22.sp, fontFamily = FontFamily.Default),
                     maxLines = 4,
                     singleLine = false,
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            if (isListening) { speechRecognizer?.stopListening(); isListening = false }
+                            else if (ContextCompat.checkSelfPermission(micContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening()
+                            else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }) {
+                            Icon(
+                                if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = if (isListening) "Stop voice message" else "Voice message",
+                                tint = if (isListening) Color.Red else Color.DarkGray
+                            )
+                        }
+                    },
                     shape = RoundedCornerShape(24.dp),
                 )
                 IconButton(
