@@ -67,18 +67,17 @@ class AiRepository {
         private set
     var liveWebSearchPriority: List<String> = WEB_SEARCH_PRIORITY
         private set
+    var livePools: Map<String, List<String>> = mapOf("groq" to GROQ_MODELS, "openrouter" to OPENROUTER_MODELS, "gemini" to GEMINI_MODELS, "clod" to listOf("clod/gemma-4-31b-it"))
+        private set
+    var liveDefaults: Map<String, String> = mapOf("groq" to DEFAULT_GROQ, "openrouter" to DEFAULT_OPENROUTER, "gemini" to DEFAULT_GEMINI, "clod" to "clod/gemma-4-31b-it")
+        private set
+    var restingModels: Set<String> = emptySet()
+        private set
+    fun mainModelChoices(): List<Pair<String,String>> = liveTextPriority.mapNotNull { prov -> val m = liveDefaults[prov] ?: livePools[prov]?.firstOrNull(); if (m.isNullOrBlank()) null else prov to m }
+    fun isResting(provider: String, model: String): Boolean = restingModels.contains(provider.lowercase() + ":" + model)
 
-    fun liveModelsFor(provider: String): List<String> = when (provider.lowercase()) {
-        "gemini" -> liveGeminiModels
-        "groq" -> liveGroqModels
-        "openrouter" -> liveOpenRouterModels
-        else -> liveGroqModels
-    }
-    fun liveDefaultFor(provider: String): String = when (provider.lowercase()) {
-        "gemini" -> liveDefaultGemini
-        "openrouter" -> liveDefaultOpenRouter
-        else -> liveDefaultGroq
-    }
+    fun liveModelsFor(provider: String): List<String> = livePools[provider.lowercase()] ?: liveGroqModels
+    fun liveDefaultFor(provider: String): String = liveDefaults[provider.lowercase()] ?: livePools[provider.lowercase()]?.firstOrNull() ?: liveDefaultGroq
     private fun jsonStringList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()
         val out = ArrayList<String>()
@@ -104,7 +103,11 @@ class AiRepository {
         val wp = jsonStringList(config.optJSONArray("webSearchPriority")); if (wp.isNotEmpty()) liveWebSearchPriority = wp
         val mv = config.optInt("modelsVersion", config.optInt("version", MODELS_VERSION))
         if (mv > 0) liveModelsVersion = mv
-        availableModels = listOf("Auto") + liveGroqModels + liveGeminiModels + liveOpenRouterModels
+        val pools = mutableMapOf<String, List<String>>(); val defs = mutableMapOf<String, String>()
+        val keys = config.keys(); while (keys.hasNext()) { val k = keys.next(); val list = jsonStringList(config.optJSONArray(k)); if (list.isNotEmpty()) pools[k.lowercase()] = list }
+        val dkeys = defaults.keys(); while (dkeys.hasNext()) { val k = dkeys.next(); val v = defaults.optString(k, "").trim(); if (v.isNotEmpty()) defs[k.lowercase()] = v }
+        if (pools.isNotEmpty()) livePools = pools; if (defs.isNotEmpty()) liveDefaults = defs
+        availableModels = listOf("Auto") + mainModelChoices().map { it.second }
         return true
     }
     suspend fun fetchRemoteModels(): Boolean {
@@ -123,6 +126,7 @@ class AiRepository {
                 ?: json.optJSONObject("config")
                 ?: json
             if (config == null) return false
+            restingModels = jsonStringList(json.optJSONArray("resting")).toSet()
             applyRemoteConfig(config)
         } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
     }
@@ -134,7 +138,7 @@ class AiRepository {
     private val CONNECT_TIMEOUT_MS = 10000
 
     companion object {
-        const val MODELS_VERSION = 55
+        const val MODELS_VERSION = 58
         val GEMINI_MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
         val GROQ_MODELS = listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
         val OPENROUTER_MODELS = listOf("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")
@@ -143,7 +147,7 @@ class AiRepository {
         const val DEFAULT_OPENROUTER = "nvidia/nemotron-3-ultra-550b-a55b:free"
         val IMAGE_MODELS = listOf("gemini-nano-banana-2.1", "gemini-3.1-flash-image")
         const val DEFAULT_IMAGE = "gemini-nano-banana-2.1"
-        val TEXT_PRIORITY = listOf("groq", "gemini", "openrouter")
+        val TEXT_PRIORITY = listOf("groq", "openrouter", "gemini", "clod")
         // FIXED v33.5 - Pollinations first, matches GitHub + Worker + ViewModel
         val IMAGE_PRIORITY = listOf("internet", "workers-ai", "gemini", "pollinations", "pollinations-classic")
         val WEB_SEARCH_PRIORITY = listOf("tavily", "tinyfish", "langsearch", "wikipedia", "googleRSS", "duckduckgo")
@@ -165,6 +169,7 @@ class AiRepository {
         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         setRequestProperty("Connection", "keep-alive")
         setRequestProperty("x-timezone", java.util.TimeZone.getDefault().id)
+        setRequestProperty("x-api-key", "ew_4e99a7f455178c514683b4b8f3d43f779deab7f0f06f427e")
     }
 
     private fun prettyProvider(raw: String): String {
@@ -186,14 +191,9 @@ class AiRepository {
     }
 
     private fun providerForModel(model: String): String {
+        for ((prov, list) in livePools) if (model in list) return prov
         val lower = model.lowercase()
-        return when {
-            model in liveGeminiModels || "gemini" in lower -> "gemini"
-            model in liveGroqModels || "gpt-oss" in lower || "qwen" in lower -> "groq"
-            model in liveOpenRouterModels || "nemotron" in lower || "openrouter" in lower -> "openrouter"
-            "pollinations" in lower -> "pollinations"
-            else -> "groq"
-        }
+        return when { "clod" in lower || "gemma" in lower -> "clod"; "gemini" in lower -> "gemini"; "gpt-oss" in lower || "qwen" in lower -> "groq"; "nemotron" in lower || "openrouter" in lower -> "openrouter"; "pollinations" in lower -> "pollinations"; else -> liveTextPriority.firstOrNull() ?: "groq" }
     }
 
     private fun resolveModelAndProvider(model: String, provider: String, hasImage: Boolean): Pair<String, String> {
@@ -202,14 +202,7 @@ class AiRepository {
             val p = if (provider.isNotBlank()) provider.lowercase() else providerForModel(cleanModel)
             return cleanModel to p
         }
-        val p = if (provider.isNotBlank()) provider.lowercase() else liveTextPriority.firstOrNull() ?: "groq"
-        val m = when (p) {
-            "gemini" -> liveDefaultGemini
-            "openrouter" -> liveDefaultOpenRouter
-            "pollinations" -> "pollinations-turbo"
-            else -> liveDefaultGroq
-        }
-        return m to p
+        return "Auto" to ""
     }
 
     private fun endpointFor(message: String, hasImage: Boolean, hasFile: Boolean = false): String {
@@ -326,7 +319,7 @@ class AiRepository {
             messagesJson.put(
                 JSONObject()
                     .put("role", if (item.isUser) "user" else "assistant")
-                    .put("content", item.text.take(if (item.text.contains("EW_CONTEXT_MEMORY") || item.text.contains("EW_IMAGE_MEMORY") || item.text.contains("attachmentId=")) 14000 else MAX_HISTORY_CHARS))
+                    .put("content", item.text.take(MAX_HISTORY_CHARS))
             )
         }
         messagesJson.put(JSONObject().put("role", "user").put("content", fullPrompt))
@@ -477,16 +470,19 @@ class AiRepository {
             lastImageBase64 = imagePayload.first
             lastFileMime = imagePayload.second
         }
-        val fb = result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
+        val fb = result?.optString("downloadBase64", "")?.takeIf { it.isNotBlank() }
+            ?: result?.optString("fileBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("documentBase64", "")?.takeIf { it.isNotBlank() }
             ?: result?.optString("convertedBase64", "")?.takeIf { it.isNotBlank() }
         if (fb != null) {
             lastFileBase64 = fb
-            lastFileName = result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
+            lastFileName = result?.optString("downloadName", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("fileName", "")?.takeIf { it.isNotBlank() }
                 ?: result?.optString("file_name", "")?.takeIf { it.isNotBlank() }
                 ?: json.optString("fileName", "")?.takeIf { it.isNotBlank() }
                 ?: "converted-document.txt"
-            lastFileMime = result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
+            lastFileMime = result?.optString("downloadMime", "")?.takeIf { it.isNotBlank() }
+                ?: result?.optString("fileMime", "")?.takeIf { it.isNotBlank() }
                 ?: result?.optString("mimeType", "")?.takeIf { it.isNotBlank() }
                 ?: "text/plain"
         }
