@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,6 +42,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,6 +62,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -139,6 +141,7 @@ private suspend fun downloadUrlToBytes(url: String): ByteArray? = withContext(Di
         val conn = URL(url).openConnection() as java.net.HttpURLConnection
         conn.setRequestProperty("User-Agent", BROWSER_UA)
         conn.setRequestProperty("Accept", "image/*,*/*")
+        if (url.contains("ewbible.comfortcha34.workers.dev")) conn.setRequestProperty("x-api-key", "ew_4e99a7f455178c514683b4b8f3d43f779deab7f0f06f427e")
         conn.connectTimeout = 30000
         conn.readTimeout = 30000
         conn.instanceFollowRedirects = true
@@ -171,6 +174,13 @@ fun AiChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var input by rememberSaveable { mutableStateOf("") }
+    var pickedModel by rememberSaveable { mutableStateOf("Auto") }
+    var pickedProvider by rememberSaveable { mutableStateOf("") }
+    var showModelMenu by remember { mutableStateOf(false) }
+    val modelChoices = viewModel.mainModelChoices()
+    val blinkTransition = rememberInfiniteTransition(label = "modelBlink")
+    val blinkAlpha by blinkTransition.animateFloat(initialValue = 1f, targetValue = 0.35f, animationSpec = infiniteRepeatable(animation = tween(durationMillis = 900), repeatMode = RepeatMode.Reverse), label = "blinkAlpha")
+    fun prettyModelName(provider: String, model: String): String { val low = model.lowercase(); return when { provider == "clod" || "gemma" in low -> "Gemma"; "qwen" in low -> "Qwen"; "gpt-oss" in low -> "GPT-OSS"; "nemotron" in low -> "Nemotron"; "gemini" in low -> "Gemini"; else -> provider.replaceFirstChar { it.uppercase() } } }
     var selectedImageUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDocUriString by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedImageUri: Uri? = selectedImageUriString?.let { Uri.parse(it) }
@@ -180,6 +190,7 @@ fun AiChatScreen(
 
     var selectedDocName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDocBase64 by remember { mutableStateOf<String?>(null) }
+    var attachmentsJson by remember { mutableStateOf("") }
     var selectedDocMime by rememberSaveable {
         mutableStateOf("application/octet-stream")
     }
@@ -257,8 +268,9 @@ fun AiChatScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        val uri = uris.firstOrNull()
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -304,6 +316,35 @@ fun AiChatScreen(
                 selectedDocMime = mime
                 selectedDocBase64 = null
                 loadDocInBackground(uri, mime, selectedDocName ?: "Document")
+            }
+            // Read ALL attached files, not only first
+            scope.launch {
+                val arr = withContext(Dispatchers.IO) {
+                    val ja = org.json.JSONArray()
+                    for (u in uris) {
+                        try {
+                            val m = context.contentResolver.getType(u) ?: "application/octet-stream"
+                            var n: String? = null
+                            try { context.contentResolver.query(u, null, null, null, null)?.use { c -> val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (c.moveToFirst() && idx >= 0) n = c.getString(idx) } } catch (_: Exception) {}
+                            val bytes = context.contentResolver.openInputStream(u)?.use { it.readBytes() }
+                            if (bytes != null && bytes.size <= MAX_DOC_BYTES) {
+                                ja.put(org.json.JSONObject().apply {
+                                    put("fileName", n ?: u.lastPathSegment ?: "attachment")
+                                    put("fileMime", m)
+                                    put("fileBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                })
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    ja
+                }
+                if (arr.length() > 0) {
+                    attachmentsJson = arr.toString()
+                    val names = (0 until arr.length()).joinToString(", ") { arr.optJSONObject(it)?.optString("fileName") ?: "file" }
+                    selectedDocName = names
+                    attachMode = AttachMode.DOCUMENT
+                    isReadingDoc = false
+                }
             }
         }
     }
@@ -492,12 +533,19 @@ fun AiChatScreen(
         state.messages.size +
             if (state.streamingText.isNotBlank()) 1 else 0
 
-    LaunchedEffect(state.currentChatId, state.messages.size) {
-        if (state.messages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(state.currentChatId, totalItems) {
+        if (totalItems == 0) return@LaunchedEffect
         val chatChanged = lastOpenedChatId != state.currentChatId
-        val lastIsUser = state.messages.lastOrNull()?.isUser == true
-        if (chatChanged || lastIsUser) {
-            listState.scrollToItem(state.messages.size - 1)
+        val layout = listState.layoutInfo
+        val total = layout.totalItemsCount
+        val lastVisible =
+            layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val isNearBottom =
+            total == 0 ||
+                lastVisible == -1 ||
+                (total - 1 - lastVisible) <= 2
+        if (chatChanged || isNearBottom) {
+            listState.scrollToItem(totalItems - 1)
         }
         lastOpenedChatId = state.currentChatId
         initialPositionDone = true
@@ -520,13 +568,11 @@ fun AiChatScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
             SnackbarHost(snackbarHostState)
         },
         topBar = {
             TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Text(
                         text = "Bible Assistant",
@@ -616,6 +662,15 @@ fun AiChatScreen(
                     onClick = { attachMode = AttachMode.VERIFY },
                     label = { Text("Verify") }
                 )
+                Spacer(modifier = Modifier.weight(1f))
+                Box {
+                    val pickedResting = pickedModel != "Auto" && viewModel.isModelResting(pickedProvider, pickedModel)
+                    FilterChip(selected = pickedModel != "Auto", onClick = { showModelMenu = true }, label = { Text(if (pickedModel == "Auto") "Auto" else prettyModelName(pickedProvider, pickedModel), modifier = Modifier.alpha(if (pickedResting) blinkAlpha else 1f)) })
+                    DropdownMenu(expanded = showModelMenu, onDismissRequest = { showModelMenu = false }) {
+                        DropdownMenuItem(text = { Text("Auto") }, onClick = { pickedModel = "Auto"; pickedProvider = ""; showModelMenu = false })
+                        modelChoices.forEach { (prov, model) -> val resting = viewModel.isModelResting(prov, model); DropdownMenuItem(text = { Text(prettyModelName(prov, model), modifier = Modifier.alpha(if (resting) blinkAlpha else 1f)) }, onClick = { pickedModel = model; pickedProvider = prov; showModelMenu = false }) }
+                    }
+                }
             }
 
             LazyColumn(
@@ -639,8 +694,7 @@ fun AiChatScreen(
                         .replace(Regex("(?s)\\[\\[EW_?THUMBS\\]\\].*?(\\[\\[/EW_?THUMBS\\]\\]|$)"), "")
                         .replace(Regex("(?im)^\\s*(\\*\\*)?\\s*(verdict\\s*:\\s*)?(not confirmed|partially confirmed|confirmed|disputed|contradicted)\\.?\\s*(\\*\\*)?\\s*$"), "")
                         .trim()
-                    val hasThumbs = cleanText.contains("[[EW_THUMBS]]") && cleanText.contains("https://")
-                    val isLong = !message.isUser && !hasThumbs && visibleText.length > READ_MORE_LIMIT
+                    val isLong = !message.isUser && visibleText.length > READ_MORE_LIMIT
                     val displayText =
                         if (isLong && !isExpanded) {
                             visibleText.take(READ_MORE_LIMIT) + "…"
@@ -795,6 +849,11 @@ fun AiChatScreen(
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
+                                if (!message.fileBase64.isNullOrBlank()) {
+                                    TextButton(onClick = { downloadMessage(message) }) {
+                                        Text("Download " + message.fileName.ifBlank { "file" }, color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                                 if (message.provider.isNotBlank() && !message.provider.contains("Worker", ignoreCase = true)) {
                                     Text(
                                         text = message.provider,
@@ -810,13 +869,10 @@ fun AiChatScreen(
                 }
                 if (state.isLoading && state.streamingText.isBlank()) {
                     item(key = "thinking", contentType = "thinking") {
-                        Text(
-                            text = "Thinking...",
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            color = Color.Black,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AiChatTriangleLogo(state = AiLogoState.THINKING)
+                            Text(text = "Thinking...", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 if (state.streamingText.isNotBlank()) {
@@ -956,12 +1012,15 @@ fun AiChatScreen(
                         disabledIndicatorColor = Color.Transparent,
                         errorIndicatorColor = Color.Transparent,
                         focusedPlaceholderColor = Color.Gray,
-                        unfocusedPlaceholderColor = Color.Gray
+                        unfocusedPlaceholderColor = Color.Gray,
+                        focusedTextColor = Color.Black,
+                        unfocusedTextColor = Color.Black,
+                        disabledTextColor = Color.Black
                     ),
+                    textStyle = TextStyle(color = Color.Black, fontSize = 16.sp, lineHeight = 22.sp, fontFamily = FontFamily.Default),
                     maxLines = 4,
                     singleLine = false,
                     shape = RoundedCornerShape(24.dp),
-                    trailingIcon = { AiChatTriangleLogo(state = logoState) }
                 )
                 IconButton(
                     onClick = {
@@ -1015,19 +1074,21 @@ fun AiChatScreen(
                                     ref = state.currentBibleRef,
                                     image = sendImage,
                                     translation = selectedTranslation,
-                                    model = "Auto",
+                                    model = pickedModel,
                                     fileBase64 =
                                         if (attachMode == AttachMode.DOCUMENT) selectedDocBase64 else null,
                                     fileName =
                                         if (attachMode == AttachMode.DOCUMENT) selectedDocName.orEmpty() else "",
                                     fileMime =
-                                        if (attachMode == AttachMode.DOCUMENT) selectedDocMime else ""
+                                        if (attachMode == AttachMode.DOCUMENT) selectedDocMime else "",
+                                    attachmentsJson = if (attachMode == AttachMode.DOCUMENT) attachmentsJson else ""
                                 )
                                 input = ""
                                 selectedImageUriString = null
                                 selectedDocUriString = null
                                 selectedDocName = null
                                 selectedDocBase64 = null
+                                attachmentsJson = ""
                                 selectedDocMime = "application/octet-stream"
                                 docReadError = null
                                 attachMode = AttachMode.NONE
@@ -1251,14 +1312,11 @@ private fun NewsThumbnail(url: String, source: String) {
         }
         if (decoded == null || decoded.width < 60) failed = true else bmp = decoded
     }
+    if (failed) return
+    val b = bmp ?: return
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        Box(modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE8E8E8))) {
-            val b = bmp
-            if (!failed && b != null) {
-                Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize())
-            }
-        }
+        Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)))
         if (source.isNotBlank()) Text(source, color = Color(0xFF777777), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
     }
 }
