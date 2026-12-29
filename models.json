@@ -59,7 +59,7 @@
     "bing",
     "brave"
   ],
-  "version": 58,
+  "version": 59,
   "clod": [
     "clod/gemma-4-31b-it"
   ]
