@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +53,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,11 +106,10 @@ private val parsedChunksCache =
         ): Boolean = size > 4
     }
 
+private val DASH_REGEX = Regex("[–—]")
+private val SPACED_DASH_REGEX = Regex("\\s*-\\s*")
 private fun normalizeRef(ref: String): String {
-    return ref
-        .replace(Regex("[–—]"), "-")
-        .replace(Regex("\\s*-\\s*"), "-")
-        .trim()
+    return ref.replace(DASH_REGEX, "-").replace(SPACED_DASH_REGEX, "-").trim()
 }
 
 // ---------------------------------------------------------
@@ -122,10 +124,12 @@ fun OpenEWTab(
     fontSizeSp: Float = 18f
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val latestState by rememberUpdatedState(state)
 
     val listState = rememberLazyListState()
 
     var showPicker by remember { mutableStateOf(false) }
+    val latestShowPicker by rememberUpdatedState(showPicker)
     var selectedVerse by remember { mutableStateOf<String?>(null) }
     var popupText by remember { mutableStateOf<String?>(null) }
     var popupLoading by remember { mutableStateOf(false) }
@@ -167,7 +171,7 @@ fun OpenEWTab(
         }
     }
 
-    OpenEWVerseClick.handler = onVerseClick
+    SideEffect { OpenEWVerseClick.handler = onVerseClick }
 
     // Parse HTML + verse links off the main thread, split into paragraphs.
     // Spinner stays visible while this is null and content is loading.
@@ -196,7 +200,7 @@ fun OpenEWTab(
                 val out = mutableListOf<Spanned>()
                 var chars = 0
                 var i = index
-                while (i < blocks.size && (out.isEmpty() || chars < 6000)) {
+                while (i < blocks.size && (out.isEmpty() || chars < 24000)) {
                     val spanned = buildSpanned(blocks[i])
                     if (spanned.toString().isNotBlank()) {
                         out.add(spanned)
@@ -533,16 +537,16 @@ fun OpenEWTab(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(state.bookId, state.chapter, state.isLoading) {
+                        .pointerInput(Unit) {
                             var totalDrag = 0f
                             detectHorizontalDragGestures(
                                 onDragEnd = {
-                                    if (state.isLoading) {
+                                    if (latestState.isLoading) {
                                         totalDrag = 0f
                                         return@detectHorizontalDragGestures
                                     }
-                                    val bookId = state.bookId
-                                    val chapter = state.chapter
+                                    val bookId = latestState.bookId
+                                    val chapter = latestState.chapter
                                     val totalChapters = BookCatalog.books
                                         .firstOrNull { it.id == bookId }
                                         ?.chapters ?: 1
@@ -583,10 +587,11 @@ fun OpenEWTab(
                         )
                     ) {
                         if (cachedChunks != null) {
-                            items(
+                            itemsIndexed(
                                 items = cachedChunks!!,
-                                contentType = { "commentary" }
-                            ) { chunk ->
+                                key = { index, _ -> "${state.bookId}-${state.chapter}-$index" },
+                                contentType = { _, _ -> "commentary" }
+                            ) { _, chunk ->
                                 AndroidView(
                                     factory = { ctx ->
                                         TextView(ctx).apply {
@@ -642,11 +647,12 @@ fun OpenEWTab(
                                             tv.textSize = fontSizeSp
                                         }
 
-                                        tv.setTextColor(onBg.toArgb())
-
-                                        tv.setLinkTextColor(
-                                            VerseLinkGold
-                                        )
+                                        val colorTag = onBg.toArgb()
+                                        if (tv.tag != colorTag) {
+                                            tv.tag = colorTag
+                                            tv.setTextColor(colorTag)
+                                            tv.setLinkTextColor(VerseLinkGold)
+                                        }
 
                                         if (tv.text !== chunk) {
                                             tv.text = chunk
@@ -676,12 +682,12 @@ fun OpenEWTab(
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
                 .width(24.dp)
-                .pointerInput(showPicker) {
+                .pointerInput(Unit) {
                     var totalDrag = 0f
 
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (totalDrag > 80f && !showPicker) {
+                            if (totalDrag > 80f && !latestShowPicker) {
                                 showPicker = true
                             }
 
