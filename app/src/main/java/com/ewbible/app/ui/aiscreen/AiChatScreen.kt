@@ -641,7 +641,8 @@ fun AiChatScreen(
                             Icon(
                                 Icons.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = Color.Black
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                         IconButton(
@@ -652,7 +653,8 @@ fun AiChatScreen(
                             Icon(
                                 Icons.Filled.Add,
                                 contentDescription = "New chat",
-                                tint = Color.Black
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                         IconButton(
@@ -661,14 +663,18 @@ fun AiChatScreen(
                             Icon(
                                 Icons.Filled.History,
                                 contentDescription = "Recent chats",
-                                tint = Color.Black
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showConnections = true }) {
-                        Icon(Icons.Filled.Link, contentDescription = "Connections", tint = Color.Black)
+                        IconButton(onClick = { showConnections = true }) {
+                            Icon(
+                                Icons.Filled.Link,
+                                contentDescription = "Connections",
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -686,6 +692,8 @@ fun AiChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             Row(
                 modifier = Modifier
@@ -717,7 +725,18 @@ fun AiChatScreen(
                 Spacer(modifier = Modifier.weight(1f))
                 Box {
                     val pickedResting = pickedModel != "Auto" && viewModel.isModelResting(pickedProvider, pickedModel)
-                    FilterChip(selected = pickedModel != "Auto", onClick = { showModelMenu = true }, label = { Text(if (pickedModel == "Auto") "Auto Model" else prettyModelName(pickedProvider, pickedModel), modifier = Modifier.alpha(if (pickedResting) blinkAlpha else 1f)) })
+                    FilterChip(
+                        selected = pickedModel != "Auto",
+                        onClick = { showModelMenu = true },
+                        label = {
+                            Text(
+                                if (pickedModel == "Auto") "Model" else prettyModelName(pickedProvider, pickedModel),
+                                modifier = Modifier.alpha(if (pickedResting) blinkAlpha else 1f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
                     DropdownMenu(expanded = showModelMenu, onDismissRequest = { showModelMenu = false }) {
                         DropdownMenuItem(text = { Text("Auto Model") }, onClick = { pickedModel = "Auto"; pickedProvider = ""; showModelMenu = false })
                         modelChoices.forEach { (prov, model) -> val resting = viewModel.isModelResting(prov, model); DropdownMenuItem(text = { Text(prettyModelName(prov, model), modifier = Modifier.alpha(if (resting) blinkAlpha else 1f)) }, onClick = { pickedModel = model; pickedProvider = prov; showModelMenu = false }) }
@@ -1020,8 +1039,6 @@ fun AiChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(LightGray)
-                    .navigationBarsPadding()
-                    .imePadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
