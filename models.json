@@ -37,6 +37,7 @@
     "pollinations-classic"
   ],
   "webSearchPriority": [
+    "exa",
     "tavily",
     "tinyfish",
     "langsearch",
@@ -47,5 +48,5 @@
     "bing",
     "brave"
   ],
-  "version": 60
+  "version": 61
 }
